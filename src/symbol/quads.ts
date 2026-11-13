@@ -88,8 +88,13 @@ export function getIconQuads(
     const stretchX = image.stretchX || [[0, imageWidth]];
     const stretchY = image.stretchY || [[0, imageHeight]];
 
-    const stretchWidth = stretchX.reduce(reduceRanges, 0);
-    const stretchHeight = stretchY.reduce(reduceRanges, 0);
+    const scaleX = image.scale.x / pixelRatio;
+    const scaleY = image.scale.y / pixelRatio;
+    const stretchScaleX = image.stretchX ? scaleX : 1;
+    const stretchScaleY = image.stretchY ? scaleY : 1;
+
+    const stretchWidth = stretchX.reduce(reduceRanges, 0) * stretchScaleX;
+    const stretchHeight = stretchY.reduce(reduceRanges, 0) * stretchScaleY;
     const fixedWidth = imageWidth - stretchWidth;
     const fixedHeight = imageHeight - stretchHeight;
 
@@ -103,15 +108,18 @@ export function getIconQuads(
     let fixedContentHeight = fixedHeight;
 
     if (image.content && hasIconTextFit) {
-        const content = image.content;
-        stretchOffsetX = sumWithinRange(stretchX, 0, content[0]);
-        stretchOffsetY = sumWithinRange(stretchY, 0, content[1]);
-        stretchContentWidth = sumWithinRange(stretchX, content[0], content[2]);
-        stretchContentHeight = sumWithinRange(stretchY, content[1], content[3]);
-        fixedOffsetX = content[0] - stretchOffsetX;
-        fixedOffsetY = content[1] - stretchOffsetY;
-        fixedContentWidth = content[2] - content[0] - stretchContentWidth;
-        fixedContentHeight = content[3] - content[1] - stretchContentHeight;
+        const contentLeft = image.content[0] * scaleX;
+        const contentTop = image.content[1] * scaleY;
+        const contentRight = image.content[2] * scaleX;
+        const contentBottom = image.content[3] * scaleY;
+        stretchOffsetX = sumWithinRange(stretchX, stretchScaleX, 0, contentLeft);
+        stretchOffsetY = sumWithinRange(stretchY, stretchScaleY, 0, contentTop);
+        stretchContentWidth = sumWithinRange(stretchX, stretchScaleX, contentLeft, contentRight);
+        stretchContentHeight = sumWithinRange(stretchY, stretchScaleY, contentTop, contentBottom);
+        fixedOffsetX = contentLeft - stretchOffsetX;
+        fixedOffsetY = contentTop - stretchOffsetY;
+        fixedContentWidth = contentRight - contentLeft - stretchContentWidth;
+        fixedContentHeight = contentBottom - contentTop - stretchContentHeight;
     }
 
     const makeBox = (left: Size, top: Size, right: Size, bottom: Size): SymbolQuad => {
@@ -182,8 +190,8 @@ export function getIconQuads(
             {fixed: 0, stretch: imageWidth + 1},
             {fixed: 0, stretch: imageHeight + 1}));
     } else {
-        const xCuts = stretchZonesToCuts(stretchX, fixedWidth, stretchWidth);
-        const yCuts = stretchZonesToCuts(stretchY, fixedHeight, stretchHeight);
+        const xCuts = stretchZonesToCuts(stretchX, stretchScaleX, fixedWidth, stretchWidth);
+        const yCuts = stretchZonesToCuts(stretchY, stretchScaleY, fixedHeight, stretchHeight);
 
         for (let xi = 0; xi < xCuts.length - 1; xi++) {
             const x1 = xCuts[xi];
@@ -215,18 +223,20 @@ export function getIconQuadsNumber(image: ImagePosition, hasIconTextFit: boolean
     return xCuts * yCuts;
 }
 
-function sumWithinRange(ranges: Array<[number, number]>, min: number, max: number) {
+function sumWithinRange(ranges: Array<[number, number]>, scale: number, min: number, max: number) {
     let sum = 0;
     for (const range of ranges) {
-        sum += Math.max(min, Math.min(max, range[1])) - Math.max(min, Math.min(max, range[0]));
+        sum += Math.max(min, Math.min(max, range[1] * scale)) - Math.max(min, Math.min(max, range[0] * scale));
     }
     return sum;
 }
 
-function stretchZonesToCuts(stretchZones: Array<[number, number]>, fixedSize: number, stretchSize: number) {
+function stretchZonesToCuts(stretchZones: Array<[number, number]>, scale: number, fixedSize: number, stretchSize: number) {
     const cuts = [{fixed: -border, stretch: 0}];
 
-    for (const [c1, c2] of stretchZones) {
+    for (const [zoneStart, zoneEnd] of stretchZones) {
+        const c1 = zoneStart * scale;
+        const c2 = zoneEnd * scale;
         const last = cuts.at(-1)!;
         cuts.push({
             fixed: c1 - last.stretch,
