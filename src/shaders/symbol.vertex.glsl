@@ -33,7 +33,13 @@ in vec3 a_globe_normal;
 in uvec2 a_texb;
 #endif
 
-#ifdef OCCLUSION_QUERIES
+#if defined(OCCLUSION_QUERIES) && defined(GLOBAL_PLACEMENT_FADE)
+// a_occlusion_fade_ref_time.x: occlusion fade reference time
+// a_occlusion_fade_ref_time.y: occlusion fade state -- bit 0 is the target (0 occluded, 1 not occluded),
+// bit 1 marks the fade as settled, in which case x is ignored entirely
+in highp ivec2 a_occlusion_fade_ref_time;
+#endif
+#if defined(OCCLUSION_QUERIES) && defined(LEGACY_PLACEMENT_FADE)
 in float a_occlusion_query_opacity;
 #endif
 
@@ -298,6 +304,20 @@ vec2 unpack_opacity(uint packedOpacity) {
     return vec2(float(packedOpacity / 2u) / 127.0, float(packedOpacity & 1u));
 }
 
+#ifdef GLOBAL_PLACEMENT_FADE
+// Opacity of a fade at the current time, from its reference time (x) and state (y). Not clamped to [0, 1].
+float fade_ref_time_opacity(highp ivec2 fade_ref_time) {
+    highp int fade_state = fade_ref_time.y;
+    float fade_target = float(fade_state & 1);
+    highp uint fade_elapsed_bits = uint(u_now) - uint(fade_ref_time.x);
+    float fade_elapsed = float(fade_elapsed_bits);
+    if (fade_elapsed_bits >= FADE_TIME_HALF_PERIOD) fade_elapsed -= FADE_TIME_PERIOD;
+    bool fade_settled = (fade_state & 2) != 0;
+    float fade_t = (fade_settled || u_fade_duration == 0.0) ? 1.0 : fade_elapsed / u_fade_duration;
+    return fade_target > 0.5 ? fade_t : 1.0 - fade_t;
+}
+#endif
+
 void main() {
     // Paint property initializations.
     SymbolPaintProperties paint_properties = readSymbolPaintProperties();
@@ -445,15 +465,7 @@ void main() {
 
     float out_fade_opacity = occlusion_fade;
 #ifdef GLOBAL_PLACEMENT_FADE
-    highp int fade_state = a_fade_ref_time.y;
-    float fade_target = float(fade_state & 1);
-    highp uint fade_elapsed_bits = uint(u_now) - uint(a_fade_ref_time.x);
-    float fade_elapsed = float(fade_elapsed_bits);
-    if (fade_elapsed_bits >= FADE_TIME_HALF_PERIOD) fade_elapsed -= FADE_TIME_PERIOD;
-    bool fade_settled = (fade_state & 2) != 0;
-    float fade_t = (fade_settled || u_fade_duration == 0.0) ? 1.0 : fade_elapsed / u_fade_duration;
-    float raw_fade_opacity = fade_target > 0.5 ? fade_t : 1.0 - fade_t;
-    out_fade_opacity = clamp(raw_fade_opacity, 0.0, occlusion_fade);
+    out_fade_opacity = clamp(fade_ref_time_opacity(a_fade_ref_time), 0.0, occlusion_fade);
 #endif
 #ifdef LEGACY_PLACEMENT_FADE
     vec2 fade_opacity = unpack_opacity(a_fade_opacity);
@@ -468,7 +480,14 @@ void main() {
 #endif
 
 #ifdef OCCLUSION_QUERIES
-    float occludedFadeMultiplier = mix(occlusion_opacity, 1.0, a_occlusion_query_opacity);
+    float occlusion_query_opacity = 1.0;
+#ifdef GLOBAL_PLACEMENT_FADE
+    occlusion_query_opacity = clamp(fade_ref_time_opacity(a_occlusion_fade_ref_time), 0.0, 1.0);
+#endif
+#ifdef LEGACY_PLACEMENT_FADE
+    occlusion_query_opacity = a_occlusion_query_opacity;
+#endif
+    float occludedFadeMultiplier = mix(occlusion_opacity, 1.0, occlusion_query_opacity);
     out_fade_opacity *= occludedFadeMultiplier;
 #endif
 
