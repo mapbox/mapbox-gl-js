@@ -1,17 +1,17 @@
 {
-  "description": "Same scene as occlusion/symbol-occlusion-building, but with global placement enabled. Checks that the depth-texture occlusion fade (icon-occlusion-opacity against a fill-extrusion building) still dims the occluded point the same way when GlobalPlacement -- not legacy Placement -- positions the symbols.",
+  "description": "Under global placement, the icon behind a fill-extrusion is drawn with icon-occlusion-opacity, and the icon in front is drawn at full opacity.",
   "version": 8,
   "metadata": {
     "test": {
       "height": 256,
       "width": 256,
       "globalPlacement": true,
+      "ignore-metrics": [
+        {"platform-tag-contains": "", "reason": "flaky: occlusion query draw calls in the last frame depend on the frame count"}
+      ],
       "collisionDebug": true,
       "operations": [
-        ["waitFrameReady", 30]
-      ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "not-implemented: in gl-native"}
+        ["waitFrameReady"]
       ]
     }
   },
