@@ -1,0 +1,102 @@
+{
+  "description": "Under global placement, an icon hidden by collision should drop its occlusion result, so it starts occluded when shown again behind a fill-extrusion.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 256,
+      "width": 256,
+      "mapMode": "continuous",
+      "fadeDuration": 100,
+      "globalPlacement": true,
+      "collisionDebug": true,
+      "ignore-metrics": [
+        {"platform-tag-contains": "", "reason": "flaky: occlusion query draw calls in the last frame depend on the frame count"}
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "not-implemented: occlusion fade under global placement in gl-js - GLJS-2184"}
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2184"],
+      "operations": [
+        ["setTimer", 0], ["wait"],
+        ["waitFrameReady"],
+        ["setTimer", 100], ["wait"],
+        ["setZoom", 16],
+        ["wait"],
+        ["setTimer", 200], ["wait"],
+        ["setZoom", 16.9],
+        ["setPitch", 60],
+        ["wait"],
+        ["setTimer", 250], ["wait"]
+      ]
+    }
+  },
+  "center": [0.0007, 0.0008],
+  "zoom": 16.9,
+  "pitch": 0,
+  "transition": {"duration": 0},
+  "sprite": "local://sprites/sprite",
+  "sources": {
+    "building": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[
+            [0.0005, 0.0004],
+            [0.0009, 0.0004],
+            [0.0009, 0.0009],
+            [0.0005, 0.0009],
+            [0.0005, 0.0004]
+          ]]
+        }
+      }
+    },
+    "b": {
+      "type": "geojson",
+      "data": {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0.00086, 0.0012]}}
+    },
+    "a": {
+      "type": "geojson",
+      "data": {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0.00104, 0.0012]}}
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "lightgray"}
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "building",
+      "paint": {
+        "fill-extrusion-color": "white",
+        "fill-extrusion-height": 150
+      }
+    },
+    {
+      "id": "b",
+      "type": "symbol",
+      "source": "b",
+      "layout": {
+        "icon-image": "rocket-12"
+      },
+      "paint": {
+        "icon-occlusion-opacity": 0
+      }
+    },
+    {
+      "id": "a",
+      "type": "symbol",
+      "source": "a",
+      "layout": {
+        "icon-image": "airport-12"
+      },
+      "paint": {
+        "icon-occlusion-opacity": 0
+      }
+    }
+  ]
+}
