@@ -40,6 +40,8 @@
 - Fix fill extrusion ground effect vertex & fragment shaders attribute mismatch.
 - Fix scale factor being applied twice to symbols with zoom- and data-dependent `text-size` or `icon-size` between zoom stops.
 
+## 3.35.3
+
 ## 3.35.2
 
 ## 3.35.1
