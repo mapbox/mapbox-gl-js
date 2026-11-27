@@ -1,0 +1,77 @@
+{
+  "description": "An icon behind a fill-extrusion, raised by symbol-z-offset above it, should be drawn at full opacity.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 64,
+      "width": 64,
+      "operations": [
+        ["waitFrameReady", 30]
+      ],
+      "ignore-metrics": [
+        {"platform-tag-contains": "", "reason": "flaky: occlusion query draw calls in the last frame depend on the frame count"}
+      ]
+    }
+  },
+  "center": [0, 0],
+  "zoom": 17.5,
+  "pitch": 60,
+  "bearing": 0,
+  "sprite": "local://sprites/sprite",
+  "sources": {
+    "building": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[
+            [-0.0004, -0.0002],
+            [0.0004, -0.0002],
+            [0.0004, -0.00014],
+            [-0.0004, -0.00014],
+            [-0.0004, -0.0002]
+          ]]
+        }
+      }
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {"type": "Feature", "properties": {"z": 11}, "geometry": {"type": "Point", "coordinates": [0, -0.000115]}}
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "lightgray"}
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "building",
+      "paint": {
+        "fill-extrusion-color": "white",
+        "fill-extrusion-height": 10
+      }
+    },
+    {
+      "id": "symbols",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": "rocket-12",
+        "symbol-placement": "point"
+      },
+      "paint": {
+        "icon-occlusion-opacity": 0.15,
+        "symbol-z-offset": ["get", "z"]
+      }
+    }
+  ]
+}
