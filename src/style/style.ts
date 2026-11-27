@@ -4603,6 +4603,7 @@ class Style extends Evented<MapEvents> {
         const sourcesForBuildingLayers: Set<string> = new Set();
         // Find sources with elevated layers
         const sourcesWithElevatedLayers: Set<string> = new Set();
+        const sourcesWithRoadElevatedLayers: Set<string> = new Set();
         const sourcesWithRasterElevatedOverTerrain: Set<string> = new Set();
         for (const id in this._mergedLayers) {
             const layer = this._mergedLayers[id];
@@ -4614,6 +4615,9 @@ class Style extends Evented<MapEvents> {
             if (layer.hasElevation() && !sourcesWithElevatedLayers.has(layer.source)) {
                 sourcesWithElevatedLayers.add(layer.source);
             }
+            if (layer.hasRoadElevation() && !sourcesWithRoadElevatedLayers.has(layer.source)) {
+                sourcesWithRoadElevatedLayers.add(layer.source);
+            }
         }
 
         // Set fade range before source cache updates so tiles loading on this
@@ -4623,11 +4627,12 @@ class Style extends Evented<MapEvents> {
         for (const id in this._mergedSourceCaches) {
             const sourceCache = this._mergedSourceCaches[id];
             const elevatedLayers = sourcesWithElevatedLayers.has(sourceCache._source.id);
+            const roadElevatedLayers = sourcesWithRoadElevatedLayers.has(sourceCache._source.id);
             sourceCache._isRasterElevatedOverTerrain = sourcesWithRasterElevatedOverTerrain.has(sourceCache._source.id);
             if (sourcesForBuildingLayers.has(sourceCache._source.id)) {
                 sourceCache._source.reparseOverscaled = false;
             }
-            sourceCache.update(transform, undefined, undefined, lightDirection, elevatedLayers);
+            sourceCache.update(transform, undefined, undefined, lightDirection, elevatedLayers, roadElevatedLayers);
         }
 
         this.updateFrcCoverage();
