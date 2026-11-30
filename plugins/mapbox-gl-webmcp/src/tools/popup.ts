@@ -1,4 +1,4 @@
-import {each, lngLatSchema, pick, propertiesSchema} from './utils';
+import {applyEach, each, lngLatSchema, pick} from './utils';
 
 import type {Map as MapboxMap, Popup, PopupOptions} from 'mapbox-gl';
 import type {MapboxGLModule, MapboxWebMCPTool} from '../index';
@@ -7,10 +7,10 @@ import type {Infer, ObjectSchema} from '../schema';
 export const popupOptionsSchema = {
     type: 'object',
     properties: {
-        text: {type: 'string', description: 'Plain text content.'},
+        text: {type: 'string'},
         html: {type: 'string', description: 'HTML content. If you also pass text, html replaces it.'},
         closeButton: {type: 'boolean'},
-        closeOnClick: {type: 'boolean'},
+        closeOnClick: {type: 'boolean', description: 'Set false to keep the popup open when the user clicks the map.'},
         closeOnMove: {type: 'boolean'},
         focusAfterOpen: {type: 'boolean'},
         anchor: {type: 'string'},
@@ -33,19 +33,50 @@ export function newPopup(mapboxgl: MapboxGLModule, elementId: string, {text, htm
     return popup;
 }
 
+const ids = {type: 'array', items: {type: 'string'}} as const;
+const properties = {type: 'array', items: {enum: ['id', 'lngLat', 'maxWidth']}} as const;
 const inputSchema = {
     type: 'object',
-    properties: {
-        action: {type: 'string', enum: ['list', 'add', 'update', 'remove']},
-        lngLat: lngLatSchema,
-        ...popupOptionsSchema.properties,
-        ids: {type: 'array', items: {type: 'string'}},
-        properties: {...propertiesSchema, description: '"list": select from id, lngLat and maxWidth. Missing fields return null.'}
-    },
-    required: ['action'],
-    additionalProperties: false
+    oneOf: [
+        {
+            type: 'object',
+            properties: {action: {enum: ['list']}, properties},
+            required: ['action'],
+            additionalProperties: false
+        },
+        {
+            type: 'object',
+            properties: {
+                action: {enum: ['add']},
+                popups: {type: 'array', items: {type: 'object', properties: {lngLat: lngLatSchema, ...popupOptionsSchema.properties}, required: ['lngLat'], additionalProperties: false}, default: []},
+                properties
+            },
+            required: ['action'],
+            additionalProperties: false
+        },
+        {
+            type: 'object',
+            properties: {
+                action: {enum: ['set']},
+                popups: {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: {id: {type: 'string', description: 'Required for each update. Use a popup id from "add" or "list".'}, lngLat: lngLatSchema, text: popupOptionsSchema.properties.text, html: popupOptionsSchema.properties.html},
+                        additionalProperties: false
+                    },
+                    default: []
+                },
+                properties
+            },
+            required: ['action'],
+            additionalProperties: false
+        },
+        {type: 'object', properties: {action: {enum: ['remove']}, ids, properties}, required: ['action'], additionalProperties: false}
+    ]
 } as const satisfies ObjectSchema;
 type Input = Infer<typeof inputSchema>;
+type Of<A extends Input['action']> = Extract<Input, {action: A}>;
 type Popups = Map<string, Popup>;
 
 const mapPopups = new WeakMap<MapboxMap, Popups>();
@@ -62,26 +93,31 @@ function listPopups(popups: Popups) {
     });
 }
 
-function addPopup(map: MapboxMap, mapboxgl: MapboxGLModule, popups: Popups, {action, ids, lngLat, properties, ...options}: Input) {
-    if (!lngLat) throw new Error('A popup needs a lngLat.');
-    const id = `mapbox-webmcp-popup-${++popupsOnPage}`;
-    const popup = newPopup(mapboxgl, id, options).setLngLat([lngLat.lng, lngLat.lat]).addTo(map);
-    popups.set(id, popup);
-    return listPopups(open(popups)).find((p) => p.id === id);
+function addPopups(map: MapboxMap, mapboxgl: MapboxGLModule, popups: Popups, {popups: given}: Of<'add'>) {
+    if (!given.length) throw new Error('Give the popups to add.');
+    const added: string[] = [];
+    applyEach(map, given.map(({lngLat, ...options}, i) => [`popups[${i}]`, () => {
+        const id = `mapbox-webmcp-popup-${++popupsOnPage}`;
+        const popup = newPopup(mapboxgl, id, options).setLngLat([lngLat.lng, lngLat.lat]).addTo(map);
+        popups.set(id, popup);
+        added.push(id);
+    }]), 'The other popups opened. List the popups to see them.');
+    return listPopups(open(popups)).filter((p) => added.includes(p.id));
 }
 
-function updatePopups(map: MapboxMap, popups: Popups, {ids, lngLat, text, html}: Input) {
-    const unique = each(map, open(popups), 'Popup', ids, 'update', (popup, id) => {
+function setPopups(map: MapboxMap, popups: Popups, {popups: given}: Of<'set'>) {
+    if (!given.length) throw new Error('Give the popups to update, each with its id.');
+    const unique = each(map, open(popups), 'Popup', given.map(({id}) => id ?? ''), 'update', (popup, id) => given.filter((input) => input.id === id).flatMap(({lngLat, text, html}) => {
         const parts: [string, () => unknown][] = [];
         if (lngLat) parts.push([`Popup "${id}" lngLat`, () => popup.setLngLat([lngLat.lng, lngLat.lat])]);
         if (text !== undefined) parts.push([`Popup "${id}" text`, () => popup.setText(text)]);
         if (html !== undefined) parts.push([`Popup "${id}" html`, () => popup.setHTML(html)]);
         return parts;
-    });
+    }));
     return listPopups(open(popups)).filter((p) => unique.includes(p.id));
 }
 
-function removePopups(map: MapboxMap, popups: Popups, {ids}: Input) {
+function removePopups(map: MapboxMap, popups: Popups, {ids}: Of<'remove'>) {
     each(map, open(popups), 'Popup', ids, 'remove', (popup, id) => [[`Popup "${id}"`, () => {
         popup.remove();
         popups.delete(id);
@@ -91,19 +127,17 @@ function removePopups(map: MapboxMap, popups: Popups, {ids}: Input) {
 
 export const popup: MapboxWebMCPTool<typeof inputSchema> = {
     title: 'Popups',
-    description: `Manage standalone popups. For a popup that opens on marker click, use the marker tool.
-"add" opens one popup at lngLat and returns its id and position.
-"list", "update" and "remove" cover open popups this tool added. "update" changes lngLat, text or html for the given ids. "remove" closes the given ids and returns the remaining open popups.`,
+    description: `Open or edit standalone popups. Use the marker tool for popups that open on marker click.
+Use ids from "add" or "list" to edit or remove open popups. "remove" returns the remaining open popups. If a batch reports an error, check which changes applied before retrying. Use "list" for open ids and positions. Inspect the map to verify text or HTML changes.`,
     inputSchema,
     execute(input, map, mapboxgl) {
         const popups: Popups = mapPopups.get(map) ?? new Map<string, Popup>();
         mapPopups.set(map, popups);
-        const actions = {
-            list: () => listPopups(open(popups)).map((p) => pick(p, input.properties)),
-            add: () => addPopup(map, mapboxgl, popups, input),
-            update: () => updatePopups(map, popups, input),
-            remove: () => removePopups(map, popups, input)
-        };
-        return actions[input.action]();
+        switch (input.action) {
+        case 'list': return {value: listPopups(open(popups)).map((p) => pick(p, input.properties))};
+        case 'add': return {value: addPopups(map, mapboxgl, popups, input).map((p) => pick(p, input.properties))};
+        case 'set': return {value: setPopups(map, popups, input).map((p) => pick(p, input.properties))};
+        case 'remove': return {value: removePopups(map, popups, input).map((p) => pick(p, input.properties))};
+        }
     }
 };

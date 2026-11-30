@@ -16,5 +16,5 @@
       "mapbox-gl/esm": ["../../dist/esm/mapbox-gl.d.ts"]
     }
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"]
 }

@@ -65,13 +65,18 @@ describe('MapboxWebMCP', () => {
     });
 
     test('a tool gets the input and the map, and returns its value as JSON', async () => {
-        const {registered} = await addControl(tool((input, map) => ({input, zoom: map.getZoom()})));
+        const {registered} = await addControl(tool((input, map) => ({value: {input, zoom: map.getZoom()}})));
         expect(await registered.get('test')!.execute({a: 1})).toStrictEqual({type: 'success', value: {input: {a: 1}, zoom: 3}});
     });
 
     test('a tool result with values JSON can\'t hold comes back with a note that counts them', async () => {
-        const {registered} = await addControl(tool(() => ({a: NaN, b: undefined, c: [Infinity, 1]})));
+        const {registered} = await addControl(tool(() => ({value: {a: NaN, b: undefined, c: [Infinity, 1]}})));
         expect(await registered.get('test')!.execute({})).toStrictEqual({type: 'success', value: {a: null, c: [null, 1]}, note: 'JSON can\'t hold 3 of the values, such as NaN, Infinity or undefined, so they came back as null or were left out.'});
+    });
+
+    test('a tool note comes back next to the value, joined with the note on values JSON can\'t hold', async () => {
+        const {registered} = await addControl(tool(() => ({value: [NaN], note: 'Still loading.'})));
+        expect(await registered.get('test')!.execute({})).toStrictEqual({type: 'success', value: [null], note: 'Still loading. JSON can\'t hold 1 of the values, such as NaN, Infinity or undefined, so they came back as null or were left out.'});
     });
 
     test('a tool that throws returns the error message', async () => {
@@ -84,7 +89,7 @@ describe('MapboxWebMCP', () => {
     test('each further map on the page gets its tools with its number after the name', async () => {
         const first = await addControl({camera});
         const second = await addControl({camera}, undefined, first.registered);
-        await second.run('camera_2', {action: 'jumpTo', zoom: 5});
+        await second.run('camera_2', {action: 'jump', zoom: 5});
         expect({names: [...first.registered.keys()], zooms: [first.map.getZoom(), second.map.getZoom()]}).toEqual({names: ['camera', 'camera_2'], zooms: [3, 5]});
     });
 
@@ -99,7 +104,7 @@ describe('MapboxWebMCP', () => {
     });
 
     test('removing the control unregisters its tools', async () => {
-        const {map, control, registered} = await addControl(tool(() => null));
+        const {map, control, registered} = await addControl(tool(() => ({value: null})));
         map.removeControl(control);
         expect(registered.size).toBe(0);
     });
@@ -118,25 +123,35 @@ test.each([
     {email: {type: 'string', default: 1}, message: 'notify.email: expected string, received number'}
 ] as const)('a custom tool whose schema has $email throws on construction', ({email, message}) => {
     const inputSchema = {type: 'object', properties: {email}} as const;
-    expect(() => new MapboxWebMCP({mapboxgl, tools: {notify: {description: 'Test', inputSchema, execute: () => null}}})).toThrow(message);
+    expect(() => new MapboxWebMCP({mapboxgl, tools: {notify: {description: 'Test', inputSchema, execute: () => ({value: null})}}})).toThrow(message);
+});
+
+test('a custom tool whose oneOf branch has no action enum throws on construction', () => {
+    const inputSchema = {type: 'object', oneOf: [{type: 'object', properties: {a: {type: 'string'}}}]} as const;
+    expect(() => new MapboxWebMCP({mapboxgl, tools: {notify: {description: 'Test', inputSchema, execute: () => ({value: null})}}})).toThrow('notify[0]: a oneOf branch needs an action enum');
 });
 
 test('a custom tool whose schema is not an object type throws on construction', () => {
     const inputSchema = {type: 'string'} as unknown as ObjectSchema;
-    expect(() => new MapboxWebMCP({mapboxgl, tools: {notify: {description: 'Test', inputSchema, execute: () => null}}})).toThrow('notify: expected type "object"');
+    expect(() => new MapboxWebMCP({mapboxgl, tools: {notify: {description: 'Test', inputSchema, execute: () => ({value: null})}}})).toThrow('notify: expected type "object"');
+});
+
+test('a tool schema with oneOf next to properties throws when the control is built', () => {
+    const inputSchema = {type: 'object', properties: {x: {type: 'string'}}, oneOf: [{type: 'object', properties: {action: {enum: ['a']}}}]} as const;
+    expect(() => new MapboxWebMCP({mapboxgl, tools: {notify: {description: 'Test', inputSchema, execute: () => ({value: null})}}})).toThrow('notify: oneOf cannot sit next to properties, required or additionalProperties');
 });
 
 test.each([
     {inputSchema: {type: 'object', additionalProperties: false}, input: {foo: 1}, message: 'foo: unknown field'},
     {inputSchema: {type: 'object', required: ['constructor']}, input: {}, message: 'constructor: missing'}
 ] as const)('a tool whose schema has no properties refuses $input', async ({inputSchema, input, message}) => {
-    const {registered} = await addControl({test: {description: 'Test', inputSchema, execute: () => null}});
+    const {registered} = await addControl({test: {description: 'Test', inputSchema, execute: () => ({value: null})}});
     expect(await registered.get('test')!.execute(input)).toEqual({type: 'error', error: {message}});
 });
 
 test('a tool that changes a default input value gets the original default on the next call', async () => {
     const inputSchema = {type: 'object', properties: {tags: {type: 'array', items: {type: 'string'}, default: []}}} as const;
-    const tagger: MapboxWebMCPTool<typeof inputSchema> = {description: 'Test', inputSchema, execute: ({tags}) => tags.push('x')};
+    const tagger: MapboxWebMCPTool<typeof inputSchema> = {description: 'Test', inputSchema, execute: ({tags}) => ({value: tags.push('x')})};
     const {run} = await addControl({tagger});
     await run('tagger', {});
     expect(await run('tagger', {})).toBe(1);
@@ -144,7 +159,7 @@ test('a tool that changes a default input value gets the original default on the
 
 test('a default object gets its own fields\' defaults', async () => {
     const inputSchema = {type: 'object', properties: {opts: {type: 'object', properties: {a: {type: 'number', default: 1}}, required: ['a'], default: {}}}} as const;
-    const echo: MapboxWebMCPTool<typeof inputSchema> = {description: 'Test', inputSchema, execute: (input) => input};
+    const echo: MapboxWebMCPTool<typeof inputSchema> = {description: 'Test', inputSchema, execute: (input) => ({value: input})};
     const {run} = await addControl({echo});
     expect(await run('echo', {})).toEqual({opts: {a: 1}});
 });
@@ -153,7 +168,7 @@ test('each built-in tool refuses an action its schema does not list', async () =
     const {registered} = await addControl(tools);
     const results = await Promise.all(Object.keys(tools).map((name) => registered.get(name)!.execute({action: 'toString'})));
     expect(results).toEqual(Object.values(tools).map(({inputSchema}) => {
-        const actions = inputSchema.properties.action.enum.map((action) => JSON.stringify(action));
+        const actions = inputSchema.oneOf.flatMap(({properties}) => properties.action.enum).map((action) => JSON.stringify(action));
         return {type: 'error', error: {message: `action: expected one of ${actions.join(', ')}`}};
     }));
 });
@@ -186,22 +201,22 @@ describe.each([
         expect(drawn().map((f) => f.name)).toEqual(['b']);
     });
 
-    test('setFeatureState sets the feature state on the given features', async () => {
+    test('setState sets the feature state on the given features', async () => {
         const {registered, drawn} = await addPoints();
         const {value} = await registered.get('feature')!.execute({action: 'query', target: {layerId: 'l'}, filter: ['==', ['get', 'name'], 'b']}) as unknown as {value: {features: {id: string | number}[]}};
-        await registered.get('feature')!.execute({action: 'setFeatureState', target: {layerId: 'l'}, ids: [value.features[0].id], state: {highlight: true}});
+        await registered.get('feature')!.execute({action: 'setState', target: {layerId: 'l'}, ids: [value.features[0].id], state: {highlight: true}});
         expect(drawn()).toEqual([{name: 'a', state: {}}, {name: 'b', state: {highlight: true}}]);
     });
 });
 
-test('setFeatureState sets the feature state on a clustered source, as GL JS does', async () => {
+test('setState sets the feature state on a clustered source, as GL JS does', async () => {
     const {map, run} = await addControl(tools, undefined, undefined, {zoom: 0});
     map.addSource('s', {type: 'geojson', cluster: true, data: {type: 'FeatureCollection', features: [
         {type: 'Feature', id: 100, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}
     ]}});
     map.addLayer({id: 'l', type: 'circle', source: 's', paint: highlightPaint});
     await loaded(map);
-    expect(await run('feature', {action: 'setFeatureState', target: {layerId: 'l'}, ids: [100], state: {highlight: true}})).toMatchObject({
+    expect(await run('feature', {action: 'setState', target: {layerId: 'l'}, ids: [100], state: {highlight: true}})).toMatchObject({
         target: {layerId: 'l'}, features: [{id: 100, state: {highlight: true}}]
     });
 });
@@ -256,10 +271,10 @@ async function addStatePoints() {
     return {map, run, registered, states};
 }
 
-test('setFeatureState changes only the given features, and query returns the feature states', async () => {
+test('setState changes only the given features, and query returns the feature states', async () => {
     const {map, run, states} = await addStatePoints();
     map.setFeatureState({source: 's', id: 101}, {highlight: true});
-    await run('feature', {action: 'setFeatureState', target: {layerId: 'l'}, ids: [100], state: {highlight: true}});
+    await run('feature', {action: 'setState', target: {layerId: 'l'}, ids: [100], state: {highlight: true}});
     const {features} = await run('feature', {action: 'query', target: {layerId: 'l'}}) as {features: {id: unknown; state?: object}[]};
     expect({states: states(), query: features.map((f) => [f.id, f.state])}).toEqual({
         states: [{highlight: true}, {highlight: true}, {}, {}],
@@ -270,43 +285,43 @@ test('setFeatureState changes only the given features, and query returns the fea
 test.each([
     {input: {ids: [100], state: {selected: true}}, message: 'The feature state "selected" isn\'t read by layer "l", so it wouldn\'t show. It reads "highlight".'},
     {input: {ids: [], state: {highlight: true}}, message: 'Give the ids of the features to change. Query the target to see them.'}
-])('setFeatureState refuses $input and changes nothing', async ({input, message}) => {
+])('setState refuses $input and changes nothing', async ({input, message}) => {
     const {map, registered, states} = await addStatePoints();
     map.setFeatureState({source: 's', id: 101}, {highlight: true});
-    expect({result: await registered.get('feature')!.execute({action: 'setFeatureState', target: {layerId: 'l'}, ...input}), states: states()}).toEqual({
+    expect({result: await registered.get('feature')!.execute({action: 'setState', target: {layerId: 'l'}, ...input}), states: states()}).toEqual({
         result: {type: 'error', error: {message}}, states: [{}, {highlight: true}, {}, {}]
     });
 });
 
-test('removeFeatureState with a key removes only that key from the given ids, also a key that the app set', async () => {
+test('removeState with a key removes only that key from the given ids, also a key that the app set', async () => {
     const {map, run, states} = await addStatePoints();
     map.setPaintProperty('l', 'circle-radius', ['case', ['boolean', ['feature-state', 'selected'], false], 10, 5]);
     for (const id of [100, 101]) map.setFeatureState({source: 's', id}, {highlight: true, selected: true});
-    const result = await run('feature', {action: 'removeFeatureState', target: {layerId: 'l'}, ids: [100], key: 'highlight'});
+    const result = await run('feature', {action: 'removeState', target: {layerId: 'l'}, ids: [100], key: 'highlight'});
     expect({result, states: states()}).toEqual({
         result: {target: {layerId: 'l'}, features: [{id: 100, state: {selected: true}}]},
         states: [{selected: true}, {highlight: true, selected: true}, {}, {}]
     });
 });
 
-test('removeFeatureState without a key removes every key that the target reads from the given ids, and keeps the other keys', async () => {
+test('removeState without a key removes every key that the target reads from the given ids, and keeps the other keys', async () => {
     const {map, run, states} = await addStatePoints();
     for (const id of [100, 101]) map.setFeatureState({source: 's', id}, {highlight: true, other: 1});
-    await run('feature', {action: 'removeFeatureState', target: {layerId: 'l'}, ids: [100]});
+    await run('feature', {action: 'removeState', target: {layerId: 'l'}, ids: [100]});
     expect(states()).toEqual([{other: 1}, {highlight: true, other: 1}, {}, {}]);
 });
 
-test('removeFeatureState refuses a key that the layer does not read, and changes nothing', async () => {
+test('removeState refuses a key that the layer does not read, and changes nothing', async () => {
     const {map, registered, states} = await addStatePoints();
     map.setFeatureState({source: 's', id: 100}, {highlight: true, selected: true});
-    expect({result: await registered.get('feature')!.execute({action: 'removeFeatureState', target: {layerId: 'l'}, ids: [100], key: 'selected'}), states: states()}).toEqual({
+    expect({result: await registered.get('feature')!.execute({action: 'removeState', target: {layerId: 'l'}, ids: [100], key: 'selected'}), states: states()}).toEqual({
         result: {type: 'error', error: {message: 'The feature state "selected" isn\'t read by layer "l", so it wouldn\'t show. It reads "highlight".'}}, states: [{highlight: true, selected: true}, {}, {}, {}]
     });
 });
 
 const drawnStates = (map: mapboxgl.Map, layer: string) => Object.fromEntries(map.queryRenderedFeatures({layers: [layer]}).map((f) => [f.properties!.name as string, f.state]));
 
-test('the style read returns the feature-state keys that paint and appearances read, and setFeatureState refuses a layer that reads none', async () => {
+test('the style read returns the feature-state keys that paint and appearances read, and setState refuses a layer that reads none', async () => {
     const {map, run, registered} = await addControl(tools);
     map.addSource('s', {type: 'geojson', data: {type: 'Feature', id: 100, properties: {}, geometry: {type: 'Point', coordinates: [0, 10]}}});
     map.addLayer({id: 'plain', type: 'circle', source: 's', paint: {'circle-color': ['case', ['in', 'x', ['literal', ['feature-state', 'hidden']]], 'red', 'black']}});
@@ -316,7 +331,7 @@ test('the style read returns the feature-state keys that paint and appearances r
     const list = (await run('style', {action: 'get'})).targets as {target: object; featureStateKeys?: string[]}[];
     expect({
         list: list.map(({target, featureStateKeys}) => [target, featureStateKeys]),
-        state: await registered.get('feature')!.execute({action: 'setFeatureState', target: {layerId: 'plain'}, ids: [100], state: {highlight: true}}),
+        state: await registered.get('feature')!.execute({action: 'setState', target: {layerId: 'plain'}, ids: [100], state: {highlight: true}}),
         stored: map.getFeatureState({source: 's', id: 100})
     }).toEqual({
         list: [[{layerId: 'plain'}, undefined], [{layerId: 'styled'}, ['highlight']], [{layerId: 'appears'}, ['hover']]],
@@ -343,7 +358,7 @@ test('feature query returns each copy GL JS returns for a feature with an id, an
     expect({total, ids: features.map((f) => f.id)}).toEqual({total: 4, ids: [5, 5, 5, 5]});
 });
 
-test('feature query returns features that share an id with their own properties, and setFeatureState and fitBounds on that id act on all of them', async () => {
+test('feature query returns features that share an id with their own properties, and setState and fit on that id act on all of them', async () => {
     const {map, run} = await addControl(tools, undefined, undefined, {zoom: 0});
     map.addSource('s', {type: 'geojson', data: {type: 'FeatureCollection', features: ['a', 'b'].map((name, i) => (
         {type: 'Feature' as const, id: 7, properties: {name}, geometry: {type: 'Point' as const, coordinates: [i * 20 - 10, 10]}}
@@ -351,8 +366,8 @@ test('feature query returns features that share an id with their own properties,
     map.addLayer({id: 'l', type: 'circle', source: 's', paint: highlightPaint});
     await loaded(map);
     const {features} = await run('feature', {action: 'query', target: {layerId: 'l'}}) as {features: {id: unknown; properties: object}[]};
-    await run('feature', {action: 'setFeatureState', target: {layerId: 'l'}, ids: [7], state: {highlight: true}});
-    await run('camera', {action: 'fitBounds', features: [{target: {layerId: 'l'}, id: 7}]});
+    await run('feature', {action: 'setState', target: {layerId: 'l'}, ids: [7], state: {highlight: true}});
+    await run('camera', {action: 'fit', features: [{target: {layerId: 'l'}, id: 7}]});
     expect({features: features.map((f) => [f.id, f.properties]), drawn: drawnStates(map, 'l'), framed: [withinOnePixelOfScreen(map, [-10, 10]), withinOnePixelOfScreen(map, [10, 10])]}).toEqual({
         features: [[7, {name: 'a'}], [7, {name: 'b'}]],
         drawn: {a: {highlight: true}, b: {highlight: true}},
@@ -360,7 +375,7 @@ test('feature query returns features that share an id with their own properties,
     });
 });
 
-test('feature query keeps the type of each id, and setFeatureState on 1 also changes "1" on another layer, which GL JS gives the same feature state', async () => {
+test('feature query keeps the type of each id, and setState on 1 also changes "1" on another layer, which GL JS gives the same feature state', async () => {
     const {map, run, registered} = await addControl(tools, undefined, undefined, {zoom: 0});
     map.addSource('s', {type: 'geojson', promoteId: 'key', data: {type: 'FeatureCollection', features: [
         {type: 'Feature', properties: {name: 'a', key: 1}, geometry: {type: 'Point', coordinates: [0, 10]}},
@@ -370,7 +385,7 @@ test('feature query keeps the type of each id, and setFeatureState on 1 also cha
     map.addLayer({id: 'la', type: 'circle', source: 's', filter: ['==', ['get', 'name'], 'a'], paint: highlightPaint});
     await loaded(map);
     const {features} = await run('feature', {action: 'query', target: {layerId: 'l'}}) as {features: {id: unknown; properties: {name: string}}[]};
-    const state = await registered.get('feature')!.execute({action: 'setFeatureState', target: {layerId: 'la'}, ids: [1], state: {highlight: true}});
+    const state = await registered.get('feature')!.execute({action: 'setState', target: {layerId: 'la'}, ids: [1], state: {highlight: true}});
     expect({ids: features.map((f) => [f.properties.name, f.id]), state, drawn: drawnStates(map, 'l')}).toEqual({
         ids: [['a', 1], ['b', '1']],
         state: {type: 'success', value: {target: {layerId: 'la'}, features: [{id: 1, state: {highlight: true}}]}},
@@ -404,9 +419,9 @@ async function addPlaces() {
     return {map, control, run, registered};
 }
 
-test('camera jumpTo moves the camera and get reads it back', async () => {
+test('camera jump moves the camera and get reads it back', async () => {
     const {run} = await addPlaces();
-    await run('camera', {action: 'jumpTo', center: {lng: 10, lat: 20}, zoom: 5, bearing: 30, pitch: 40});
+    await run('camera', {action: 'jump', center: {lng: 10, lat: 20}, zoom: 5, bearing: 30, pitch: 40});
     expect(await run('camera', {action: 'get'})).toEqual({center: {lng: 10, lat: 20}, zoom: 5, bearing: 30, pitch: 40});
 });
 
@@ -414,9 +429,9 @@ test.each([
     {input: {zoom: 'x'}, message: 'zoom: expected number, received string'},
     {input: {center: {lng: Infinity, lat: 0}}, message: 'center.lng: expected number, received Infinity'},
     {input: {zoom: 8, center: {lng: 0, lat: 100}}, message: 'Invalid LngLat latitude value: must be between -90 and 90'}
-])('camera jumpTo with $input refuses it and keeps the camera', async ({input, message}) => {
+])('camera jump with $input refuses it and keeps the camera', async ({input, message}) => {
     const {map, registered} = await addControl(tools);
-    const result = await registered.get('camera')!.execute({action: 'jumpTo', ...input});
+    const result = await registered.get('camera')!.execute({action: 'jump', ...input});
     const {lng, lat} = map.getCenter();
     expect({result, camera: [lng, lat, map.getZoom()]}).toEqual({result: {type: 'error', error: {message}}, camera: [0, 0, 3]});
 });
@@ -429,42 +444,42 @@ test('a tool keeps its change and adds a note when the map does not finish rende
         vi.useRealTimers();
         map.repaint = false;
     });
-    const result = registered.get('camera')!.execute({action: 'jumpTo', zoom: 5});
+    const result = registered.get('camera')!.execute({action: 'jump', zoom: 5});
     await vi.advanceTimersByTimeAsync(5000);
-    expect(await result).toEqual({type: 'success', value: {
-        center: {lng: 0, lat: 0}, zoom: 5, bearing: 0, pitch: 0,
+    expect(await result).toEqual({
+        type: 'success', value: {center: {lng: 0, lat: 0}, zoom: 5, bearing: 0, pitch: 0},
         note: 'The map did not finish rendering in 5000 ms, so it can still be loading tiles. Read the map again to see its state.'
-    }});
+    });
 });
 
-test('a 3 second camera flyTo resolves after moveend and idle, with no note', async () => {
+test('a 3 second camera fly resolves after moveend and idle, with no note', async () => {
     const {map, registered} = await addControl({camera});
     const start = performance.now();
-    const result = await registered.get('camera')!.execute({action: 'flyTo', center: {lng: 10, lat: 10}, zoom: 5, duration: 3000});
+    const result = await registered.get('camera')!.execute({action: 'fly', center: {lng: 10, lat: 10}, zoom: 5, duration: 3000});
     expect({result, waited: performance.now() - start >= 3000, moving: map.isMoving(), loaded: map.loaded()}).toEqual({
         result: {type: 'success', value: {center: {lng: expect.closeTo(10, 9) as unknown, lat: expect.closeTo(10, 9) as unknown}, zoom: 5, bearing: 0, pitch: 0}}, waited: true, moving: false, loaded: true
     });
 });
 
-test('camera easeTo gives the animation options to GL JS and resolves after the move ends', async () => {
+test('camera ease gives the animation options to GL JS and resolves after the move ends', async () => {
     const {map, run} = await addControl({camera});
     const moveends: unknown[] = [];
     map.on('moveend', () => moveends.push(map.getZoom()));
-    const moved = await run('camera', {action: 'easeTo', zoom: 5, bearing: 90, duration: 200, offset: [0, 0]});
+    const moved = await run('camera', {action: 'ease', zoom: 5, bearing: 90, duration: 200, offset: [0, 0]});
     expect({moved, moveends}).toEqual({moved: {center: {lng: expect.closeTo(0, 9) as unknown, lat: expect.closeTo(0, 9) as unknown}, zoom: 5, bearing: 90, pitch: 0}, moveends: [5]});
 });
 
 test('a camera call ends when the app removes the map during the move', async () => {
     const {map, registered} = await addControl({camera});
-    const result = registered.get('camera')!.execute({action: 'flyTo', zoom: 5, duration: 3000});
+    const result = registered.get('camera')!.execute({action: 'fly', zoom: 5, duration: 3000});
     await map.once('move');
     map.remove();
     expect(await result).toMatchObject({type: 'success'});
 });
 
-test('camera jumpTo takes the zoom range of the map', async () => {
+test('camera jump takes the zoom range of the map', async () => {
     const {run} = await addControl(tools, undefined, undefined, {maxZoom: 24});
-    await run('camera', {action: 'jumpTo', zoom: 23});
+    await run('camera', {action: 'jump', zoom: 23});
     expect((await run('camera', {action: 'get'})).zoom).toBe(23);
 });
 
@@ -474,50 +489,56 @@ const withinOnePixelOfScreen = (map: mapboxgl.Map, p: [number, number]) => {
     return x >= -1 && x <= clientWidth + 1 && y >= -1 && y <= clientHeight + 1;
 };
 
-test('camera fitBounds shows the given features and LngLats', async () => {
+test('camera fit shows the given features and LngLats', async () => {
     const {map, run} = await addPlaces();
-    await run('camera', {action: 'fitBounds', features: [{target: {layerId: 'places'}, id: 1}], lngLats: [{lng: 20, lat: 10}]});
+    await run('camera', {action: 'fit', features: [{target: {layerId: 'places'}, id: 1}], lngLats: [{lng: 20, lat: 10}]});
     expect([withinOnePixelOfScreen(map, [-10, 0]), withinOnePixelOfScreen(map, [20, 10]), withinOnePixelOfScreen(map, [60, 0])]).toEqual([true, true, false]);
 });
 
+test('camera fly with preloadOnly keeps the camera', async () => {
+    const {run} = await addPlaces();
+    const before = await run('camera', {action: 'get'});
+    expect(await run('camera', {action: 'fly', center: {lng: 20, lat: 10}, preloadOnly: true})).toEqual(before);
+});
+
 const fitted = async (map: mapboxgl.Map, run: Awaited<ReturnType<typeof addControl>>['run'], points: [number, number][], drawnAt = points) => {
-    const {center: {lng, lat}, zoom} = await run('camera', {action: 'fitBounds', lngLats: points.map(([lng, lat]) => ({lng, lat}))}) as {center: {lng: number; lat: number}; zoom: number};
+    const {center: {lng, lat}, zoom} = await run('camera', {action: 'fit', lngLats: points.map(([lng, lat]) => ({lng, lat}))}) as {center: {lng: number; lat: number}; zoom: number};
     return {center: [lng, lat].map((v) => +v.toFixed(2)), zoom: +zoom.toFixed(2), x: drawnAt.map((p) => Math.round(map.project(p).x))};
 };
 
-test('camera fitBounds on one LngLat zooms to the map\'s maximum zoom', async () => {
+test('camera fit on one LngLat zooms to the map\'s maximum zoom', async () => {
     const {map, run} = await addControl(tools);
     expect(await fitted(map, run, [[10, 10]])).toEqual({center: [10, 10], zoom: map.getMaxZoom(), x: [200]});
 });
 
-test('camera fitBounds takes a longitude outside -180 to 180 as given, as GL JS does', async () => {
+test('camera fit takes a longitude outside -180 to 180 as given, as GL JS does', async () => {
     const {map, run} = await addControl(tools);
     expect(await fitted(map, run, [[170, 0], [190, 0]])).toEqual({center: [180, 0], zoom: 3.81, x: [0, 400]});
 });
 
-test('camera fitBounds keeps the given padding around the LngLats', async () => {
+test('camera fit keeps the given padding around the LngLats', async () => {
     const {map, run} = await addControl(tools);
-    await run('camera', {action: 'fitBounds', lngLats: [{lng: 10, lat: 10}, {lng: 20, lat: 20}], padding: {left: 100, top: 0, right: 0, bottom: 0}, linear: true, duration: 100});
+    await run('camera', {action: 'fit', lngLats: [{lng: 10, lat: 10}, {lng: 20, lat: 20}], padding: {left: 100, top: 0, right: 0, bottom: 0}, linear: true, duration: 100});
     expect([10, 20].map((lng) => Math.round(map.project([lng, 15]).x))).toEqual([100, 400]);
 });
 
-test('camera fitBounds keeps the LngLats out of the app padding', async () => {
+test('camera fit keeps the LngLats out of the app padding', async () => {
     const {map, run} = await addControl(tools);
     map.setPadding({left: 200, top: 0, right: 0, bottom: 0});
     expect(await fitted(map, run, [[10, 10], [20, 20]])).toEqual({center: [15, 15.06], zoom: 3.81, x: [200, 400]});
 });
 
-test('camera fitBounds without bearing and pitch sets both to 0, as GL JS does', async () => {
+test('camera fit without bearing and pitch sets both to 0, as GL JS does', async () => {
     const {run} = await addControl(tools);
-    await run('camera', {action: 'jumpTo', bearing: 30, pitch: 40});
-    const {bearing, pitch} = await run('camera', {action: 'fitBounds', lngLats: [{lng: 10, lat: 10}, {lng: 20, lat: 20}], animate: false});
+    await run('camera', {action: 'jump', bearing: 30, pitch: 40});
+    const {bearing, pitch} = await run('camera', {action: 'fit', lngLats: [{lng: 10, lat: 10}, {lng: 20, lat: 20}], animate: false});
     expect({bearing, pitch}).toEqual({bearing: 0, pitch: 0});
 });
 
-test('camera fitBounds keeps the given bearing and pitch', async () => {
+test('camera fit keeps the given bearing and pitch', async () => {
     const {run} = await addControl(tools);
-    await run('camera', {action: 'jumpTo', bearing: 30, pitch: 40});
-    const {bearing, pitch} = await run('camera', {action: 'fitBounds', lngLats: [{lng: 10, lat: 10}, {lng: 20, lat: 20}], bearing: 30, pitch: 40, animate: false});
+    await run('camera', {action: 'jump', bearing: 30, pitch: 40});
+    const {bearing, pitch} = await run('camera', {action: 'fit', lngLats: [{lng: 10, lat: 10}, {lng: 20, lat: 20}], bearing: 30, pitch: 40, animate: false});
     expect({bearing, pitch}).toEqual({bearing: 30, pitch: 40});
 });
 
@@ -780,7 +801,7 @@ test('the tools read GeoJSON by URL and featuresets of style imports through GL 
     const list = (await run('style', {action: 'get'})).targets as {target: object; featureStateKeys?: string[]}[];
     expect(list.map(({target, featureStateKeys}) => [target, featureStateKeys])).toEqual([[{layerId: 'url'}, undefined], [poi, ['highlight']]]);
     expect([await names({layerId: 'url'}), await names(poi)]).toEqual([['a', 'b'], ['c']]);
-    await run('feature', {action: 'setFeatureState', target: poi, ids: [7], state: {highlight: true}});
+    await run('feature', {action: 'setState', target: poi, ids: [7], state: {highlight: true}});
     expect(map.queryRenderedFeatures({target: {featuresetId: 'poi', importId: 'basemap'}})[0].state).toEqual({highlight: true});
 });
 
@@ -794,13 +815,13 @@ test('the tools list, query and frame a featureset of the root style', async () 
     await loaded(map);
     const list = ((await run('style', {action: 'get'})).targets as {target: object}[]).map((l) => l.target);
     const {features, query} = await run('feature', {action: 'query', target: {featuresetId: 'poi'}}) as {features: {id: unknown; properties: {name: string}}[]; query: string};
-    const fit = await run('camera', {action: 'fitBounds', features: [{target: {featuresetId: 'poi'}, id: 7}, {target: {layerId: 'poi'}, id: 7}]}) as {center: {lng: number; lat: number}; query: string};
+    const fit = await run('camera', {action: 'fit', features: [{target: {featuresetId: 'poi'}, id: 7}, {target: {layerId: 'poi'}, id: 7}]}) as {center: {lng: number; lat: number}; query: string};
     expect({list, features: features.map((f) => [f.id, f.properties.name]), query, center: [fit.center.lng, fit.center.lat].map((v) => +v.toFixed(2)), fitQuery: fit.query}).toEqual({
         list: [{layerId: 'poi'}, {featuresetId: 'poi'}], features: [[7, 'c']], query: 'rendered', center: [5, 10], fitQuery: 'rendered and source'
     });
 });
 
-test('setFeatureState on a layer sets the feature state of a feature outside the loaded tiles, as GL JS does', async () => {
+test('setState on a layer sets the feature state of a feature outside the loaded tiles, as GL JS does', async () => {
     const {map, registered} = await addControl(tools);
     map.jumpTo({center: [0, 0], zoom: 14});
     map.addSource('s', {type: 'geojson', data: {type: 'FeatureCollection', features: [
@@ -809,12 +830,12 @@ test('setFeatureState on a layer sets the feature state of a feature outside the
     ]}});
     map.addLayer({id: 'l', type: 'circle', source: 's', paint: highlightPaint});
     await loaded(map);
-    expect({result: await registered.get('feature')!.execute({action: 'setFeatureState', target: {layerId: 'l'}, ids: [2], state: {highlight: true}}), state: map.getFeatureState({source: 's', id: 2})}).toEqual({
+    expect({result: await registered.get('feature')!.execute({action: 'setState', target: {layerId: 'l'}, ids: [2], state: {highlight: true}}), state: map.getFeatureState({source: 's', id: 2})}).toEqual({
         result: {type: 'success', value: {target: {layerId: 'l'}, features: [{id: 2, state: {highlight: true}}]}}, state: {highlight: true}
     });
 });
 
-test('setFeatureState on a featureset sets the ids of rendered features, and returns an error that names each other id', async () => {
+test('setState on a featureset sets the ids of rendered features, and returns an error that names each other id', async () => {
     const {map, registered} = await addControl(tools, {
         version: 8,
         sources: {pois: {type: 'geojson', data: {type: 'FeatureCollection', features: [{type: 'Feature', id: 7, properties: {}, geometry: {type: 'Point', coordinates: [5, 10]}}]}}},
@@ -822,7 +843,7 @@ test('setFeatureState on a featureset sets the ids of rendered features, and ret
         featuresets: {poi: {selectors: [{layer: 'poi'}]}}
     });
     await loaded(map);
-    expect({result: await registered.get('feature')!.execute({action: 'setFeatureState', target: {featuresetId: 'poi'}, ids: [999, 7], state: {highlight: true}}), state: map.getFeatureState({source: 'pois', id: 7})}).toEqual({
+    expect({result: await registered.get('feature')!.execute({action: 'setState', target: {featuresetId: 'poi'}, ids: [999, 7], state: {highlight: true}}), state: map.getFeatureState({source: 'pois', id: 7})}).toEqual({
         result: {type: 'error', error: {message: 'id 999: No feature with id 999 in featureset "poi" of the root style.\nThe other ids changed. Query the features to see their feature state.'}},
         state: {highlight: true}
     });
@@ -946,13 +967,14 @@ test('feature query keeps properties named like its own fields, and sorts and ma
     });
 });
 
-test('feature query returns the geometry of a feature only when properties lists it, and null for a key that the feature lacks', async () => {
+test('feature query returns the geometry of a feature only when properties lists it, and refuses a key outside id, geometry, properties and state', async () => {
     const {map, run} = await addControl(tools, undefined, undefined, {zoom: 0});
     map.addSource('s', {type: 'geojson', data: {type: 'FeatureCollection', features: [{type: 'Feature', id: 3, properties: {name: 'a'}, geometry: {type: 'Point', coordinates: [5.625, 0]}}]}});
     map.addLayer({id: 'l', type: 'circle', source: 's'});
     await loaded(map);
-    const {features} = await run('feature', {action: 'query', target: {layerId: 'l'}, properties: ['id', 'geometry', 'missing']}) as {features: unknown[]};
-    expect(features).toEqual([{id: 3, geometry: {type: 'Point', coordinates: [5.625, 0]}, missing: null}]);
+    const {features} = await run('feature', {action: 'query', target: {layerId: 'l'}, properties: ['id', 'geometry']}) as {features: unknown[]};
+    expect(features).toEqual([{id: 3, geometry: {type: 'Point', coordinates: [5.625, 0]}}]);
+    await expect(run('feature', {action: 'query', target: {layerId: 'l'}, properties: ['missing']})).rejects.toThrow('properties[0]: expected one of "id", "geometry", "properties", "state"');
 });
 
 test('feature query at a LngLat returns only the rendered features under it, and with a filter only those that match', async () => {
@@ -973,7 +995,7 @@ const collection = (...features: ReturnType<typeof point>[]) => ({type: 'Feature
 
 test('source list returns the app\'s sources and the tool\'s sources with their types', async () => {
     const {run} = await addPlaces();
-    await run('source', {action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection(point(1, 0))}});
+    await run('source', {action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection(point(1, 0))}});
     expect(await run('source', {action: 'list'})).toEqual([
         {id: 'places', type: 'geojson'}, {id: 'areas', type: 'geojson'}, {id: 'mapbox-webmcp-s', type: 'geojson'}
     ]);
@@ -982,11 +1004,11 @@ test('source list returns the app\'s sources and the tool\'s sources with their 
 test('source list returns the keys in properties of each source, also data, and source get returns one source in full', async () => {
     const {run} = await addPlaces();
     const data = collection(point(1, 0));
-    await run('source', {action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data}});
+    await run('source', {action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data}});
     expect({
         picked: await run('source', {action: 'list', properties: ['id', 'data']}),
-        got: await run('source', {action: 'get', id: 'mapbox-webmcp-s'}),
-        gotKeys: await run('source', {action: 'get', id: 'mapbox-webmcp-s', properties: ['type', 'missing']})
+        got: await run('source', {action: 'get', sourceId: 'mapbox-webmcp-s'}),
+        gotKeys: await run('source', {action: 'get', sourceId: 'mapbox-webmcp-s', properties: ['type', 'missing']})
     }).toMatchObject({
         picked: [{id: 'places', data: expect.any(Object) as unknown}, {id: 'areas', data: expect.any(Object) as unknown}, {id: 'mapbox-webmcp-s', data}],
         got: {id: 'mapbox-webmcp-s', type: 'geojson', data},
@@ -998,9 +1020,9 @@ test('source get refuses a call without an id or with an id that the style lacks
     const {registered} = await addPlaces();
     expect([
         await registered.get('source')!.execute({action: 'get'}),
-        await registered.get('source')!.execute({action: 'get', id: 'nope'})
+        await registered.get('source')!.execute({action: 'get', sourceId: 'nope'})
     ]).toEqual([
-        {type: 'error', error: {message: 'Give an id. List the sources to see them.'}},
+        {type: 'error', error: {message: 'Give a sourceId. List the sources to see them.'}},
         {type: 'error', error: {message: 'No source "nope" in the root style. List the sources to see them.'}}
     ]);
 });
@@ -1008,77 +1030,75 @@ test('source get refuses a call without an id or with an id that the style lacks
 test('source add returns the source as the style holds it', async () => {
     const {run} = await addControl(tools);
     const data = collection(point(1, 0));
-    expect(await run('source', {action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data, generateId: true}})).toEqual({
-        id: 'mapbox-webmcp-s', source: {type: 'geojson', data, generateId: true}
-    });
+    expect(await run('source', {action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data, generateId: true}})).toEqual({id: 'mapbox-webmcp-s', type: 'geojson', data, generateId: true});
 });
 
 test.each([
-    {input: {action: 'addSource', id: 'places-2', source: {type: 'geojson', data: collection()}}},
-    {input: {action: 'removeSource', id: 'places'}},
-    {input: {action: 'setData', id: 'places', data: collection()}}
+    {input: {action: 'add', sourceId: 'places-2', source: {type: 'geojson', data: collection()}}},
+    {input: {action: 'remove', sourceId: 'places'}},
+    {input: {action: 'set', sourceId: 'places', data: collection()}}
 ])('source $input.action refuses an id without the prefix, and changes no source', async ({input}) => {
     const {map, registered} = await addPlaces();
     const before = map.getStyle().sources;
     expect({result: await registered.get('source')!.execute(input), sources: map.getStyle().sources}).toEqual({
-        result: {type: 'error', error: {message: `The tools add, change and remove only their own sources, with an id that starts with "mapbox-webmcp-", and "${input.id}" does not.`}},
+        result: {type: 'error', error: {message: `The tools add, change and remove only their own sources, with an id that starts with "mapbox-webmcp-", and "${input.sourceId}" does not.`}},
         sources: before
     });
 });
 
 test('source add refuses a source that GL JS refuses, and adds nothing', async () => {
     const {map, registered} = await addControl(tools);
-    expect({result: await registered.get('source')!.execute({action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection(), cluster: 'yes'}}), sources: map.getStyle().sources}).toEqual({
+    expect({result: await registered.get('source')!.execute({action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection(), cluster: 'yes'}}), sources: map.getStyle().sources}).toEqual({
         result: {type: 'error', error: {message: 'sources.mapbox-webmcp-s.cluster: boolean expected, string found'}}, sources: {}
     });
 });
 
 test('source remove keeps a source that a layer uses and returns the GL JS error, and removes it when no layer uses it', async () => {
     const {map, run, registered} = await addControl(tools);
-    await run('source', {action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection()}});
+    await run('source', {action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection()}});
     map.addLayer({id: 'l', type: 'circle', source: 'mapbox-webmcp-s'});
-    const refused = await registered.get('source')!.execute({action: 'removeSource', id: 'mapbox-webmcp-s'});
+    const refused = await registered.get('source')!.execute({action: 'remove', sourceId: 'mapbox-webmcp-s'});
     const kept = Object.keys(map.getStyle().sources);
     map.removeLayer('l');
-    expect({refused, kept, removed: await run('source', {action: 'removeSource', id: 'mapbox-webmcp-s'})}).toEqual({
+    expect({refused, kept, removed: await run('source', {action: 'remove', sourceId: 'mapbox-webmcp-s'})}).toEqual({
         refused: {type: 'error', error: {message: 'Source "mapbox-webmcp-s" cannot be removed while layer "l" is using it.'}},
         kept: ['mapbox-webmcp-s'],
         removed: []
     });
 });
 
-test('source setData changes the features that feature query returns for a layer on that source', async () => {
+test('source set changes the features that feature query returns for a layer on that source', async () => {
     const {map, run} = await addControl(tools, undefined, undefined, {zoom: 0});
-    await run('source', {action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection(point(1, 0))}});
+    await run('source', {action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection(point(1, 0))}});
     map.addLayer({id: 'l', type: 'circle', source: 'mapbox-webmcp-s'});
     await loaded(map);
     const data = collection(point(2, 10), point(3, 20));
-    const set = await run('source', {action: 'setData', id: 'mapbox-webmcp-s', data});
+    const set = await run('source', {action: 'set', sourceId: 'mapbox-webmcp-s', data});
     const {features} = await run('feature', {action: 'query', target: {layerId: 'l'}}) as {features: {id: unknown}[]};
-    expect({set, ids: features.map((f) => f.id)}).toEqual({set: {id: 'mapbox-webmcp-s', source: {type: 'geojson', data}}, ids: [2, 3]});
+    expect({set, ids: features.map((f) => f.id)}).toEqual({set: {id: 'mapbox-webmcp-s', type: 'geojson', data}, ids: [2, 3]});
 });
 
-test('source setData returns the GL JS error for data that GL JS fails to load, and the source holds that data, as GL JS keeps it', async () => {
+test('source set returns the GL JS error for data that GL JS fails to load, and the source holds that data, as GL JS keeps it', async () => {
     const {map, run, registered} = await addControl(tools, undefined, undefined, {zoom: 0});
     const data = collection(point(1, 0));
-    await run('source', {action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data}});
+    await run('source', {action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data}});
     map.addLayer({id: 'l', type: 'circle', source: 'mapbox-webmcp-s'});
     await loaded(map);
-    const result = await registered.get('source')!.execute({action: 'setData', id: 'mapbox-webmcp-s', data: {type: 'Foo'}});
+    const result = await registered.get('source')!.execute({action: 'set', sourceId: 'mapbox-webmcp-s', data: {type: 'Foo'}});
     const {features} = await run('feature', {action: 'query', target: {layerId: 'l'}}) as {features: {id: unknown}[]};
     expect({result, source: map.getStyle().sources['mapbox-webmcp-s'], ids: features.map((f) => f.id)}).toEqual({
         result: {type: 'error', error: {message: 'Input data is not a valid GeoJSON object.'}}, source: {type: 'geojson', data: {type: 'Foo'}}, ids: [1]
     });
 });
 
-test('layer addLayer adds a layer on an app source that a feature query lists and that feature query and set read', async () => {
+test('layer add adds a layer on an app source that a feature query lists and that feature query and set read', async () => {
     const {map, run} = await addPlaces();
-    const added = await run('layer', {action: 'addLayer', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places', filter: ['>=', ['get', 'rating'], 4]}});
+    const added = await run('layer', {action: 'add', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places', filter: ['>=', ['get', 'rating'], 4]}});
     const listed = (await run('feature', {action: 'list'}) as unknown as {target: {layerId: string}; featureProperties: string[]}[]).find((t) => t.target.layerId === 'mapbox-webmcp-l');
     const {features} = await run('feature', {action: 'query', target: {layerId: 'mapbox-webmcp-l'}}) as {features: {id: unknown}[]};
     const filtered = await run('layer', {action: 'set', layerId: 'mapbox-webmcp-l', filter: ['==', ['get', 'name'], 'c']});
     expect({added, listed, ids: features.map((f) => f.id), filtered, drawn: map.queryRenderedFeatures({layers: ['mapbox-webmcp-l']}).map((f) => f.id)}).toEqual({
-        added: {layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places', filter: ['>=', ['get', 'rating'], 4]}},
+        added: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places', filter: ['>=', ['get', 'rating'], 4]},
         listed: {target: {layerId: 'mapbox-webmcp-l'}, featureProperties: ['name', 'rating']},
         ids: [2, 3],
         filtered: {layerId: 'mapbox-webmcp-l', filter: ['==', ['get', 'name'], 'c'], matched: 1},
@@ -1086,22 +1106,22 @@ test('layer addLayer adds a layer on an app source that a feature query lists an
     });
 });
 
-test('layer addLayer with beforeId puts the layer under that layer, and removeLayer returns the tool\'s layers that are left', async () => {
+test('layer add with beforeId puts the layer under that layer, and remove returns the tool\'s layers that are left', async () => {
     const {map, run} = await addPlaces();
-    await run('layer', {action: 'addLayer', layer: {id: 'mapbox-webmcp-a', type: 'circle', source: 'places'}});
-    await run('layer', {action: 'addLayer', layer: {id: 'mapbox-webmcp-b', type: 'circle', source: 'places'}, beforeId: 'places'});
+    await run('layer', {action: 'add', layer: {id: 'mapbox-webmcp-a', type: 'circle', source: 'places'}});
+    await run('layer', {action: 'add', layer: {id: 'mapbox-webmcp-b', type: 'circle', source: 'places'}, beforeId: 'places'});
     const order = map.getStyle().layers.map((l) => l.id);
-    expect({order, removed: await run('layer', {action: 'removeLayer', layerId: 'mapbox-webmcp-a'})}).toEqual({
+    expect({order, removed: await run('layer', {action: 'remove', layerId: 'mapbox-webmcp-a'})}).toEqual({
         order: ['mapbox-webmcp-b', 'places', 'areas', 'mapbox-webmcp-a'],
-        removed: {layers: [{id: 'mapbox-webmcp-b', type: 'circle'}]}
+        removed: [{id: 'mapbox-webmcp-b', type: 'circle'}]
     });
 });
 
 test.each([
-    {name: 'addLayer with an id without the prefix', input: {action: 'addLayer', layer: {id: 'places-2', type: 'circle', source: 'places'}}, message: 'The tools add, change and remove only their own layers, with an id that starts with "mapbox-webmcp-", and "places-2" does not.'},
-    {name: 'removeLayer with an id without the prefix', input: {action: 'removeLayer', layerId: 'places'}, message: 'The tools add, change and remove only their own layers, with an id that starts with "mapbox-webmcp-", and "places" does not.'},
-    {name: 'addLayer with a layer that GL JS refuses', input: {action: 'addLayer', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places', paint: {'circle-radius': 'big'}}}, message: 'layers.mapbox-webmcp-l.paint.circle-radius: number expected, string found'},
-    {name: 'addLayer before a layer that the map does not have', input: {action: 'addLayer', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places'}, beforeId: 'roads'}, message: 'Layer with id "roads" does not exist on this map.'}
+    {name: 'addLayer with an id without the prefix', input: {action: 'add', layer: {id: 'places-2', type: 'circle', source: 'places'}}, message: 'The tools add, change and remove only their own layers, with an id that starts with "mapbox-webmcp-", and "places-2" does not.'},
+    {name: 'removeLayer with an id without the prefix', input: {action: 'remove', layerId: 'places'}, message: 'The tools add, change and remove only their own layers, with an id that starts with "mapbox-webmcp-", and "places" does not.'},
+    {name: 'addLayer with a layer that GL JS refuses', input: {action: 'add', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places', paint: {'circle-radius': 'big'}}}, message: 'layers.mapbox-webmcp-l.paint.circle-radius: number expected, string found'},
+    {name: 'addLayer before a layer that the map does not have', input: {action: 'add', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places'}, beforeId: 'roads'}, message: 'Layer with id "roads" does not exist on this map.'}
 ])('layer $name refuses it, and changes no layer', async ({input, message}) => {
     const {map, registered} = await addPlaces();
     expect({result: await registered.get('layer')!.execute(input), layers: map.getStyle().layers.map((l) => l.id)}).toEqual({
@@ -1109,14 +1129,31 @@ test.each([
     });
 });
 
-test('layer addLayer and removeLayer refuse an importId, and change no layer', async () => {
+test('layer add and remove refuse an importId, and change no layer', async () => {
     const {map, registered} = await addPlaces();
-    const message = () => ({type: 'error', error: {message: 'You can add and remove layers only in the root style. Leave out importId.'}});
+    const message = () => ({type: 'error', error: {message: 'importId: unknown field'}});
     expect({
-        added: await registered.get('layer')!.execute({action: 'addLayer', importId: 'basemap', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places'}}),
-        removed: await registered.get('layer')!.execute({action: 'removeLayer', importId: 'basemap', layerId: 'mapbox-webmcp-l'}),
+        added: await registered.get('layer')!.execute({action: 'add', importId: 'basemap', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: 'places'}}),
+        removed: await registered.get('layer')!.execute({action: 'remove', importId: 'basemap', layerId: 'mapbox-webmcp-l'}),
         layers: map.getStyle().layers.map((l) => l.id)
     }).toEqual({added: message(), removed: message(), layers: ['places', 'areas']});
+});
+
+test.each([
+    {tool: 'layer', input: {action: 'get', layerId: 'places', layout: {}}, message: 'layout: unknown field'},
+    {tool: 'layer', input: {action: 'add'}, message: 'layer: missing'},
+    {tool: 'source', input: {action: 'set', sourceId: 'mapbox-webmcp-s'}, message: 'data: missing'},
+    {tool: 'marker', input: {action: 'add', markers: [{lngLat: {lng: 0, lat: 0}, id: 'x'}]}, message: 'markers[0].id: unknown field'},
+    {tool: 'camera', input: {action: 'jump', features: []}, message: 'features: unknown field'},
+    {tool: 'camera', input: {action: 'jump', duration: 100}, message: 'duration: unknown field'},
+    {tool: 'marker', input: {action: 'list', properties: ['color']}, message: 'properties[0]: expected one of "id", "lngLat", "offset", "rotation", "rotationAlignment", "pitchAlignment", "occludedOpacity", "altitude", "draggable", "popup"'},
+    {tool: 'popup', input: {action: 'add', popups: [{text: 'a'}]}, message: 'popups[0].lngLat: missing'},
+    {tool: 'camera', input: {action: 'fit', center: {lng: 0, lat: 0}, lngLats: [{lng: 0, lat: 0}]}, message: 'center: unknown field'},
+    {tool: 'feature', input: {action: 'query', target: {}}, message: 'target: expected exactly one of layerId, featuresetId'},
+    {tool: 'feature', input: {action: 'query', target: {layerId: 'l', featuresetId: 'f'}}, message: 'target: expected exactly one of layerId, featuresetId'}
+])('$tool refuses $input before it runs', async ({tool, input, message}) => {
+    const {registered} = await addPlaces();
+    expect(await registered.get(tool)!.execute(input)).toEqual({type: 'error', error: {message}});
 });
 
 test('feature query with no features returns the config that hides the layer, from the import that the expression reads', async () => {
@@ -1145,7 +1182,7 @@ test('style set with an import id of "__proto__" leaves Object.prototype alone',
 
 test('source add refuses data that GL JS fails to load, and adds nothing', async () => {
     const {map, registered} = await addControl(tools);
-    expect({result: await registered.get('source')!.execute({action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data: {type: 'Foo'}}}), sources: map.getStyle().sources}).toEqual({
+    expect({result: await registered.get('source')!.execute({action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data: {type: 'Foo'}}}), sources: map.getStyle().sources}).toEqual({
         result: {type: 'error', error: {message: 'Input data is not a valid GeoJSON object.'}}, sources: {}
     });
 });
@@ -1153,20 +1190,20 @@ test('source add refuses data that GL JS fails to load, and adds nothing', async
 test('source add takes data that loads while another source fails to load', async () => {
     const {map, run} = await addControl(tools);
     map.addSource('other', {type: 'geojson', data: {type: 'Foo'} as unknown as GeoJSON.GeoJSON});
-    expect(await run('source', {action: 'addSource', id: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection()}})).toMatchObject({id: 'mapbox-webmcp-s'});
+    expect(await run('source', {action: 'add', sourceId: 'mapbox-webmcp-s', source: {type: 'geojson', data: collection()}})).toMatchObject({id: 'mapbox-webmcp-s'});
 });
 
-test('layer addLayer with an inline source and a layer that GL JS refuses adds no layer and no source', async () => {
+test('layer add with an inline source and a layer that GL JS refuses adds no layer and no source', async () => {
     const {map, registered} = await addPlaces();
-    const result = await registered.get('layer')!.execute({action: 'addLayer', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: {type: 'geojson', data: collection()}}, beforeId: 'roads'});
+    const result = await registered.get('layer')!.execute({action: 'add', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: {type: 'geojson', data: collection()}}, beforeId: 'roads'});
     expect({result, layers: map.getStyle().layers.map((l) => l.id), sources: Object.keys(map.getStyle().sources)}).toEqual({
         result: {type: 'error', error: {message: 'Layer with id "roads" does not exist on this map.'}}, layers: ['places', 'areas'], sources: ['places', 'areas']
     });
 });
 
-test('layer addLayer with an inline source that GL JS fails to load refuses it, and adds no layer and no source', async () => {
+test('layer add with an inline source that GL JS fails to load refuses it, and adds no layer and no source', async () => {
     const {map, registered} = await addPlaces();
-    const result = await registered.get('layer')!.execute({action: 'addLayer', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: {type: 'geojson', data: {type: 'Foo'}}}});
+    const result = await registered.get('layer')!.execute({action: 'add', layer: {id: 'mapbox-webmcp-l', type: 'circle', source: {type: 'geojson', data: {type: 'Foo'}}}});
     expect({result, layers: map.getStyle().layers.map((l) => l.id), sources: Object.keys(map.getStyle().sources)}).toEqual({
         result: {type: 'error', error: {message: 'Input data is not a valid GeoJSON object.'}}, layers: ['places', 'areas'], sources: ['places', 'areas']
     });
@@ -1263,10 +1300,18 @@ test.each([
     });
 });
 
+test('marker add with a marker that has no lngLat adds the other markers, and returns an error that names it', async () => {
+    const {registered, run} = await addPlaces();
+    const result = await registered.get('marker')!.execute({action: 'add', markers: [{lngLat: {lng: 0, lat: 0}}, {color: 'red'}]});
+    expect({result, listed: (await run('marker', {action: 'list'}) as unknown as unknown[]).length}).toEqual({
+        result: {type: 'error', error: {message: 'markers[1]: A marker needs a lngLat.\nThe other changes applied. List the markers to see them.'}}, listed: 1
+    });
+});
+
 test('marker update moves a marker, changes its rotation, draggable and popup, and list returns the new values', async () => {
     const {map, run} = await addControl({marker});
     const [{id}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}, popup: {text: 'Home'}}]}) as unknown as {id: string}[];
-    const updated = await run('marker', {action: 'update', markers: [{id, lngLat: {lng: 30, lat: 40}, rotation: 90, draggable: true, popup: {text: 'Work'}}]});
+    const updated = await run('marker', {action: 'set', markers: [{id, lngLat: {lng: 30, lat: 40}, rotation: 90, draggable: true, popup: {text: 'Work'}}]});
     map.getContainer().querySelector('.mapboxgl-marker')!.dispatchEvent(new KeyboardEvent('keypress', {code: 'Enter'}));
     const popup = map.getContainer().querySelector('.mapboxgl-popup');
     expect({updated, list: await run('marker', {action: 'list'}), popup: [popup?.id, popup?.textContent?.includes('Work')]}).toEqual({
@@ -1279,7 +1324,7 @@ test('marker update moves a marker, changes its rotation, draggable and popup, a
 test('marker update with an id that the tool did not add changes the other markers, and returns an error that names the id', async () => {
     const {run, registered} = await addControl({marker});
     const [{id}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}}]}) as unknown as {id: string}[];
-    const result = await registered.get('marker')!.execute({action: 'update', markers: [{id, lngLat: {lng: 30, lat: 40}}, {id: 'mapbox-webmcp-marker-0', lngLat: {lng: 30, lat: 40}}]});
+    const result = await registered.get('marker')!.execute({action: 'set', markers: [{id, lngLat: {lng: 30, lat: 40}}, {id: 'mapbox-webmcp-marker-0', lngLat: {lng: 30, lat: 40}}]});
     expect({result, list: await run('marker', {action: 'list'})}).toEqual({
         result: {type: 'error', error: {message: 'Marker "mapbox-webmcp-marker-0": No marker with this id.\nThe other changes applied. List the markers to see them.'}},
         list: [expect.objectContaining({id, lngLat: {lng: 30, lat: 40}})]
@@ -1290,7 +1335,7 @@ test('marker update applies the other changes to each marker when GL JS refuses 
     const {run, registered} = await addControl({marker});
     const [{id: a}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}}]}) as unknown as {id: string}[];
     const [{id: b}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}}]}) as unknown as {id: string}[];
-    const result = await registered.get('marker')!.execute({action: 'update', markers: [{id: a, lngLat: {lng: 0, lat: 100}, rotation: 45}, {id: b, lngLat: {lng: 0, lat: 100}, rotation: 45}]});
+    const result = await registered.get('marker')!.execute({action: 'set', markers: [{id: a, lngLat: {lng: 0, lat: 100}, rotation: 45}, {id: b, lngLat: {lng: 0, lat: 100}, rotation: 45}]});
     const refused = 'Invalid LngLat latitude value: must be between -90 and 90';
     expect({result, list: await run('marker', {action: 'list'})}).toEqual({
         result: {type: 'error', error: {message: `Marker "${a}" lngLat: ${refused}\nMarker "${b}" lngLat: ${refused}\nThe other changes applied. List the markers to see them.`}},
@@ -1302,7 +1347,7 @@ test('marker update with a lngLat that has no lat is refused, and moves no marke
     const {run, registered} = await addControl({marker});
     const [{id: a}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}}]}) as unknown as {id: string}[];
     const [{id: b}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}}]}) as unknown as {id: string}[];
-    const result = await registered.get('marker')!.execute({action: 'update', markers: [{id: a, lngLat: {lng: 30}}, {id: b, lngLat: {lng: 30, lat: 40}}]});
+    const result = await registered.get('marker')!.execute({action: 'set', markers: [{id: a, lngLat: {lng: 30}}, {id: b, lngLat: {lng: 30, lat: 40}}]});
     expect({result, list: await run('marker', {action: 'list'})}).toEqual({
         result: {type: 'error', error: {message: expect.stringContaining('markers[0].lngLat.lat') as string}},
         list: [expect.objectContaining({id: a, lngLat: {lng: 10, lat: 20}}), expect.objectContaining({id: b, lngLat: {lng: 10, lat: 20}})]
@@ -1315,7 +1360,7 @@ test('marker list leaves out a marker that the app removed, and update has no ma
     const {run, registered} = await addControl({marker});
     const [{id}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}}]}) as unknown as {id: string}[];
     (addTo.mock.contexts[0] as mapboxgl.Marker).remove();
-    expect({list: await run('marker', {action: 'list'}), update: await registered.get('marker')!.execute({action: 'update', markers: [{id, rotation: 90}]})}).toEqual({
+    expect({list: await run('marker', {action: 'list'}), update: await registered.get('marker')!.execute({action: 'set', markers: [{id, rotation: 90}]})}).toEqual({
         list: [], update: {type: 'error', error: {message: `Marker "${id}": No marker with this id.`}}
     });
 });
@@ -1351,7 +1396,7 @@ test('marker update with popupOpen false closes the popup of each marker, and re
     const {map, run, registered} = await addControl({marker});
     const [{id: a}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}, popup: {text: 'Home'}, popupOpen: true}]}) as unknown as {id: string}[];
     const [{id: b}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 0, lat: 0}}]}) as unknown as {id: string}[];
-    const result = await registered.get('marker')!.execute({action: 'update', markers: [{id: a, popupOpen: false}, {id: b, popupOpen: false}]});
+    const result = await registered.get('marker')!.execute({action: 'set', markers: [{id: a, popupOpen: false}, {id: b, popupOpen: false}]});
     expect({result, popups: map.getContainer().querySelectorAll('.mapboxgl-popup').length, list: await run('marker', {action: 'list'})}).toEqual({
         result: {type: 'error', error: {message: `Marker "${b}" popupOpen: The marker has no popup.\nThe other changes applied. List the markers to see them.`}},
         popups: 0,
@@ -1362,15 +1407,16 @@ test('marker update with popupOpen false closes the popup of each marker, and re
 test('marker update with a new popup and popupOpen opens the new popup', async () => {
     const {map, run} = await addControl({marker});
     const [{id}] = await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}, popup: {text: 'Home'}, popupOpen: true}]}) as unknown as {id: string}[];
-    await run('marker', {action: 'update', markers: [{id, popup: {text: 'Work'}, popupOpen: true}]});
+    await run('marker', {action: 'set', markers: [{id, popup: {text: 'Work'}, popupOpen: true}]});
     expect(Array.from(map.getContainer().querySelectorAll('.mapboxgl-popup'), (p) => [p.id, p.textContent?.includes('Work')])).toEqual([[`${id}-popup`, true]]);
 });
 
+type Added = {id: string}[];
 const POPUP_ID = /^mapbox-webmcp-popup-\d+$/;
 
 test('popup add shows a GL JS popup with the plugin id at the LngLat, and list returns it', async () => {
     const {map, run} = await addControl({popup});
-    const added = await run('popup', {action: 'add', lngLat: {lng: 10, lat: 20}, text: 'Home', maxWidth: '100px'});
+    const [added] = await run('popup', {action: 'add', popups: [{lngLat: {lng: 10, lat: 20}, text: 'Home', maxWidth: '100px'}]}) as unknown as Added;
     const element = map.getContainer().querySelector('.mapboxgl-popup');
     expect({added, element: [element?.id, element?.textContent?.includes('Home')], list: await run('popup', {action: 'list'})}).toEqual({
         added: {id: expect.stringMatching(POPUP_ID) as unknown, lngLat: {lng: 10, lat: 20}, maxWidth: '100px'},
@@ -1381,15 +1427,15 @@ test('popup add shows a GL JS popup with the plugin id at the LngLat, and list r
 
 test('popup list leaves out a popup that a map click closed', async () => {
     const {map, run} = await addControl({popup});
-    await run('popup', {action: 'add', lngLat: {lng: 10, lat: 20}, text: 'Home'});
+    await run('popup', {action: 'add', popups: [{lngLat: {lng: 10, lat: 20}, text: 'Home'}]});
     map.fire('preclick');
     expect(await run('popup', {action: 'list'})).toEqual([]);
 });
 
-test('popup update moves a popup and changes its text, and returns an error that names an id with no popup', async () => {
+test('popup set moves a popup and changes its text, and returns an error that names an id with no popup', async () => {
     const {map, run, registered} = await addControl({popup});
-    const {id} = await run('popup', {action: 'add', lngLat: {lng: 10, lat: 20}, text: 'Home'});
-    const result = await registered.get('popup')!.execute({action: 'update', ids: [id, 'mapbox-webmcp-popup-0'], lngLat: {lng: 30, lat: 40}, text: 'Work'});
+    const [{id}] = await run('popup', {action: 'add', popups: [{lngLat: {lng: 10, lat: 20}, text: 'Home'}]}) as unknown as Added;
+    const result = await registered.get('popup')!.execute({action: 'set', popups: [{id, lngLat: {lng: 30, lat: 40}, text: 'Work'}, {id: 'mapbox-webmcp-popup-0', text: 'Work'}]});
     expect({result, text: map.getContainer().querySelector('.mapboxgl-popup')?.textContent?.includes('Work'), list: await run('popup', {action: 'list'})}).toEqual({
         result: {type: 'error', error: {message: 'Popup "mapbox-webmcp-popup-0": No popup with this id.\nThe other changes applied. List the popups to see them.'}},
         text: true,
@@ -1399,8 +1445,7 @@ test('popup update moves a popup and changes its text, and returns an error that
 
 test('popup remove removes the popups with the given ids, and returns an error that names an id with no popup', async () => {
     const {map, run, registered} = await addControl({popup});
-    const {id: a} = await run('popup', {action: 'add', lngLat: {lng: 10, lat: 20}, text: 'Home'});
-    const {id: b} = await run('popup', {action: 'add', lngLat: {lng: 0, lat: 0}, text: 'Work'});
+    const [{id: a}, {id: b}] = await run('popup', {action: 'add', popups: [{lngLat: {lng: 10, lat: 20}, text: 'Home'}, {lngLat: {lng: 0, lat: 0}, text: 'Work'}]}) as unknown as Added;
     const result = await registered.get('popup')!.execute({action: 'remove', ids: [a, 'mapbox-webmcp-popup-0']});
     expect({result, popups: map.getContainer().querySelectorAll('.mapboxgl-popup').length, list: await run('popup', {action: 'list'})}).toEqual({
         result: {type: 'error', error: {message: 'Popup "mapbox-webmcp-popup-0": No popup with this id.\nThe other changes applied. List the popups to see them.'}},
@@ -1434,6 +1479,21 @@ test('marker list and remove leave the app\'s own markers alone', async () => {
         remove: await run('marker', {action: 'remove', ids: [id]}),
         markers: map.getContainer().querySelectorAll('.mapboxgl-marker').length
     }).toEqual({list: [expect.objectContaining({id, lngLat: {lng: 10, lat: 20}})], remove: [], markers: 1});
+});
+
+test('marker add returns only the marker fields that properties selects', async () => {
+    const {run} = await addPlaces();
+    expect(await run('marker', {action: 'add', markers: [{lngLat: {lng: 10, lat: 20}}], properties: ['lngLat']})).toEqual([{lngLat: {lng: 10, lat: 20}}]);
+});
+
+test('popup add, layer add and layer remove return only the fields that properties selects', async () => {
+    const {run} = await addPlaces();
+    const [added] = await run('popup', {action: 'add', popups: [{lngLat: {lng: 10, lat: 20}, text: 'a'}], properties: ['id']}) as unknown as Added;
+    expect(Object.keys(added)).toEqual(['id']);
+    const background = {id: 'mapbox-webmcp-b', type: 'background'};
+    expect(await run('layer', {action: 'add', layer: background, properties: ['id']})).toEqual({id: 'mapbox-webmcp-b'});
+    await run('layer', {action: 'add', layer: {...background, id: 'mapbox-webmcp-c'}});
+    expect(await run('layer', {action: 'remove', layerId: 'mapbox-webmcp-c', properties: ['id']})).toEqual([{id: 'mapbox-webmcp-b'}]);
 });
 
 const flatLight = {id: 'flat', type: 'flat', properties: {}};
@@ -1693,9 +1753,9 @@ test('style addImport adds an import that get lists with its configuration prope
     const added = await run('style', {action: 'addImport', import: ownImport, beforeId: 'basemap'});
     const {config} = await run('style', {action: 'get'});
     expect({added, config, removed: await run('style', {action: 'removeImport', importId: 'mapbox-webmcp-i'})}).toEqual({
-        added: {imports: [{id: 'mapbox-webmcp-i', url: ''}, {id: 'basemap', url: ''}]},
+        added: [{id: 'mapbox-webmcp-i', url: ''}, {id: 'basemap', url: ''}],
         config: {'mapbox-webmcp-i': {lightPreset: 'day'}},
-        removed: {imports: [{id: 'basemap', url: ''}]}
+        removed: [{id: 'basemap', url: ''}]
     });
 });
 
@@ -1737,7 +1797,7 @@ test('style addImport with a style that GL JS refuses removes the import and ret
 test('style addImport adds an import while another source fails to load', async () => {
     const {map, run} = await addControl(tools, withBasemap);
     map.addSource('other', {type: 'geojson', data: {type: 'Foo'} as unknown as GeoJSON.GeoJSON});
-    expect(await run('style', {action: 'addImport', import: ownImport})).toEqual({imports: [{id: 'basemap', url: ''}, {id: 'mapbox-webmcp-i', url: ''}]});
+    expect(await run('style', {action: 'addImport', import: ownImport})).toEqual([{id: 'basemap', url: ''}, {id: 'mapbox-webmcp-i', url: ''}]);
 });
 
 test('style addImport with the id of an import that the tool added refuses it, and keeps that import', async () => {
@@ -1812,7 +1872,7 @@ describe('telemetry', () => {
     });
 
     test('a custom tool call fires no telemetry event', async () => {
-        const {map, run} = await addControl(tool(() => null));
+        const {map, run} = await addControl(tool(() => ({value: null})));
         const telemetry = vi.fn();
         map.on('telemetry', telemetry);
         await run('test', {});

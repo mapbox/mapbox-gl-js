@@ -15,7 +15,7 @@
 </head>
 <body>
     <div id="map"></div>
-    <p id="note">To call the map tools, open this page in Chrome with <code>chrome://flags/#enable-webmcp-testing</code> turned on, then use a WebMCP agent or the Model Context Tool Inspector extension. Chrome 149 to 156 also has WebMCP on sites with an origin trial token.</p>
+    <p id="note">To call the map tools, open this page in Chrome with <code>chrome://flags/#enable-webmcp-testing</code> turned on, then use a WebMCP agent or the Model Context Tool Inspector extension.</p>
     <script type="importmap">
         {"imports": {"mapbox-gl": "../dist/esm-dev/mapbox-gl.js"}}
     </script>
@@ -32,7 +32,7 @@
             center: [24.947, 60.169],
             zoom: 12.6
         });
-        map.addControl(window.control = new MapboxWebMCP({mapboxgl, tools}));
+        map.addControl(new MapboxWebMCP({mapboxgl, tools}));
     </script>
 </body>
 </html>

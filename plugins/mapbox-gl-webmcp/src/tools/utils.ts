@@ -13,8 +13,10 @@ export function ownId(kind: 'source' | 'layer' | 'import', id: string | undefine
 
 export const targetSchema = {
     type: 'object',
-    properties: {layerId: {type: 'string'}, featuresetId: {type: 'string'}, importId: {type: 'string'}},
-    additionalProperties: false,
+    oneOf: [
+        {type: 'object', properties: {layerId: {type: 'string'}, importId: {type: 'string'}}, required: ['layerId'], additionalProperties: false},
+        {type: 'object', properties: {featuresetId: {type: 'string'}, importId: {type: 'string'}}, required: ['featuresetId'], additionalProperties: false}
+    ],
     description: 'Use {layerId} for a root style layer, {featuresetId} for a root style featureset, or {featuresetId, importId} for an imported featureset. Discover targets with style "get" and properties ["targets"].'
 } as const;
 export const featureIdSchema = {type: ['string', 'number']} as const;
@@ -119,20 +121,19 @@ export function targetName(t: Target): string {
 
 export function target(map: MapboxMap, input?: TargetInput): Target {
     if (input === undefined) throw new Error('Give a target. Run the feature tool with the action "list" to see the targets.');
-    const {layerId, featuresetId, importId} = input;
-    if ((layerId === undefined) === (featuresetId === undefined)) {
-        throw new Error('A target is {layerId} or {featuresetId, importId}. Run the feature tool with the action "list" to see the targets.');
-    }
-    if (layerId !== undefined && importId !== undefined) {
-        const using = featuresets(map).filter((f) => f.target.importId === importId && layers(map, f).some((l) => l?.id === layerId));
-        throw new Error(`GL JS queries only the layers of the root style, so it can't query layer "${layerId}" of import "${importId}". ${using.length ? `Use a featureset that draws it: ${using.map((f) => JSON.stringify(f.target)).join(', ')}.` : `No featureset of import "${importId}" draws it.`}`);
-    }
-    if (layerId !== undefined) {
+    const {importId} = input;
+    if ('layerId' in input) {
+        const {layerId} = input;
+        if (importId !== undefined) {
+            const using = featuresets(map).filter((f) => f.target.importId === importId && layers(map, f).some((l) => l?.id === layerId));
+            throw new Error(`GL JS queries only the layers of the root style, so it can't query layer "${layerId}" of import "${importId}". ${using.length ? `Use a featureset that draws it: ${using.map((f) => JSON.stringify(f.target)).join(', ')}.` : `No featureset of import "${importId}" draws it.`}`);
+        }
         const layer = map.getLayer(layerId);
         if (!layer) throw new Error(`No layer "${layerId}". Run the feature tool with the action "list" to see the targets.`);
         const source = 'source' in layer && typeof layer.source === 'string' ? layer.source : '';
         return {target: {layerId}, type: layer.type, source, sourceLayer: (layer as {'source-layer'?: string})['source-layer']};
     }
+    const {featuresetId} = input;
     const found = featuresets(map).find((f) => f.target.featuresetId === featuresetId && (f.target.importId ?? '') === (importId ?? ''));
     if (!found) throw new Error(`No featureset "${featuresetId}" ${importId ? `in import "${importId}"` : 'in the root style'}. Run the feature tool with the action "list" to see the targets.`);
     return found;
@@ -151,7 +152,7 @@ function toFound(list: (GeoJSONFeature | TargetFeature)[], t: Target): Found[] {
 }
 
 // GL JS reports an invalid filter as an error event, not by throwing.
-export function throwingGLErrors<T>(map: MapboxMap, call: () => T): T {
+export function throwErrorEvents<T>(map: MapboxMap, call: () => T): T {
     let reported: Error | undefined;
     const onError = ({error}: {error: Error}) => { reported ??= error; };
     map.on('error', onError);
@@ -169,7 +170,7 @@ export function throwingGLErrors<T>(map: MapboxMap, call: () => T): T {
 export function applyEach(map: MapboxMap, parts: [string, () => unknown][], rest: string): void {
     const failed = parts.flatMap(([name, apply]) => {
         try {
-            throwingGLErrors(map, apply);
+            throwErrorEvents(map, apply);
             return [];
         } catch (e) {
             return [`${name}: ${e instanceof Error ? e.message : String(e)}`];
@@ -196,7 +197,7 @@ export function each<T>(map: MapboxMap, on: Map<string, T>, noun: 'Marker' | 'Po
 export async function watched(map: MapboxMap, id: string, change: () => void) {
     let failed: Error | undefined;
     const onError = ({error}: {error: Error}) => { failed ??= error; };
-    throwingGLErrors(map, change);
+    throwErrorEvents(map, change);
     const source = map.getSource(id);
     source?.on('error', onError);
     try {
@@ -213,14 +214,14 @@ export function all(...filters: (FilterSpecification | null | undefined)[]): Fil
 }
 
 export function features(map: MapboxMap, t: Target, filter?: FilterSpecification): Found[] {
-    if (isFeatureset(t)) return toFound(throwingGLErrors(map, () => map.queryRenderedFeatures({target: t.target, filter})), t);
-    return toFound(throwingGLErrors(map, () => map.querySourceFeatures(t.source, {sourceLayer: t.sourceLayer, filter: all(map.getFilter(t.target.layerId), filter)})), t);
+    if (isFeatureset(t)) return toFound(throwErrorEvents(map, () => map.queryRenderedFeatures({target: t.target, filter})), t);
+    return toFound(throwErrorEvents(map, () => map.querySourceFeatures(t.source, {sourceLayer: t.sourceLayer, filter: all(map.getFilter(t.target.layerId), filter)})), t);
 }
 
 export function featuresAt(map: MapboxMap, t: Target, at: Infer<typeof lngLatSchema>, filter?: FilterSpecification): Found[] {
     const point = map.project(at);
-    if (isFeatureset(t)) return toFound(throwingGLErrors(map, () => map.queryRenderedFeatures(point, {target: t.target, filter})), t);
-    return toFound(throwingGLErrors(map, () => map.queryRenderedFeatures(point, {layers: [t.target.layerId], filter})), t);
+    if (isFeatureset(t)) return toFound(throwErrorEvents(map, () => map.queryRenderedFeatures(point, {target: t.target, filter})), t);
+    return toFound(throwErrorEvents(map, () => map.queryRenderedFeatures(point, {layers: [t.target.layerId], filter})), t);
 }
 
 export function byId(found: Found[], t: Target, id: FeatureId): Found[] {

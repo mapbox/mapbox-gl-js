@@ -5,39 +5,61 @@ import type {MapboxWebMCPTool} from '../index';
 import type {Found, Selector, Target} from './utils';
 import type {Infer, ObjectSchema} from '../schema';
 
+const ids = {type: 'array', items: featureIdSchema, default: []} as const;
 const inputSchema = {
     type: 'object',
-    properties: {
-        action: {type: 'string', enum: ['list', 'query', 'setFeatureState', 'removeFeatureState']},
-        target: targetSchema,
-        lngLat: {...lngLatSchema, description: '"query": find rendered features at this LngLat, also for a layer target.'},
-        filter: filterSchema,
-        distance: {
+    oneOf: [
+        {
             type: 'object',
-            properties: {lngLat: lngLatSchema, meters: {type: 'number'}},
-            required: ['lngLat', 'meters'],
-            additionalProperties: false,
-            description: 'Only features within meters of this LngLat.'
+            properties: {action: {enum: ['list']}, properties: {type: 'array', items: {enum: ['target', 'featureProperties']}}},
+            required: ['action'],
+            additionalProperties: false
         },
-        within: {...featureRefSchema, description: 'Only features within this polygon feature.'},
-        sort: {
+        {
             type: 'object',
-            properties: {property: {type: 'string'}, order: {type: 'string', enum: ['asc', 'desc']}},
-            required: ['property', 'order'],
-            additionalProperties: false,
-            description: '"query": sort matches by a feature property before applying limit.'
+            properties: {
+                action: {enum: ['query']},
+                target: targetSchema,
+                lngLat: {...lngLatSchema, description: 'Find rendered features at this LngLat, also for a layer target.'},
+                filter: filterSchema,
+                distance: {
+                    type: 'object',
+                    properties: {lngLat: lngLatSchema, meters: {type: 'number'}},
+                    required: ['lngLat', 'meters'],
+                    additionalProperties: false,
+                    description: 'Only features within meters of this LngLat.'
+                },
+                within: {...featureRefSchema, description: 'Only features within this polygon feature.'},
+                sort: {
+                    type: 'object',
+                    properties: {property: {type: 'string'}, order: {type: 'string', enum: ['asc', 'desc']}},
+                    required: ['property', 'order'],
+                    additionalProperties: false,
+                    description: 'Sort matches by a feature property before applying limit.'
+                },
+                limit: {...limitSchema, description: 'Caps returned rows. total counts matches before limit, including repeated rows for the same feature.'},
+                properties: {type: 'array', items: {enum: ['id', 'geometry', 'properties', 'state']}, description: 'The default omits geometry. For a feature without a GL JS id, id and state are null.'},
+                featureProperties: {...propertiesSchema, description: 'Select keys inside each feature\'s properties. If you pass the top-level properties field, include "properties" to return these keys. Missing keys return null.'}
+            },
+            required: ['action'],
+            additionalProperties: false
         },
-        limit: {...limitSchema, description: '"query": maximum number of features to return. total counts all matches before limit.'},
-        properties: {...propertiesSchema, description: '"list": select target and featureProperties. "query": select from id, geometry, properties and state. The default omits geometry. Missing keys return null. For a feature without a GL JS id, id and state are null.'},
-        featureProperties: {...propertiesSchema, description: '"query": select names inside each feature\'s properties. Missing names return null.'},
-        ids: {type: 'array', items: featureIdSchema, default: []},
-        state: {type: 'object', description: '"setFeatureState": assign values to keys in featureStateKeys.'},
-        key: {type: 'string', description: '"removeFeatureState": remove this key. Omit key to remove all keys the target reads.'}
-    },
-    required: ['action'],
-    additionalProperties: false
+        {
+            type: 'object',
+            properties: {action: {enum: ['setState']}, target: targetSchema, ids, state: {type: 'object', description: 'Assign values to keys in featureStateKeys.'}},
+            required: ['action', 'state'],
+            additionalProperties: false
+        },
+        {
+            type: 'object',
+            properties: {action: {enum: ['removeState']}, target: targetSchema, ids, key: {type: 'string', description: 'Remove this key. Omit key to remove all keys the target reads.'}},
+            required: ['action'],
+            additionalProperties: false
+        }
+    ]
 } as const satisfies ObjectSchema;
 type Input = Infer<typeof inputSchema>;
+type Of<A extends Input['action']> = Extract<Input, {action: A}>;
 
 function withinFilter(map: MapboxMap, ref: Infer<typeof featureRefSchema>): FilterSpecification {
     const area = featureByRef(map, ref).map((f) => f.geometry);
@@ -50,7 +72,7 @@ function sortValue(v: unknown) {
     return typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : undefined;
 }
 
-function listTargets(map: MapboxMap, {properties: keys}: Input) {
+function listTargets(map: MapboxMap, {properties: keys}: Of<'list'>) {
     return targetInputs(map).map((descriptor) => {
         let t: Target;
         let found: Found[];
@@ -64,7 +86,7 @@ function listTargets(map: MapboxMap, {properties: keys}: Input) {
     });
 }
 
-function query(map: MapboxMap, {target: targetInput, lngLat, filter: base, distance, within, sort, limit, properties: keys, featureProperties}: Input) {
+function query(map: MapboxMap, {target: targetInput, lngLat, filter: base, distance, within, sort, limit, properties: keys, featureProperties}: Of<'query'>) {
     const t = target(map, targetInput);
     const filter = all(
         base as FilterSpecification | undefined,
@@ -103,28 +125,28 @@ function checkRead(map: MapboxMap, t: Target, keys: string[]) {
     if (unread.length) throw new Error(`The feature state ${quote(unread)} isn't read by ${targetName(t)}, so it wouldn't show. ${read.length ? `It reads ${quote(read)}.` : 'It reads no feature state.'}`);
 }
 
-async function changeEach(map: MapboxMap, t: Target, ids: Input['ids'], change: (selector: Selector) => void) {
+async function changeEach(map: MapboxMap, t: Target, ids: Infer<typeof featureIdSchema>[], change: (selector: Selector) => void) {
     if (!ids.length) throw new Error('Give the ids of the features to change. Query the target to see them.');
     const found = isFeatureset(t) ? features(map, t) : [];
-    const changed: {id: Input['ids'][number]; selector: Selector}[] = [];
+    const changed: {id: Infer<typeof featureIdSchema>; selector: Selector}[] = [];
     applyEach(map, ids.map((id) => [`id ${JSON.stringify(id)}`, () => {
         const selector = isFeatureset(t) ? byId(found, t, id)[0].selector! : {source: t.source, sourceLayer: t.sourceLayer, id};
         change(selector);
         changed.push({id, selector});
     }]), 'The other ids changed. Query the features to see their feature state.');
     const rendered = await idle(map);
-    return {target: t.target, features: changed.map(({id, selector}) => ({id, state: map.getFeatureState(selector)})), ...rendered};
+    return {value: {target: t.target, features: changed.map(({id, selector}) => ({id, state: map.getFeatureState(selector)}))}, ...rendered};
 }
 
-function setFeatureState(map: MapboxMap, {target: targetInput, ids, state}: Input) {
+function setFeatureState(map: MapboxMap, {target: targetInput, ids, state}: Of<'setState'>) {
     const t = target(map, targetInput);
-    const keys = Object.keys(state ?? {});
+    const keys = Object.keys(state as object);
     if (!keys.length) throw new Error('Give state, an object of feature-state keys and values. The style read says which keys the target reads.');
     checkRead(map, t, keys);
     return changeEach(map, t, ids, (selector) => map.setFeatureState(selector, state as Record<string, unknown>));
 }
 
-function removeFeatureState(map: MapboxMap, {target: targetInput, ids, key}: Input) {
+function removeFeatureState(map: MapboxMap, {target: targetInput, ids, key}: Of<'removeState'>) {
     const t = target(map, targetInput);
     if (key !== undefined) checkRead(map, t, [key]);
     const keys = key !== undefined ? [key] : stateKeys(map, t);
@@ -134,18 +156,15 @@ function removeFeatureState(map: MapboxMap, {target: targetInput, ids, key}: Inp
 export const feature: MapboxWebMCPTool<typeof inputSchema> = {
     title: 'Features',
     description: `Query features or change feature state.
-"list" finds root style layers and featuresets from the root style and its imports. Each item has target and featureProperties, the property names of available features, or target and error if GL JS cannot query it.
-"query", "setFeatureState" and "removeFeatureState" require target.
-"query" reads source features in loaded tiles for a layer by default, or rendered features for a featureset. Move the camera to the area of interest. Set featureProperties and limit to narrow the result. GL JS can return a feature once per tile. If no features match, config may identify configuration properties that the target's filters or visibility read.
-"setFeatureState" and "removeFeatureState" require ids and return their feature state. Find ids with "query". For keys the target reads, call style "get" with properties ["targets"] and read featureStateKeys.`,
+Pass a target to "query" and move the camera to the area of interest first. A layer query reads source features. A featureset query or a query at lngLat reads rendered features. If a query is empty, check config in the result for configuration properties that affect the target.
+Use "list" to discover feature property names. For "setState" and "removeState", pass a target and at least one id from "query". Read featureStateKeys with style "get" and properties ["targets"] before changing feature state.`,
     inputSchema,
     execute(input, map) {
-        const actions = {
-            list: () => listTargets(map, input),
-            query: () => query(map, input),
-            setFeatureState: () => setFeatureState(map, input),
-            removeFeatureState: () => removeFeatureState(map, input)
-        };
-        return actions[input.action]();
+        switch (input.action) {
+        case 'list': return {value: listTargets(map, input)};
+        case 'query': return {value: query(map, input)};
+        case 'setState': return setFeatureState(map, input);
+        case 'removeState': return removeFeatureState(map, input);
+        }
     }
 };

@@ -13,6 +13,7 @@ npm install @mapbox/mapbox-gl-webmcp@experimental
 ```
 
 Add the control to your map and pass `mapboxgl` and `tools` for all tools, or an object with only the tools you want.
+[DOCS.md](DOCS.md) lists each tool and the input fields of each action.
 
 ```ts
 import mapboxgl from 'mapbox-gl';
@@ -92,13 +93,13 @@ map.addControl(new MapboxWebMCP({mapboxgl, tools: {
         inputSchema: {type: 'object', properties: {lng: {type: 'number'}, lat: {type: 'number'}}, required: ['lng', 'lat'], additionalProperties: false},
         async execute({lng, lat}, map) {
             map.setCenter([lng, lat]);
-            return {lng, lat};
+            return {value: {lng, lat}};
         }
     }
 }}));
 ```
 
-`execute` gets the checked input, typed from the schema, the map and the `mapboxgl` you passed.
+`execute` gets the checked input, typed from the schema, the map and the `mapboxgl` you passed. It returns `{value, note?}`: the agent gets `value` as JSON, and `note` next to it. To fail, it throws, and the agent gets the error message.
 
 ## Development
 

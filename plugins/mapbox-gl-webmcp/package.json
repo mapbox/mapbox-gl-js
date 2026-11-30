@@ -27,11 +27,12 @@
   "scripts": {
     "build": "rollup -c rollup.config.ts && npm run tsc",
     "tsc": "npm run build-dts --prefix ../.. && tsc --noEmit",
-    "eslint": "eslint src test",
+    "eslint": "eslint src test scripts",
     "watch": "rollup -c rollup.config.ts --watch",
     "test": "npm run build-esm-dev --prefix ../.. && npm run build && vitest --run",
     "check:fast": "npm run tsc && npm run eslint",
-    "check:task": "npm run check:fast && npm test"
+    "check:task": "npm run check:fast && npm test",
+    "docs": "tsx scripts/docs.ts"
   },
   "files": [
     "dist/",

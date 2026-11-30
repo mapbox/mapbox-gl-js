@@ -1,4 +1,4 @@
-import {applyEach, featuresets, idle, importStyle, isFeatureset, layers, ownId, OWN_PREFIX, pick, propertiesSchema, stateKeys, target, targetInputs, throwingGLErrors} from './utils';
+import {applyEach, featuresets, idle, importStyle, isFeatureset, layers, ownId, OWN_PREFIX, pick, propertiesSchema, stateKeys, target, targetInputs, throwErrorEvents} from './utils';
 
 import type {ExpressionSpecification, ImportSpecification, LightsSpecification, Map as MapboxMap} from 'mapbox-gl';
 import type {MapboxWebMCPTool} from '../index';
@@ -8,31 +8,54 @@ const LEFT_OUT = ['layers', 'sources', 'color-theme', 'metadata'];
 
 const inputSchema = {
     type: 'object',
-    properties: {
-        action: {type: 'string', enum: ['get', 'set', 'addImport', 'removeImport']},
-        properties: {...propertiesSchema, description: `"get": select root level properties or derived fields. Request ${LEFT_OUT.join(', ')} explicitly. Missing fields return null.`},
-        config: {type: 'object', description: '"set": configuration property values by import id, then property name. Use "" for the root style.'},
-        projection: {type: 'string', description: 'Such as "globe".'},
-        language: {type: 'string', description: 'Such as "fr".'},
-        terrain: {
-            type: ['object', 'null'],
-            description: 'To enable terrain, supply the id of a raster-dem source. Use the source tool to find or add one, for example with url "mapbox://mapbox.mapbox-terrain-dem-v1". Omit source to adjust exaggeration on active terrain. Use null to turn off terrain.',
-            properties: {source: {type: 'string'}, exaggeration: {type: ['number', 'array']}},
+    oneOf: [
+        {
+            type: 'object',
+            properties: {
+                action: {enum: ['get']},
+                properties: {...propertiesSchema, description: `Select root level properties or derived fields. Request ${LEFT_OUT.join(', ')} explicitly. Missing fields return null.`},
+                importId: {type: 'string', description: 'Read the imported style. Omit importId to read the root style.'}
+            },
+            required: ['action'],
             additionalProperties: false
         },
-        fog: {type: ['object', 'null']},
-        lights: {type: ['array', 'null']},
-        rain: {type: ['object', 'null']},
-        snow: {type: ['object', 'null']},
-        worldview: {type: ['string', 'null']},
-        import: {type: 'object', description: 'A GL JS import specification for "addImport".'},
-        importId: {type: 'string', description: '"get": read the imported style. Omit importId to read the root style. "removeImport": the id to remove.'},
-        beforeId: {type: 'string', description: '"addImport": insert before this existing import id. With an unknown id, the call can add the import and still return an error.'}
-    },
-    required: ['action'],
-    additionalProperties: false
+        {
+            type: 'object',
+            properties: {
+                action: {enum: ['set']},
+                config: {type: 'object', description: 'Configuration property values by import id, then property name. Use "" for the root style.'},
+                projection: {type: 'string', description: 'Such as "globe".'},
+                language: {type: 'string', description: 'Such as "fr".'},
+                terrain: {
+                    type: ['object', 'null'],
+                    description: 'To enable terrain, supply the id of a raster-dem source. Use the source tool to find or add one, for example with url "mapbox://mapbox.mapbox-terrain-dem-v1". Omit source to adjust exaggeration on active terrain. Use null to turn off terrain.',
+                    properties: {source: {type: 'string'}, exaggeration: {type: ['number', 'array']}},
+                    additionalProperties: false
+                },
+                fog: {type: ['object', 'null']},
+                lights: {type: ['array', 'null']},
+                rain: {type: ['object', 'null']},
+                snow: {type: ['object', 'null']},
+                worldview: {type: ['string', 'null']}
+            },
+            required: ['action'],
+            additionalProperties: false
+        },
+        {
+            type: 'object',
+            properties: {
+                action: {enum: ['addImport']},
+                import: {type: 'object', description: 'A GL JS import specification.'},
+                beforeId: {type: 'string', description: 'Insert before this existing import id. With an unknown id, the call can add the import and still return an error.'}
+            },
+            required: ['action', 'import'],
+            additionalProperties: false
+        },
+        {type: 'object', properties: {action: {enum: ['removeImport']}, importId: {type: 'string', description: 'Use an id from "get" with properties ["imports"].'}}, required: ['action'], additionalProperties: false}
+    ]
 } as const satisfies ObjectSchema;
 type Input = Infer<typeof inputSchema>;
+type Of<A extends Input['action']> = Extract<Input, {action: A}>;
 type Terrain = {source?: string; exaggeration?: number | ExpressionSpecification};
 
 function configOf(map: MapboxMap, ids: string[]) {
@@ -56,7 +79,7 @@ function targets(map: MapboxMap, descriptors: ReturnType<typeof targetInputs>) {
     });
 }
 
-function getStyle(map: MapboxMap, {properties, importId}: Pick<Input, 'properties' | 'importId'>) {
+function getStyle(map: MapboxMap, {properties, importId}: Of<'get'>) {
     const spec = importId ? importStyle(map, importId) : undefined;
     const style = (spec?.data ?? map.getStyle()) as Record<string, unknown> & {imports?: {id: string; url?: string}[]};
     const [language] = [map.getLanguage()].flat();
@@ -73,7 +96,7 @@ function getStyle(map: MapboxMap, {properties, importId}: Pick<Input, 'propertie
     return properties ? pick(result, properties) : Object.fromEntries(Object.entries(result).filter(([key]) => !LEFT_OUT.includes(key)));
 }
 
-async function setStyle(map: MapboxMap, input: Input) {
+async function setStyle(map: MapboxMap, input: Of<'set'>) {
     const config = Object.entries(input.config ?? {}).flatMap(([id, values]) => {
         if (typeof values !== 'object' || values === null || Array.isArray(values)) throw new Error(`The config of "${id}" must be an object of configuration property names and values.`);
         return Object.entries(values as Record<string, unknown>).map(([name, value]) => [id, name, value] as const);
@@ -104,7 +127,7 @@ async function setStyle(map: MapboxMap, input: Input) {
         worldview: () => map.getWorldview()
     };
     const given = Object.keys(input).filter((key) => key in readBack);
-    return {...(config.length && {config: read}), ...Object.fromEntries(given.map((key) => [key, readBack[key]() ?? null])), ...rendered};
+    return {value: {...(config.length && {config: read}), ...Object.fromEntries(given.map((key) => [key, readBack[key]() ?? null]))}, ...rendered};
 }
 
 function importIds(map: MapboxMap): string[] {
@@ -112,17 +135,16 @@ function importIds(map: MapboxMap): string[] {
 }
 
 function listImports(map: MapboxMap) {
-    return {imports: (map.getStyle().imports ?? []).map(({id, url}) => ({id, url}))};
+    return (map.getStyle().imports ?? []).map(({id, url}) => ({id, url}));
 }
 
 // GL JS loads an import after addImport returns, and its error event does not name the import.
-async function addImport(map: MapboxMap, {import: spec, beforeId}: Input) {
-    if (!spec) throw new Error('Give the import, as GL JS addImport takes it.');
+async function addImport(map: MapboxMap, {import: spec, beforeId}: Of<'addImport'>) {
     const id = ownId('import', (spec as {id?: string}).id);
     const had = importIds(map).includes(id);
     let refused: Error | undefined;
     try {
-        throwingGLErrors(map, () => map.addImport(spec as ImportSpecification, beforeId));
+        throwErrorEvents(map, () => map.addImport(spec as ImportSpecification, beforeId));
     } catch (e) {
         // GL JS adds the import also when it reports that beforeId is not one of its imports.
         if (had || !importIds(map).includes(id) || !(e instanceof Error)) throw e;
@@ -150,30 +172,29 @@ async function addImport(map: MapboxMap, {import: spec, beforeId}: Input) {
         const next = ids[ids.indexOf(id) + 1];
         throw new Error(`${refused.message} GL JS added the import "${id}" anyway${next ? `, before the import "${next}"` : ''}.`);
     }
-    return {...listImports(map), ...rendered};
+    return {value: listImports(map), ...rendered};
 }
 
-async function removeImport(map: MapboxMap, {importId}: Input) {
+async function removeImport(map: MapboxMap, {importId}: Of<'removeImport'>) {
     const id = ownId('import', importId);
-    throwingGLErrors(map, () => map.removeImport(id));
+    throwErrorEvents(map, () => map.removeImport(id));
     const rendered = await idle(map);
-    return {...listImports(map), ...rendered};
+    return {value: listImports(map), ...rendered};
 }
 
 export const style: MapboxWebMCPTool<typeof inputSchema> = {
     title: 'Style',
     description: `Read or change the map style and its imports.
-"get" can select fields with properties. For configuration, request ["config", "schema"] for values and allowed inputs by import id. For feature queries or feature state, request ["targets"] for layers, featuresets and the feature-state keys they read. For author metadata, request ["metadata", "featuresets"]. For an imported featureset, also pass its importId.
-"set" applies each change separately. It returns the changed fields on success, or GL JS errors for failed changes.
-"addImport" requires import.id. "removeImport" requires importId. Both require ids that start with "${OWN_PREFIX}" and return the imports.`,
+Before changing configuration properties, call "get" with properties ["config", "schema"] for values and allowed inputs by import id. For feature queries or feature state, request ["targets"]. For author metadata, request ["metadata", "featuresets"] and pass importId for an imported style.
+"set" returns the changed fields. If any change fails, use "get" to check which changes applied.
+"addImport" requires import.id and "removeImport" requires importId. Both require ids that start with "${OWN_PREFIX}" and return the import list.`,
     inputSchema,
     execute(input, map) {
-        const actions = {
-            get: () => getStyle(map, input),
-            set: () => setStyle(map, input),
-            addImport: () => addImport(map, input),
-            removeImport: () => removeImport(map, input)
-        };
-        return actions[input.action]();
+        switch (input.action) {
+        case 'get': return {value: getStyle(map, input)};
+        case 'set': return setStyle(map, input);
+        case 'addImport': return addImport(map, input);
+        case 'removeImport': return removeImport(map, input);
+        }
     }
 };

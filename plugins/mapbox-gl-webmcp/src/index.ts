@@ -18,11 +18,12 @@ export type JsonValue =
 export type MapboxWebMCPToolResult =
     | {type: 'success'; value: JsonValue; note?: string}
     | {type: 'error'; error: {message: string}};
+export type MapboxWebMCPToolOutput = {value: unknown; note?: string};
 export type MapboxWebMCPTool<Schema extends ObjectSchema> = {
     title?: string;
     description: string;
     inputSchema: Schema;
-    execute: (input: Infer<Schema>, map: MapboxMap, mapboxgl: MapboxGLModule) => unknown;
+    execute: (input: Infer<Schema>, map: MapboxMap, mapboxgl: MapboxGLModule) => MapboxWebMCPToolOutput | Promise<MapboxWebMCPToolOutput>;
 };
 
 type ModelContext = {
@@ -47,14 +48,15 @@ async function runTool<S extends ObjectSchema>(tool: MapboxWebMCPTool<S>, input:
         const checked = check(tool.inputSchema, input ?? {}) as Infer<S>;
         const counterName = (tool as {[counter]?: string})[counter];
         if (counterName) counts.set(counterName, (counts.get(counterName) ?? 0) + 1);
-        const result = await tool.execute(checked, map, mapboxgl);
+        const {value: result, note} = await tool.execute(checked, map, mapboxgl);
         let lost = 0;
         const text = JSON.stringify(result ?? null, (_key, value: unknown) => {
             if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) lost++;
             return value;
         });
         const json = JSON.parse(text) as JsonValue;
-        return {type: 'success', value: json, ...(lost && {note: `JSON can't hold ${lost} of the values, such as NaN, Infinity or undefined, so they came back as null or were left out.`})};
+        const notes = [note, lost && `JSON can't hold ${lost} of the values, such as NaN, Infinity or undefined, so they came back as null or were left out.`].filter(Boolean);
+        return {type: 'success', value: json, ...(notes.length && {note: notes.join(' ')})};
     } catch (error) {
         return {type: 'error', error: {message: error instanceof Error ? error.message : String(error)}};
     }

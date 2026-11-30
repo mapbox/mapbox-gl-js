@@ -126,6 +126,11 @@ _Avoid_: label
 
 What a tool call returns to the agent.
 
+### Note
+
+A message next to a successful result, about something that the call could not complete, such as rendering. A note never means that a change failed.
+_Avoid_: warning, error
+
 ### Essentials
 
 The part of a result that is of high value to the agent for its cost in context.

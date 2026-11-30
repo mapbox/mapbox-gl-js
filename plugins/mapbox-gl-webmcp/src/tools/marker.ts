@@ -1,46 +1,66 @@
 import {newPopup, popupOptionsSchema} from './popup';
-import {applyEach, each, lngLatSchema, pick, propertiesSchema} from './utils';
+import {applyEach, each, lngLatSchema, pick} from './utils';
 
 import type {Map as MapboxMap, Marker, MarkerOptions} from 'mapbox-gl';
 import type {MapboxGLModule, MapboxWebMCPTool} from '../index';
 import type {Infer, ObjectSchema} from '../schema';
 
-const markerSchema = {
-    type: 'object',
-    properties: {
-        id: {type: 'string', description: '"update": a marker id from "add" or "list".'},
-        lngLat: lngLatSchema,
-        html: {type: 'string', description: 'An element in place of the default marker.'},
-        color: {type: 'string'},
-        scale: {type: 'number'},
-        anchor: {type: 'string'},
-        offset: {type: 'array', items: {type: 'number'}, description: '[x, y] in pixels. Negative x moves left and negative y moves up.'},
-        rotation: {type: 'number'},
-        rotationAlignment: {type: 'string'},
-        pitchAlignment: {type: 'string'},
-        occludedOpacity: {type: 'number'},
-        className: {type: 'string'},
-        altitude: {type: 'number'},
-        draggable: {type: 'boolean'},
-        clickTolerance: {type: 'number'},
-        popup: {...popupOptionsSchema, description: 'The popup that a click on the marker opens.'},
-        popupOpen: {type: 'boolean', description: 'Open or close the marker popup. The marker needs a popup.'}
-    },
-    additionalProperties: false
+const markerFields = {
+    id: {type: 'string', description: 'A marker id from "add" or "list".'},
+    lngLat: lngLatSchema,
+    html: {type: 'string', description: 'An element in place of the default marker.'},
+    color: {type: 'string'},
+    scale: {type: 'number'},
+    anchor: {type: 'string'},
+    offset: {type: 'array', items: {type: 'number'}, description: '[x, y] in pixels. Negative x moves left and negative y moves up.'},
+    rotation: {type: 'number'},
+    rotationAlignment: {type: 'string'},
+    pitchAlignment: {type: 'string'},
+    occludedOpacity: {type: 'number'},
+    className: {type: 'string'},
+    altitude: {type: 'number'},
+    draggable: {type: 'boolean'},
+    clickTolerance: {type: 'number'},
+    popup: {...popupOptionsSchema, description: 'The popup that a click on the marker opens.'},
+    popupOpen: {type: 'boolean', description: 'Open or close the marker popup. The marker needs a popup.'}
 } as const;
+const {id: markerId, ...newMarkerFields} = markerFields;
+const {lngLat, rotation, draggable, popup, popupOpen} = markerFields;
+const properties = {type: 'array', items: {enum: ['id', 'lngLat', 'offset', 'rotation', 'rotationAlignment', 'pitchAlignment', 'occludedOpacity', 'altitude', 'draggable', 'popup']}, description: 'A marker without a popup returns null for popup.'} as const;
 const inputSchema = {
     type: 'object',
-    properties: {
-        action: {type: 'string', enum: ['list', 'add', 'update', 'remove']},
-        markers: {type: 'array', items: markerSchema, default: []},
-        ids: {type: 'array', items: {type: 'string'}},
-        properties: {...propertiesSchema, description: '"list": select marker fields such as ["id", "lngLat"]. Missing fields return null.'}
-    },
-    required: ['action'],
-    additionalProperties: false
+    oneOf: [
+        {
+            type: 'object',
+            properties: {action: {enum: ['list']}, properties},
+            required: ['action'],
+            additionalProperties: false
+        },
+        {
+            type: 'object',
+            properties: {
+                action: {enum: ['add']},
+                markers: {type: 'array', items: {type: 'object', properties: newMarkerFields, additionalProperties: false}, default: []},
+                properties
+            },
+            required: ['action'],
+            additionalProperties: false
+        },
+        {
+            type: 'object',
+            properties: {
+                action: {enum: ['set']},
+                markers: {type: 'array', items: {type: 'object', properties: {id: markerId, lngLat, rotation, draggable, popup, popupOpen}, additionalProperties: false}, default: []},
+                properties
+            },
+            required: ['action'],
+            additionalProperties: false
+        },
+        {type: 'object', properties: {action: {enum: ['remove']}, ids: {type: 'array', items: {type: 'string'}}, properties}, required: ['action'], additionalProperties: false}
+    ]
 } as const satisfies ObjectSchema;
 type Input = Infer<typeof inputSchema>;
-type MarkerInput = Infer<typeof markerSchema>;
+type Of<A extends Input['action']> = Extract<Input, {action: A}>;
 type Markers = Map<string, Marker>;
 
 const mapMarkers = new WeakMap<MapboxMap, Markers>();
@@ -75,7 +95,7 @@ function setPopupOpen(marker: Marker, open: boolean): void {
     if (popup.isOpen() !== open) marker.togglePopup();
 }
 
-function addMarker(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Markers, {id: _, lngLat, html, popup: popupInput, popupOpen: __, ...options}: MarkerInput): string {
+function addMarker(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Markers, {lngLat, html, popup: popupInput, popupOpen: __, ...options}: Of<'add'>['markers'][number]): string {
     if (!lngLat) throw new Error('A marker needs a lngLat.');
     const id = `mapbox-webmcp-marker-${++markersOnPage}`;
     let element: HTMLElement | undefined;
@@ -91,7 +111,7 @@ function addMarker(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Markers, {
     return id;
 }
 
-function addMarkers(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Markers, {markers: given}: Input) {
+function addMarkers(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Markers, {markers: given}: Of<'add'>) {
     if (!given.length) throw new Error('Give the markers to add.');
     const added: string[] = [];
     applyEach(map, given.flatMap((input, i): [string, () => unknown][] => {
@@ -102,7 +122,7 @@ function addMarkers(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Markers, 
     return listMarkers(shown(map, markers)).filter((m) => added.includes(m.id));
 }
 
-function updateMarkers(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Markers, {markers: given}: Input) {
+function setMarkers(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Markers, {markers: given}: Of<'set'>) {
     if (!given.length) throw new Error('Give the markers to update, each with its id.');
     const unique = each(map, shown(map, markers), 'Marker', given.map(({id}) => id ?? ''), 'update', (marker, id) => given.filter((input) => input.id === id).flatMap(({lngLat, rotation, draggable, popup, popupOpen}) => {
         const parts: [string, () => unknown][] = [];
@@ -116,7 +136,7 @@ function updateMarkers(map: MapboxMap, mapboxgl: MapboxGLModule, markers: Marker
     return listMarkers(shown(map, markers)).filter((m) => unique.includes(m.id));
 }
 
-function removeMarkers(map: MapboxMap, markers: Markers, {ids}: Input) {
+function removeMarkers(map: MapboxMap, markers: Markers, {ids}: Of<'remove'>) {
     each(map, shown(map, markers), 'Marker', ids, 'remove', (marker, id) => [[`Marker "${id}"`, () => {
         marker.remove();
         markers.delete(id);
@@ -126,20 +146,17 @@ function removeMarkers(map: MapboxMap, markers: Markers, {ids}: Input) {
 
 export const marker: MapboxWebMCPTool<typeof inputSchema> = {
     title: 'Markers',
-    description: `Manage markers this tool adds. For a popup that opens on marker click, set the marker's popup.
-"add" requires lngLat for each marker and returns each marker with its id.
-"update" needs an id for each marker and can change lngLat, rotation, draggable, popup and popupOpen.
-"list" finds markers still on the map. "remove" removes the given ids and returns the remaining markers.`,
+    description: `Manage markers that this tool adds. Set popup on a marker for content that opens on click. Use the popup tool for standalone popups.
+"add" requires lngLat for each marker. For "set", pass an id from "add" or "list" for each marker. "remove" returns the remaining markers. If a batch reports an error, use "list" to check which changes applied before retrying.`,
     inputSchema,
     execute(input, map, mapboxgl) {
         const markers: Markers = mapMarkers.get(map) ?? new Map<string, Marker>();
         mapMarkers.set(map, markers);
-        const actions = {
-            list: () => listMarkers(shown(map, markers)).map((m) => pick(m, input.properties)),
-            add: () => addMarkers(map, mapboxgl, markers, input),
-            update: () => updateMarkers(map, mapboxgl, markers, input),
-            remove: () => removeMarkers(map, markers, input)
-        };
-        return actions[input.action]();
+        switch (input.action) {
+        case 'list': return {value: listMarkers(shown(map, markers)).map((m) => pick(m, input.properties))};
+        case 'add': return {value: addMarkers(map, mapboxgl, markers, input).map((m) => pick(m, input.properties))};
+        case 'set': return {value: setMarkers(map, mapboxgl, markers, input).map((m) => pick(m, input.properties))};
+        case 'remove': return {value: removeMarkers(map, markers, input).map((m) => pick(m, input.properties))};
+        }
     }
 };
