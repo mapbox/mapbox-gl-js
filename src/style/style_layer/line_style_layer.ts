@@ -222,6 +222,10 @@ class LineStyleLayer extends StyleLayer {
         return this.layout && this.layout.get('line-elevation-reference') !== 'none';
     }
 
+    override hasRoadElevation(): boolean {
+        return this.layout && this.layout.get('line-elevation-reference') === 'hd-road-markup';
+    }
+
     override mayUse(type: RuntimeModuleType): boolean {
         if (type === 'HD') return rawLayoutMayUseHD(this, 'line-elevation-reference', v => v === 'hd-road-markup');
         if (type === 'Lite') return lineMayUseLite(this);

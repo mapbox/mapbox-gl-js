@@ -597,7 +597,7 @@ class SourceCache extends Evented {
      * @param {tileSize} tileSize If needed to get lower resolution ideal cover,
      * override source.tileSize used in tile cover calculation.
      */
-    update(transform: Transform, tileSize?: number, updateForTerrain?: boolean, directionalLight?: vec3, elevatedLayers?: boolean) {
+    update(transform: Transform, tileSize?: number, updateForTerrain?: boolean, directionalLight?: vec3, elevatedLayers?: boolean, roadElevatedLayers?: boolean) {
         this.transform = transform;
         if (!this._sourceLoaded || this._paused || this.transform.freezeTileCoverage) { return; }
         assert(!(updateForTerrain && !this.usedForTerrain));
@@ -703,7 +703,7 @@ class SourceCache extends Evented {
                 // Extend tile cover beyond the ground-level horizon for underground tunnel geometry.
                 // Only extend if zoom >= 18 and tunnel features are loaded. Sources that take road
                 // elevation from other sources (e.g. GeoJSON, traffic) learn about tunnels from the snapshot.
-                if (coveringZoom >= 18 && (this._hasTunnelGeometry() || this._hasTunnelsInElevationSnapshot())) {
+                if (coveringZoom >= 18 && (this._hasTunnelGeometry() || (roadElevatedLayers && this._hasTunnelsInElevationSnapshot()))) {
                     const TUNNEL_TILE_COVER_DEPTH = 20.0; // meters
                     const tunnelTileIDs = transform.extendTileCoverForTunnels(idealTileIDs, frustum, idealZoom, coveringZoom, TUNNEL_TILE_COVER_DEPTH);
                     for (const id of tunnelTileIDs) {

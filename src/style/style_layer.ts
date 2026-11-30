@@ -412,6 +412,10 @@ class StyleLayer extends Evented {
         return false;
     }
 
+    hasRoadElevation(): boolean {
+        return this.hasElevation();
+    }
+
     // Conservative predicate used to preload a lazy module on both threads before the
     // first relevant tile parses/deserializes. Reads the *raw* layout declaration via
     // `_layoutValues` because this runs on the worker before layers have been
