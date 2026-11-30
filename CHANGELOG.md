@@ -1,4 +1,7 @@
 ## Unreleased
+
+## 3.37.0-rc.1
+
 - Add `Map#setTransition` and `Map#getTransition` to change the style transition at runtime, and `Map#setFadeDuration` and `Map#getFadeDuration` to change the label fade duration at runtime.
 - Fix `setFog`, `setTerrain`, `setRain` and `setSnow` resetting the style transition duration to zero.
 - Fix `model-color` so `model` layer that uses the property looks slightly different.
