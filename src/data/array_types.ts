@@ -1213,11 +1213,12 @@ register(StructArrayLayout2f8, 'StructArrayLayout2f8');
 /**
  * Implementation of the StructArray layout:
  * [0]: Uint32[1]
- * [4]: Uint16[3]
+ * [4]: Uint16[2]
+ * [8]: Uint32[1]
  *
  * @private
  */
-class StructArrayLayout1ul3ui12 extends StructArray implements IStructArrayLayout {
+class StructArrayLayout1ul2ui1ul12 extends StructArray implements IStructArrayLayout {
 
     override _refreshViews() {
         this.uint8 = new Uint8Array(this.arrayBuffer);
@@ -1237,13 +1238,13 @@ class StructArrayLayout1ul3ui12 extends StructArray implements IStructArrayLayou
         this.uint32[o4 + 0] = v0;
         this.uint16[o2 + 2] = v1;
         this.uint16[o2 + 3] = v2;
-        this.uint16[o2 + 4] = v3;
+        this.uint32[o4 + 2] = v3;
         return i;
     }
 }
 
-StructArrayLayout1ul3ui12.prototype.bytesPerElement = 12;
-register(StructArrayLayout1ul3ui12, 'StructArrayLayout1ul3ui12');
+StructArrayLayout1ul2ui1ul12.prototype.bytesPerElement = 12;
+register(StructArrayLayout1ul2ui1ul12, 'StructArrayLayout1ul2ui1ul12');
 
 /**
  * Implementation of the StructArray layout:
@@ -1582,7 +1583,7 @@ class FeatureIndexStruct extends Struct {
     get featureIndex(): number { return this._structArray.uint32[this._pos4 + 0]!; }
     get sourceLayerIndex(): number { return this._structArray.uint16[this._pos2 + 2]!; }
     get bucketIndex(): number { return this._structArray.uint16[this._pos2 + 3]!; }
-    get layoutVertexArrayOffset(): number { return this._structArray.uint16[this._pos2 + 4]!; }
+    get layoutVertexArrayOffset(): number { return this._structArray.uint32[this._pos4 + 2]!; }
 }
 
 FeatureIndexStruct.prototype.size = 12;
@@ -1592,7 +1593,7 @@ export type FeatureIndex = FeatureIndexStruct;
 /**
  * @private
  */
-export class FeatureIndexArray extends StructArrayLayout1ul3ui12 {
+export class FeatureIndexArray extends StructArrayLayout1ul2ui1ul12 {
     /**
      * Return the FeatureIndexStruct at the given location in the array.
      * @param {number} index The index of the element.
@@ -1680,7 +1681,7 @@ export {
     StructArrayLayout11f44,
     StructArrayLayout9f36,
     StructArrayLayout2f8,
-    StructArrayLayout1ul3ui12,
+    StructArrayLayout1ul2ui1ul12,
     StructArrayLayout1ui2,
     StructArrayLayout4b4,
     StructArrayLayout16f64,

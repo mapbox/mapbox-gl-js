@@ -99,8 +99,7 @@ class ClipBucket implements Bucket {
             const {geometry, index, sourceLayerIndex} = bucketFeature;
 
             this.addFeature(bucketFeature, geometry, index, canonical, {}, options.availableImages, options.brightness);
-            const feature = features[index]!.feature;
-            options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
+            options.featureIndex.insert(geometry, index, sourceLayerIndex, this.index);
         }
     }
 

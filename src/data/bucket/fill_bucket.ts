@@ -149,8 +149,7 @@ class FillBucket implements Bucket {
                 this.addFeature(bucketFeature, geometry, index, canonical, {}, options.availableImages, options.brightness, options.elevationFeatures);
             }
 
-            const feature = features[index]!.feature;
-            options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
+            options.featureIndex.insert(geometry, index, sourceLayerIndex, this.index);
         }
 
         // Build per-FRC-level segments for non-pattern features (pattern features

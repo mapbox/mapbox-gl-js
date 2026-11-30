@@ -21,6 +21,9 @@
 - Fix custom sources occasionally showing an outdated tile image after `update()` is called several times in quick succession.
 - Compile fewer shader variants when shadows are disabled and for symbols on the globe.
 - Fix a faint seam between repeats of a `line-pattern` image, and pattern images being slightly squeezed along the line.
+- Fix `fill-extrusion-pattern-cross-fade` causing extra shader compilation and not being applied on some tiles with shadows enabled.
+- Fix fill-extrusion buildings hidden by a `clip` layer still being returned by `queryRenderedFeatures`.
+- Fix a GPU memory leak in fill-extrusion layers with `fill-extrusion-line-width`.
 
 ## 3.36.0
 

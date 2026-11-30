@@ -1,0 +1,121 @@
+{
+  "version": 8,
+  "description": "Pattern cross-fade is applied on tiles drawn with a single shadow cascade.",
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 192
+    }
+  },
+  "lights": [
+    {
+      "type": "ambient",
+      "id": "ambient",
+      "properties": {
+        "intensity": 0.5
+      }
+    },
+    {
+      "type": "directional",
+      "id": "sun",
+      "properties": {
+        "intensity": 0.5,
+        "cast-shadows": true,
+        "direction": [
+          300,
+          45
+        ]
+      }
+    }
+  ],
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "buffer": 0,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.0004,
+                    0
+                  ],
+                  [
+                    -0.0002,
+                    0.0002
+                  ],
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    -0.0002,
+                    -0.0002
+                  ],
+                  [
+                    -0.0004,
+                    0
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0,
+                    -0.0002
+                  ],
+                  [
+                    0,
+                    0.0002
+                  ],
+                  [
+                    0.0003,
+                    0.0002
+                  ],
+                  [
+                    0.0003,
+                    -0.0002
+                  ],
+                  [
+                    0,
+                    -0.0002
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "sprite": "local://sprites/standard",
+  "pitch": 0,
+  "zoom": 18,
+  "layers": [
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-pattern-cross-fade": 0.5,
+        "fill-extrusion-pattern": [
+          "image",
+          "golf-dark",
+          "bicycle-dark"
+        ],
+        "fill-extrusion-height": 10
+      }
+    }
+  ]
+}

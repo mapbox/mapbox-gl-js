@@ -1059,7 +1059,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
             this.programConfigurations.populatePaintArrays(building.layoutVertexArray.length, feature, index, {}, options.availableImages, canonical, options.brightness);
             this.groundEffect.addPaintPropertiesData(feature, index, {}, options.availableImages, canonical, options.brightness);
 
-            options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index, vertexArrayOffset);
+            options.featureIndex.insert(geometry, index, sourceLayerIndex, this.index, vertexArrayOffset);
         }
 
         disabledFootprintLookup.forEach(({buildingId, footprintIndex}) => {

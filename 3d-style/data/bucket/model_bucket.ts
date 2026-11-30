@@ -261,7 +261,7 @@ class ModelBucket implements Bucket {
                 // Padding is just and estimated suitable for models only covering <= 1/16 of tile EXTENTS.
                 // Actual model bounds are not yet available at this stage. To compensate for larger models,
                 // 'maxFeatureQueryRadius()' is used to query largest model bounds
-                options.featureIndex.insert(feature, bucketFeature.geometry, index, sourceLayerIndex, this.index, this.instancesPerModel[modelId]!.instancedDataArray.length, EXTENT / 32);
+                options.featureIndex.insert(bucketFeature.geometry, index, sourceLayerIndex, this.index, this.instancesPerModel[modelId]!.instancedDataArray.length, EXTENT / 32);
             }
         }
         this.lookup = null;

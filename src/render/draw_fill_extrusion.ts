@@ -8,7 +8,6 @@ import FillExtrusionBucket, {
     fillExtrusionHeightLift,
     ELEVATION_SCALE,
     ELEVATION_OFFSET,
-    HIDDEN_BY_REPLACEMENT,
 } from '../data/bucket/fill_extrusion_bucket';
 import {
     fillExtrusionUniformValues,
@@ -161,7 +160,6 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
         if (useGroundEffects && Standard.drawGroundEffect) {
             assert(immediateMode ? !rtt : !!rtt);
 
-            const opacity = layer.paint.get('fill-extrusion-opacity');
             const aoIntensity = layer.paint.get('fill-extrusion-ambient-occlusion-intensity');
             const aoRadius = layer.paint.get('fill-extrusion-ambient-occlusion-ground-radius');
             const floodLightIntensity = layer.paint.get('fill-extrusion-flood-light-intensity');
@@ -336,8 +334,8 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
 
     const zeroRoofRadius = edgeRadius > 0 && !layer.paint.get('fill-extrusion-rounded-roof');
     const roofEdgeRadius = zeroRoofRadius ? 0.0 : edgeRadius;
-    const heightLift = tr.projection.name === 'globe' ? fillExtrusionHeightLift() : 0;
     const isGlobeProjection = tr.projection.name === 'globe';
+    const heightLift = isGlobeProjection ? fillExtrusionHeightLift() : 0;
     const globeToMercator = isGlobeProjection ? globeToMercatorTransition(tr.zoom) : 0.0;
     const mercatorCenter: [number, number] = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
 
@@ -403,15 +401,13 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
     }
 
     if (shadowRenderer && shadowRenderer.enabled && !isShadowPass) {
-        baseDefines.push('RENDER_SHADOWS');
-        if (shadowRenderer.useNormalOffset) {
-            baseDefines.push('NORMAL_OFFSET');
-        }
+        baseDefines.push('RENDER_SHADOWS', 'NORMAL_OFFSET');
         singleCascadeDefines = baseDefines.concat(['SHADOWS_SINGLE_CASCADE']);
     }
 
     const programName = drawDepth ? 'fillExtrusionDepth' : (image ? 'fillExtrusionPattern' : 'fillExtrusion');
     const stats = layer.getLayerRenderingStats();
+    const shouldUseVerticalGradient = layer.paint.get('fill-extrusion-vertical-gradient');
     for (const coord of coords) {
         const tile = source.getTile(coord);
         const bucket = tile.getBucket(layer) as FillExtrusionBucket;
@@ -440,12 +436,12 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
             if (primaryPosTo) programConfiguration.setConstantPatternPositions(primaryPosTo, secondaryPosTo!);
         }
 
+        let defines = singleCascade ? singleCascadeDefines! : baseDefines;
         if (patternTransition > 0 && (transitionableConstantPattern || !!programConfiguration.getPatternTransitionVertexBuffer('fill-extrusion-pattern'))) {
-            baseDefines.push('FILL_EXTRUSION_PATTERN_TRANSITION');
+            defines = defines.concat('FILL_EXTRUSION_PATTERN_TRANSITION');
         }
 
-        const program = painter.getOrCreateProgram(programName,
-            {config: programConfiguration, defines: singleCascade ? singleCascadeDefines : baseDefines, overrideFog: affectedByFog});
+        const program = painter.getOrCreateProgram(programName, {config: programConfiguration, defines, overrideFog: affectedByFog});
 
         if (painter.terrain) {
             const terrain = painter.terrain;
@@ -469,7 +465,6 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
             programConfiguration.updatePaintBuffers();
         }
 
-        const shouldUseVerticalGradient = layer.paint.get('fill-extrusion-vertical-gradient');
         const lineWidthScale = 1.0 / bucket.tileToMeter;
         let uniformValues: UniformValues<FillExtrusionDepthUniformsType | FillExtrusionPatternUniformsType>;
         if (isShadowPass && shadowRenderer) {
@@ -585,22 +580,16 @@ function updateBorders(context: Context, source: SourceCache, coord: OverscaledT
         return;     // defer update until an elevation tile is available.
     }
     // invalidate border computation if DEM tile has updated since last border update
-    if (terrain && demTile && demTile.dem) {
+    if (demTile && demTile.dem) {
         if (bucket.selfDEMTileTimestamp !== demTile.dem._timestamp) {
             bucket.borderDoneWithNeighborZ = [-1, -1, -1, -1];
             bucket.selfDEMTileTimestamp = demTile.dem._timestamp;
         }
     }
 
+    // Both parts of a building split by the border share their hidden-by-replacement/clip state.
     const reconcileReplacement = (centroid1: PartData, centroid2: PartData) => {
-        const hiddenFlag = (centroid1.flags | centroid2.flags) & HIDDEN_BY_REPLACEMENT;
-        if (hiddenFlag) {
-            centroid1.flags |= HIDDEN_BY_REPLACEMENT;
-            centroid2.flags |= HIDDEN_BY_REPLACEMENT;
-        } else {
-            centroid1.flags &= ~HIDDEN_BY_REPLACEMENT;
-            centroid2.flags &= ~HIDDEN_BY_REPLACEMENT;
-        }
+        centroid1.flags = centroid2.flags = centroid1.flags | centroid2.flags;
     };
 
     const encodeHeightAsCentroid = (height: number) => {
@@ -691,22 +680,20 @@ function updateBorders(context: Context, source: SourceCache, coord: OverscaledT
 
     const error = 3; // Allow intrusion of a building to the building with adjacent wall.
 
+    // Only called with a loaded neighbor DEM tile, which implies terrain.
     const flatBase = (min: number, max: number, edge: number, neighborDEMTile: Tile, neighborTileID: OverscaledTileID, verticalEdge: boolean, maxOffsetFromBorder: number) => {
-        if (!terrain) {
-            return 0;
-        }
         const points: vec3[] = [[verticalEdge ? edge : min, verticalEdge ? min : edge, 0], [verticalEdge ? edge : max, verticalEdge ? max : edge, 0]];
 
         const coord3 = maxOffsetFromBorder < 0 ? EXTENT + maxOffsetFromBorder : maxOffsetFromBorder;
         const thirdPoint: vec3 = [verticalEdge ? coord3 : (min + max) / 2, verticalEdge ? (min + max) / 2 : coord3, 0];
         if ((edge === 0 && maxOffsetFromBorder < 0) || (edge !== 0 && maxOffsetFromBorder > 0)) {
             // Third point is inside neighbor tile, not in the |coord| tile.
-            terrain.getForTilePoints(neighborTileID, [thirdPoint], true, neighborDEMTile);
+            terrain!.getForTilePoints(neighborTileID, [thirdPoint], true, neighborDEMTile);
         } else {
             points.push(thirdPoint);
         }
-        terrain.getForTilePoints(coord, points, true, demTile);
-        return Math.max(points[0]![2], points[1]![2], thirdPoint[2]) / terrain.exaggeration();
+        terrain!.getForTilePoints(coord, points, true, demTile);
+        return Math.max(points[0]![2], points[1]![2], thirdPoint[2]) / terrain!.exaggeration();
     };
 
     // Process all four borders: get neighboring tile
@@ -731,7 +718,7 @@ function updateBorders(context: Context, source: SourceCache, coord: OverscaledT
         }
 
         // invalidate border computation if neighbour DEM tile has updated since last border update
-        if (terrain && neighborDEMTile && neighborDEMTile.dem) {
+        if (neighborDEMTile && neighborDEMTile.dem) {
             if (bucket.borderDEMTileTimestamp[i] !== neighborDEMTile.dem._timestamp) {
                 bucket.borderDoneWithNeighborZ[i] = -1;
                 bucket.borderDEMTileTimestamp[i] = neighborDEMTile.dem._timestamp;

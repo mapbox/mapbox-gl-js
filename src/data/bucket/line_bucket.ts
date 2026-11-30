@@ -437,8 +437,7 @@ class LineBucket implements Bucket {
                 this.addFeature(bucketFeature, geometry, index, canonical, lineAtlas.positions, options.availableImages, options.brightness, options.elevationFeatures, options.elevationParams, options.crossSourceElevationEnabled);
             }
 
-            const feature = features[index]!.feature;
-            featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
+            featureIndex.insert(geometry, index, sourceLayerIndex, this.index);
         }
 
         // Build per-FRC-level segments for non-pattern features (pattern features

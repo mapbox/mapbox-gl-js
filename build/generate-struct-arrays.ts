@@ -261,7 +261,7 @@ createStructArrayType('feature_index', createLayout([
     // the bucket the feature appears in
     {type: 'Uint16', name: 'bucketIndex'},
     // Offset into bucket.layoutVertexArray
-    {type: 'Uint16', name: 'layoutVertexArrayOffset'},
+    {type: 'Uint32', name: 'layoutVertexArrayOffset'},
 ]), true);
 
 // triangle index array
