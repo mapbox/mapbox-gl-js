@@ -1565,7 +1565,7 @@ test('Disallow usage of FQID separator in the public APIs', async () => {
 
 describe('Map telemetry event', () => {
     test('sends the metrics with the map access token', async () => {
-        const map = createMap({accessToken: 'pk.custom'});
+        const map = createMap({accessToken: 'pk.custom', testMode: false});
         const fetch = vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new window.Response()));
         map.fire('telemetry', {eventType: 'metrics', attributes: [{name: 'maps/js/draw/mode', value: 'polygon'}]});
         await new Promise(r => { setTimeout(r, 0); });
@@ -1577,7 +1577,7 @@ describe('Map telemetry event', () => {
     });
 
     test('sends any payload unchanged', async () => {
-        const map = createMap({accessToken: 'pk.custom'});
+        const map = createMap({accessToken: 'pk.custom', testMode: false});
         const fetch = vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new window.Response()));
         const payload = {
             eventType: 'any.event',
@@ -1601,6 +1601,7 @@ describe('Map#setLayerProperty', () => {
     test('fires the appearances telemetry event', async () => {
         const map = createMap({
             accessToken: 'pk.custom',
+            testMode: false,
             style: {
                 version: 8,
                 sources: {},

@@ -396,7 +396,7 @@ const defaultOptions = {
  * @param {'Control' | 'Alt' | 'Shift' | 'Meta'} [options.pitchRotateKey='Control'] Allows overriding the keyboard modifier key used for pitch/rotate interactions from `Control` to another modifier key.
  * @param {boolean} [options.cooperativeGestures] If `true`, scroll zoom will require pressing the ctrl or ⌘ key while scrolling to zoom map, and touch pan will require using two fingers while panning to move the map. Touch pitch will require three fingers to activate if enabled.
  * @param {boolean} [options.trackResize=true] If `true`, the map will automatically resize when the browser window resizes.
- * @param {boolean} [options.performanceMetricsCollection=true] If `true`, mapbox-gl will collect and send performance metrics.
+ * @param {boolean} [options.performanceMetricsCollection=true] If `true`, mapbox-gl will collect and send performance metrics. If `testMode` is `true`, `performanceMetricsCollection` defaults to `false`.
  * @param {LngLatLike} [options.center=[0, 0]] The initial geographical [centerpoint](https://docs.mapbox.com/help/glossary/camera#center) of the map. If `center` is not specified in the constructor options, Mapbox GL JS will look for it in the map's style object. If it is not specified in the style, either, it will default to `[0, 0]` Note: Mapbox GL uses longitude, latitude coordinate order (as opposed to latitude, longitude) to match GeoJSON.
  * @param {number} [options.zoom=0] The initial [zoom](https://docs.mapbox.com/help/glossary/camera#zoom) level of the map. If `zoom` is not specified in the constructor options, Mapbox GL JS will look for it in the map's style object. If it is not specified in the style, either, it will default to `0`.
  * @param {number} [options.bearing=0] The initial [bearing](https://docs.mapbox.com/help/glossary/camera#bearing) (rotation) of the map, measured in degrees counter-clockwise from north. If `bearing` is not specified in the constructor options, Mapbox GL JS will look for it in the map's style object. If it is not specified in the style, either, it will default to `0`.
@@ -440,7 +440,7 @@ const defaultOptions = {
  * @param {string} [options.accessToken=null] If specified, map will use this [token](https://docs.mapbox.com/help/glossary/access-token/) instead of the one defined in `mapboxgl.accessToken`.
  * @param {Object} [options.locale=null] A patch to apply to the default localization table for UI strings such as control tooltips. The `locale` object maps namespaced UI string IDs to translated strings in the target language;
  * see [`src/ui/default_locale.js`](https://github.com/mapbox/mapbox-gl-js/blob/main/src/ui/default_locale.js) for an example with all supported string IDs. The object may specify all UI strings (thereby adding support for a new translation) or only a subset of strings (thereby patching the default translation table).
- * @param {boolean} [options.testMode=false] Silences errors and warnings generated due to an invalid accessToken, useful when using the library to write unit tests.
+ * @param {boolean} [options.testMode=false] If `true`, the map silences errors and warnings about an invalid accessToken and sends no telemetry events. Use it when you write unit tests with the library.
  * @param {number} [options.scaleFactor=1] The scale factor for text and icon sizes in symbol layers.
  * A value greater than `1` increases label sizes, useful for improving accessibility or adjusting
  * for high-density displays. The scale factor is clamped per-layer by `text-size-scale-range`
@@ -572,6 +572,7 @@ export class Map extends Camera {
     _clickTolerance: number;
     _cooperativeGestures: boolean;
     _silenceAuthErrors: boolean;
+    _telemetryEnabled: boolean;
     _averageElevationLastSampledAt: number;
     _averageElevationExaggeration: number;
     _averageElevation: EasedVariable;
@@ -659,7 +660,7 @@ export class Map extends Camera {
 
         const initialOptions = options;
 
-        options = {...defaultOptions, ...options};
+        options = {...defaultOptions, ...(options.testMode ? {performanceMetricsCollection: false} : {}), ...options};
 
         if (options.minZoom != null && options.maxZoom != null && options.minZoom > options.maxZoom) {
             throw new Error(`maxZoom must be greater than or equal to minZoom`);
@@ -736,6 +737,7 @@ export class Map extends Camera {
         const tokenData = parseAccessToken(options.accessToken || config.ACCESS_TOKEN);
         if (tokenData && 'atlas' in tokenData && typeof tokenData.atlas === 'number') this._tokenExpiration = tokenData.atlas;
         this._silenceAuthErrors = !!options.testMode;
+        this._telemetryEnabled = !options.testMode;
         if (options.contextCreateOptions) {
             this._contextCreateOptions = {...options.contextCreateOptions};
         } else {
@@ -782,7 +784,12 @@ export class Map extends Camera {
             throw new Error(`Failed to initialize WebGL.`);
         }
 
-        this.on('telemetry', ({type, target, eventType, ...data}) => metricsEvent.postMetricsEvent(this._requestManager._customAccessToken, {...data, event: eventType}));
+        if (this._telemetryEnabled) {
+            this.on('telemetry', ({type, target, eventType, ...data}) => {
+                metricsEvent.postMetricsEvent(this._requestManager._customAccessToken, {...data, event: eventType});
+            });
+        }
+
         this.on('move', () => this._update(false));
         this.on('moveend', () => this._update(false));
         this.on('zoom', () => this._update(true));
@@ -5012,7 +5019,7 @@ export class Map extends Camera {
     PRECEDING CODE VIOLATES THE MAPBOX TERMS OF SERVICE  ******/
 
     _postStyleLoadEvent() {
-        if (!this.style!.globalId) {
+        if (!this._telemetryEnabled || !this.style!.globalId) {
             return;
         }
 

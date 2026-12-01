@@ -30,7 +30,8 @@ describe('Map', () => {
             });
             const map = createMap({
                 performanceMetricsCollection: true,
-                accessToken: 'access-token'
+                accessToken: 'access-token',
+                testMode: false
             });
             await waitFor(map, "idle");
             map.triggerRepaint();
@@ -63,7 +64,8 @@ describe('Map', () => {
                 performanceMetricsCollection: true,
                 projection: 'globe',
                 zoom: 20,
-                accessToken: 'access-token'
+                accessToken: 'access-token',
+                testMode: false
             });
 
             await waitFor(map, "idle");
@@ -141,7 +143,8 @@ describe('Map', () => {
                 createMap({
                     performanceMetricsCollection: true,
                     style: '/style.json',
-                    accessToken: 'access-token'
+                    accessToken: 'access-token',
+                    testMode: false
                 });
 
                 return wait;
@@ -189,7 +192,8 @@ describe('Map', () => {
                 createMap({
                     performanceMetricsCollection: true,
                     style: '/style.json?secret=true',
-                    accessToken: 'access-token'
+                    accessToken: 'access-token',
+                    testMode: false
                 });
 
                 return wait;
@@ -216,7 +220,8 @@ describe('Map', () => {
                 createMap({
                     performanceMetricsCollection: true,
                     style: 'https://localhost:8080/style.json',
-                    accessToken: 'access-token'
+                    accessToken: 'access-token',
+                    testMode: false
                 });
 
                 return wait;
@@ -256,7 +261,8 @@ describe('Map', () => {
                         layers: [],
                         sources: {}
                     },
-                    accessToken: 'access-token'
+                    accessToken: 'access-token',
+                    testMode: false
                 });
 
                 return wait;
@@ -351,7 +357,8 @@ describe('Map', () => {
                         layers: [],
                         sources: {}
                     },
-                    accessToken: 'access-token'
+                    accessToken: 'access-token',
+                    testMode: false
                 });
 
                 return wait;
@@ -436,7 +443,8 @@ describe('Map', () => {
                 const map = createMap({
                     performanceMetricsCollection: true,
                     style: 'mapbox://styles/mapbox/standard',
-                    accessToken: 'access-token'
+                    accessToken: 'access-token',
+                    testMode: false
                 });
 
                 await waitFor(map, 'load');
@@ -529,7 +537,8 @@ describe('Map', () => {
                 const map = createMap({
                     performanceMetricsCollection: true,
                     style: 'mapbox://styles/mapbox/standard',
-                    accessToken: 'access-token'
+                    accessToken: 'access-token',
+                    testMode: false
                 });
 
                 await waitFor(map, 'load');
@@ -649,7 +658,8 @@ describe('Map', () => {
                 const map = createMap({
                     performanceMetricsCollection: true,
                     style: 'mapbox://styles/mapbox/standard',
-                    accessToken: 'access-token'
+                    accessToken: 'access-token',
+                    testMode: false
                 });
 
                 await waitFor(map, 'load');
@@ -666,6 +676,7 @@ describe('Map', () => {
             });
             const map = createMap({
                 accessToken: 'access-token',
+                testMode: false,
                 style: {
                     version: 8,
                     sources: {
@@ -734,6 +745,47 @@ describe('Map', () => {
                 'metrics'
             ]);
             performanceEvent_.pendingRequest = null;
+        });
+
+        async function getTelemetryEventNames(options: {testMode: boolean, performanceMetricsCollection?: boolean}) {
+            const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation(() => {
+                return Promise.resolve(new Response(JSON.stringify({})));
+            });
+            const appearances = [{condition: ['==', ['feature-state', 'state'], 1], properties: {'icon-size': 2}}];
+            const map = createMap({
+                accessToken: 'access-token',
+                ...options,
+                style: {
+                    version: 8,
+                    sources: {fake: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}},
+                    layers: [{id: 'symbols', source: 'fake', type: 'symbol', appearances}]
+                }
+            });
+            await waitFor(map, "idle");
+            map.setLayerProperty('symbols', 'appearances', appearances);
+            map.triggerRepaint();
+            await waitFor(map, "idle");
+            performanceEvent_.pendingRequest = null;
+
+            const events = await Promise.all(fetchSpy.mock.calls.map(async ([arg]: [any]) => {
+                const requestBody = await getRequestBody(arg);
+                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call
+                return JSON.parse(requestBody.slice(1, requestBody.length - 1));
+            }));
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+            return events.map(e => e.event);
+        }
+
+        test('sends performance, style load and appearance events', async () => {
+            expect(await getTelemetryEventNames({testMode: false, performanceMetricsCollection: true})).toEqual(['style.load', 'metrics', 'gljs.performance', 'metrics']);
+        });
+
+        test('test mode sends no performance, style load or appearance events', async () => {
+            expect(await getTelemetryEventNames({testMode: true, performanceMetricsCollection: undefined})).toEqual([]);
+        });
+
+        test('test mode with performanceMetricsCollection: true sends performance events', async () => {
+            expect(await getTelemetryEventNames({testMode: true, performanceMetricsCollection: true})).toEqual(['gljs.performance']);
         });
     });
 });
