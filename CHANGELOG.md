@@ -3,6 +3,7 @@
 - Fix `fill-extrusion-pattern-cross-fade` causing extra shader compilation and not being applied on some tiles with shadows enabled.
 - Fix fill-extrusion buildings hidden by a `clip` layer still being returned by `queryRenderedFeatures`.
 - Fix a GPU memory leak in fill-extrusion layers with `fill-extrusion-line-width`.
+- Fix `getImageData` error breaks style loading.
 
 ## 3.37.0-rc.1
 

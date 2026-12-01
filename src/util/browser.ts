@@ -1,5 +1,6 @@
 import assert from '../style-spec/util/assert';
 import offscreenCanvasSupported from './offscreen_canvas_supported';
+import {warnOnce} from './util';
 
 import type {Cancelable} from '../types/cancelable';
 
@@ -103,16 +104,25 @@ const exported = {
 
         assert(self.OffscreenCanvas, 'OffscreenCanvas is not supported');
 
-        const offscreenCanvas = new OffscreenCanvas(255 / 3, 1);
-        const offscreenCanvasContext = offscreenCanvas.getContext('2d', {willReadFrequently: true});
-        assert(offscreenCanvasContext, 'OffscreenCanvas 2D context unavailable');
+        let readData: ImageData;
         let inc = 0;
-        // getImageData is lossy with premultiplied alpha.
-        for (let i = 0; i < offscreenCanvas.width; ++i) {
-            offscreenCanvasContext.fillStyle = `rgba(${inc++},${inc++},${inc++}, 255)`;
-            offscreenCanvasContext.fillRect(i, 0, 1, 1);
+        try {
+            const offscreenCanvas = new OffscreenCanvas(255 / 3, 1);
+            const offscreenCanvasContext = offscreenCanvas.getContext('2d', {willReadFrequently: true});
+            assert(offscreenCanvasContext, 'OffscreenCanvas 2D context unavailable');
+            // getImageData is lossy with premultiplied alpha.
+            for (let i = 0; i < offscreenCanvas.width; ++i) {
+                offscreenCanvasContext.fillStyle = `rgba(${inc++},${inc++},${inc++}, 255)`;
+                offscreenCanvasContext.fillRect(i, 0, 1, 1);
+            }
+            readData = offscreenCanvasContext.getImageData(0, 0, offscreenCanvas.width, offscreenCanvas.height);
+        } catch (e) {
+            // on error, assume noise: currently noise is checked only to see if terrain needs to be disabled,
+            // so we assume there is noise because a disabled terrain is better than an incorrectly rendered terrain.
+            warnOnce(`Canvas2D pixel readback failed (${(e as Error).name}), treating it as fingerprinting noise.`);
+            hasCanvasFingerprintNoise = true;
+            return true;
         }
-        const readData = offscreenCanvasContext.getImageData(0, 0, offscreenCanvas.width, offscreenCanvas.height);
         inc = 0;
         for (let i = 0; i < readData.data.length; ++i) {
             if (i % 4 !== 3 && inc++ !== readData.data[i]) {
