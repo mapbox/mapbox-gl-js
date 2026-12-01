@@ -1,0 +1,33 @@
+{
+  "version": 8,
+  "description": "Point query on landmarks moved 60 m east with model-translation. The point is on the moved building, where nothing is without the translation, so the query must use the same placement as rendering.",
+  "metadata": {
+    "test": {
+      "width": 512,
+      "height": 512,
+      "queryGeometry": [430, 256]
+    }
+  },
+  "center": [11.557161, 48.175033],
+  "zoom": 17,
+  "pitch": 0,
+  "bearing": 0,
+  "sources": {
+    "landmarks": {
+      "type": "batched-model",
+      "maxzoom": 14,
+      "tiles": ["local://models/landmark/mbx-lod/{x}-{y}-{z}.glb"]
+    }
+  },
+  "layers": [
+    {
+      "id": "landmarks",
+      "type": "model",
+      "source": "landmarks",
+      "minzoom": 14,
+      "paint": {
+        "model-translation": [60, 0, 0]
+      }
+    }
+  ]
+}

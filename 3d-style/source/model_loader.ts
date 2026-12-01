@@ -19,7 +19,6 @@ import TriangleGridIndex from '../../src/util/triangle_grid_index';
 import Model, {HEIGHTMAP_DIM, PartIndices} from '../data/model';
 import {ModelBVH} from './model_bvh';
 
-import type {vec2} from 'gl-matrix';
 import type {Class} from '../../src/types/class';
 import type {Footprint} from '../util/conflation';
 import type {TextureImage} from '../../src/render/texture';
@@ -410,14 +409,17 @@ function convertNode(nodeDesc: GLTFNode, gltf: GLTF, meshes: Array<Array<Mesh>>)
     node.globalMatrix = mat4.clone(node.localMatrix);
     if (mesh !== undefined) {
         node.meshes = meshes[mesh]!;
-        const anchor: vec2 = node.anchor = [0, 0];
+        // Use the center of the mesh bounds. The node matrix moves it from mesh space into tile coordinates.
+        const center: vec3 = [0, 0, 0];
         for (const mesh of node.meshes) {
             const {min, max} = mesh.aabb;
-            anchor[0] += min[0] + max[0];
-            anchor[1] += min[1] + max[1];
+            center[0] += min[0] + max[0];
+            center[1] += min[1] + max[1];
         }
-        anchor[0] = Math.floor(anchor[0] / node.meshes.length / 2);
-        anchor[1] = Math.floor(anchor[1] / node.meshes.length / 2);
+        center[0] /= node.meshes.length * 2;
+        center[1] /= node.meshes.length * 2;
+        vec3.transformMat4(center, center, node.localMatrix);
+        node.anchor = [Math.floor(center[0]), Math.floor(center[1])];
     }
 
     if (extras) {
@@ -745,6 +747,11 @@ export async function loadModel(transformRequest: (url: string) => Promise<Reque
 export function process3DTile(gltf: GLTF, zScale: number): Array<ModelNode> {
     const nodes = convertModel(gltf);
     for (const node of nodes) {
+        // Tiled models must keep all meshes on root nodes. convertNode computes the anchor of a node (the position of
+        // queried features, the model-scale pivot and the depth for sorting) from its mesh bounds and its own matrix
+        // only. For a mesh on a child node, the parent matrices are missing, so the anchor is not in tile coordinates.
+        // To support child meshes, compute the anchor with the global matrix of the node.
+        assert(!node.children || node.children.every(child => !child.meshes), 'Tiled model has a mesh on a child node, its anchor is not in tile coordinates');
         // A node without its own BVH picking mesh (own extension, or inherited from a child or LOD
         // counterpart can't skip the expensive heightmap bake, otherwise there would be no height
         // info for this model

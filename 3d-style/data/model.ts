@@ -223,6 +223,18 @@ function positionModelOnTerrain(
     return Math.max(d03, d12);
 }
 
+// Translation that places a node of a tiled 3D model in its tile, to apply before model-scale. It keeps the node
+// anchor in place when scaling, and adds model-translation and the elevation. Rendering and queries must both use it,
+// so that features are queried where they are drawn.
+export function tiledModelTileTranslation(node: ModelNode, scale: vec3, translation: vec3, tileUnitsPerMeter: number, elevation: number): vec3 {
+    const anchorX = node.anchor ? node.anchor[0] : 0;
+    const anchorY = node.anchor ? node.anchor[1] : 0;
+    return [
+        -anchorX * (scale[0] - 1) + translation[0] * tileUnitsPerMeter,
+        -anchorY * (scale[1] - 1) + translation[1] * tileUnitsPerMeter,
+        elevation + translation[2]];
+}
+
 export function calculateModelMatrix(matrix: mat4, model: Readonly<Model>, state: Transform, position: LngLat, rotation: vec3, scale: vec3, translation: vec3, applyElevation: boolean, followTerrainSlope: boolean, viewportScale: boolean = false) {
     const zoom = state.zoom;
     const projectedPoint = state.project(position);

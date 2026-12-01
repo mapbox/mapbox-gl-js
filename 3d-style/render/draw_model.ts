@@ -1,5 +1,5 @@
 import {modelLayerUniformValues, modelUniformValues, modelDepthUniformValues} from './program/model_program';
-import {ModelTraits, DefaultModelScale, calculateModelMatrix} from '../data/model';
+import {ModelTraits, DefaultModelScale, calculateModelMatrix, tiledModelTileTranslation} from '../data/model';
 import EXTENT from '../../src/style-spec/data/extent';
 import {DebugModule} from '../../modules/debug';
 import StencilMode from '../../src/gl/stencil_mode';
@@ -1315,16 +1315,12 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                 const anchorX = node.anchor ? node.anchor[0] : 0;
                 const anchorY = node.anchor ? node.anchor[1] : 0;
 
-                const tileTranslation: vec3 = [
-                    anchorX * (scale[0] - 1) + nodeInfo.evaluatedTranslation[0] * tileUnitsPerMeter,
-                    anchorY * (scale[1] - 1) + nodeInfo.evaluatedTranslation[1] * tileUnitsPerMeter,
-                    elevation + nodeInfo.evaluatedTranslation[2]];
+                const tileTranslation = tiledModelTileTranslation(node, scale, nodeInfo.evaluatedTranslation, tileUnitsPerMeter, elevation);
                 const tileModelMatrix = applyTileTransform(tileModelMatrixScratch, tileMatrix, tileTranslation, scale);
 
                 // Only the projected depth of the anchor is used for sorting, so transform just the anchor here
-                // and leave the node's full matrices until after culling.
-                vec3.transformMat4(anchorScratch, vec3.set(anchorScratch, anchorX, anchorY, elevation), node.globalMatrix);
-                vec3.transformMat4(anchorScratch, anchorScratch, tileModelMatrix);
+                // and leave the node's full matrices until after culling. The anchor is in tile coordinates.
+                vec3.transformMat4(anchorScratch, vec3.set(anchorScratch, anchorX, anchorY, elevation), tileModelMatrix);
                 const proj = tr.expandedFarZProjMatrix;
                 const depth = proj[2] * anchorScratch[0] + proj[6] * anchorScratch[1] + proj[10] * anchorScratch[2] + proj[14];
 

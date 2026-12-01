@@ -1,7 +1,7 @@
 import {mat4} from 'gl-matrix';
-import {calculateModelMatrix} from '../../data/model';
+import {calculateModelMatrix, tiledModelTileTranslation} from '../../data/model';
 import LngLat from '../../../src/geo/lng_lat';
-import {latFromMercatorY, lngFromMercatorX} from '../../../src/geo/mercator_coordinate';
+import {latFromMercatorY, lngFromMercatorX, tileToMeter} from '../../../src/geo/mercator_coordinate';
 import EXTENT from '../../../src/style-spec/data/extent';
 import {convertModelMatrixForGlobe, queryGeometryIntersectsProjectedAabb} from '../../util/model_util';
 import Feature from '../../../src/util/vectortile_to_geojson';
@@ -186,10 +186,10 @@ export function loadMatchingModelFeature(bucket: Tiled3dModelBucket, featureInde
     if (transform.elevation && node.elevation) {
         elevation = node.elevation * transform.elevation.exaggeration();
     }
-    const anchorX = node.anchor ? node.anchor[0] : 0;
-    const anchorY = node.anchor ? node.anchor[1] : 0;
-
-    const modelMatrix = mat4.translate(new Float64Array(16), tileMatrix, [anchorX * (scale[0] - 1), anchorY * (scale[1] - 1), elevation]);
+    // Use the same placement as when rendering, so that features are queried where they are drawn
+    const tileUnitsPerMeter = 1.0 / tileToMeter(tile.tileID.canonical);
+    const tileTranslation = tiledModelTileTranslation(node, scale, nodeInfo.evaluatedTranslation, tileUnitsPerMeter, elevation);
+    const modelMatrix = mat4.translate(new Float64Array(16), tileMatrix, tileTranslation);
     mat4.scale(modelMatrix, modelMatrix, scale);
 
     // Collision checks are performed in screen space. Corners are in ndc space.
@@ -220,7 +220,11 @@ export function loadMatchingModelFeature(bucket: Tiled3dModelBucket, featureInde
     if (intersectionZ === Number.MAX_VALUE) return;
 
     const position = new LngLat(0, 0);
-    tileToLngLat(tile.tileID.canonical, position, nodeInfo.node.anchor[0], nodeInfo.node.anchor[1]);
+    // Report the position where the feature is drawn
+    const translation = nodeInfo.evaluatedTranslation;
+    tileToLngLat(tile.tileID.canonical, position,
+        node.anchor[0] + translation[0] * tileUnitsPerMeter,
+        node.anchor[1] + translation[1] * tileUnitsPerMeter);
 
     return {intersectionZ, position, feature: nodeInfo.feature};
 }
