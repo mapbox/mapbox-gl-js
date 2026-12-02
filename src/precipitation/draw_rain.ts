@@ -290,8 +290,6 @@ export class Rain extends PrecipitationBase {
         // Fill screen texture
         //
 
-        const tr = painter.transform;
-
         if (!this.screenTexture || this.screenTexture.size![0] !== painter.width || this.screenTexture.size![1] !== painter.height) {
             this.screenTexture = new Texture(context, {width: painter.width, height: painter.height, data: null}, gl.RGBA8);
         }
@@ -336,7 +334,7 @@ export class Rain extends PrecipitationBase {
                 distortionStrength: params.distortionStrength,
                 rainDirection: direction as [number, number, number],
                 color: colorVec,
-                screenSize: [tr.width, tr.height],
+                screenSize: [painter.width, painter.height],
                 thinningCenterPos: [thinningX, thinningY],
                 thinningShape: [thinningStart, thinningRange, Math.pow(10.0, params.screenThinning.fadePower)],
                 thinningAffectedRatio: params.screenThinning.affectedRatio,
