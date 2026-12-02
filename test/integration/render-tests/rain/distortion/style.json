@@ -1,0 +1,91 @@
+{
+  "description": "Rain particles distort the layers rendered beneath them. Zero intensity freezes particles in time for deterministic output.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 512,
+      "height": 512,
+      "pixelRatio": 2,
+      "operations": [
+        ["wait"]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "metal", "reason": "rain is covered by OpenGL and gl-js only"},
+        {"platform-tag-contains": "vulkan", "reason": "rain is covered by OpenGL and gl-js only"}
+      ]
+    }
+  },
+  "center": [0, 0],
+  "zoom": 16,
+  "pitch": 60,
+  "rain": {
+    "intensity": 0,
+    "density": 1,
+    "opacity": 0.6,
+    "color": "#ffffff",
+    "vignette": 0,
+    "distortion-strength": 1,
+    "droplet-size": [8, 40]
+  },
+  "sources": {
+    "stripes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {"type": "Feature", "properties": {"color": "#e63946"}, "geometry": {"type": "Polygon", "coordinates": [[[-0.01, -0.01], [-0.006, -0.01], [-0.006, 0.01], [-0.01, 0.01], [-0.01, -0.01]]]}},
+          {"type": "Feature", "properties": {"color": "#f4a261"}, "geometry": {"type": "Polygon", "coordinates": [[[-0.006, -0.01], [-0.002, -0.01], [-0.002, 0.01], [-0.006, 0.01], [-0.006, -0.01]]]}},
+          {"type": "Feature", "properties": {"color": "#2a9d8f"}, "geometry": {"type": "Polygon", "coordinates": [[[-0.002, -0.01], [-0.001, -0.01], [-0.001, 0.01], [-0.002, 0.01], [-0.002, -0.01]]]}},
+          {"type": "Feature", "properties": {"color": "#264653"}, "geometry": {"type": "Polygon", "coordinates": [[[-0.001, -0.01], [0, -0.01], [0, 0.01], [-0.001, 0.01], [-0.001, -0.01]]]}},
+          {"type": "Feature", "properties": {"color": "#e9c46a"}, "geometry": {"type": "Polygon", "coordinates": [[[0, -0.01], [0.001, -0.01], [0.001, 0.01], [0, 0.01], [0, -0.01]]]}},
+          {"type": "Feature", "properties": {"color": "#8338ec"}, "geometry": {"type": "Polygon", "coordinates": [[[0.001, -0.01], [0.002, -0.01], [0.002, 0.01], [0.001, 0.01], [0.001, -0.01]]]}},
+          {"type": "Feature", "properties": {"color": "#3a86ff"}, "geometry": {"type": "Polygon", "coordinates": [[[0.002, -0.01], [0.006, -0.01], [0.006, 0.01], [0.002, 0.01], [0.002, -0.01]]]}},
+          {"type": "Feature", "properties": {"color": "#06d6a0"}, "geometry": {"type": "Polygon", "coordinates": [[[0.006, -0.01], [0.01, -0.01], [0.01, 0.01], [0.006, 0.01], [0.006, -0.01]]]}}
+        ]
+      }
+    },
+    "grid": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-0.01, -0.0004], [0.01, -0.0004]]}},
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-0.01, 0], [0.01, 0]]}},
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-0.01, 0.0004], [0.01, 0.0004]]}},
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-0.01, 0.0008], [0.01, 0.0008]]}},
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-0.01, 0.0012], [0.01, 0.0012]]}},
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-0.0015, -0.01], [-0.0015, 0.01]]}},
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-0.0005, -0.01], [-0.0005, 0.01]]}},
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[0.0005, -0.01], [0.0005, 0.01]]}},
+          {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[0.0015, -0.01], [0.0015, 0.01]]}}
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#fdf6e3"
+      }
+    },
+    {
+      "id": "stripes",
+      "type": "fill",
+      "source": "stripes",
+      "paint": {
+        "fill-color": ["get", "color"]
+      }
+    },
+    {
+      "id": "grid",
+      "type": "line",
+      "source": "grid",
+      "paint": {
+        "line-color": "#111111",
+        "line-width": 3
+      }
+    }
+  ]
+}
