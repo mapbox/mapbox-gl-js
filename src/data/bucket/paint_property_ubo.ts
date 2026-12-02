@@ -307,7 +307,10 @@ export abstract class PaintPropertiesUBO {
      * 2 (indices). Every batch reuses them, so the batch count isn't limited by
      * MAX_UNIFORM_BUFFER_BINDINGS.
      */
-    bind(context: Context, program: WebGLProgram): void {
+    bind(context: Context, program: WebGLProgram | null): void {
+        // older WebKit returns a null program on a lost context
+        if (!program) return;
+
         const gl = context.gl;
 
         let activeBlocks = activeBlocksByProgram.get(program);

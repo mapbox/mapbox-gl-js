@@ -63,6 +63,14 @@ describe('SymbolPropertiesUBO', () => {
         expect(gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, 2)).toBe(ubo.blockIndicesBuffer);
     });
 
+    test('bind does not throw for a program created on a lost context', () => {
+        const gl = window.document.createElement('canvas').getContext('webgl2');
+        const context = new Context(gl);
+        const ubo = new SymbolPropertiesUBO(context, 0, 4096, makeHeader(0, 0));
+
+        expect(() => ubo.bind(context, null)).not.toThrow();
+    });
+
     test('writeDataDrivenBlock stores feature data at correct offset', () => {
         // Only opacity is data-driven:
         //   data-driven block: opacity(1 dword) → pad to 4 → dataDrivenBlockSizeVec4 = 1

@@ -6,6 +6,7 @@
 - Fix fill-extrusion buildings hidden by a `clip` layer still being returned by `queryRenderedFeatures`.
 - Fix a GPU memory leak in fill-extrusion layers with `fill-extrusion-line-width`.
 - Fix `getImageData` error breaks style loading.
+- Fix an error thrown when rendering line, symbol, or 3D model layers after the WebGL context is lost in Safari.
 
 ## 3.37.0-rc.1
 

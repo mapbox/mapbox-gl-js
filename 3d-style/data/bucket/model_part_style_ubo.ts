@@ -39,7 +39,9 @@ export class ModelPartStyleUBO {
         const gl = context.gl;
         this.context = context;
         this.buffer = gl.createBuffer();
-        if (!this.buffer) throw new Error('Failed to create model part style UBO buffer');
+        // older WebKit returns null on a lost context
+        if (!this.buffer) return;
+
         gl.bindBuffer(gl.UNIFORM_BUFFER, this.buffer);
         gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
         gl.bindBuffer(gl.UNIFORM_BUFFER, null);
@@ -56,7 +58,10 @@ export class ModelPartStyleUBO {
      * Binds the block for the given program. Call before each draw: symbol layers bind their own
      * buffers over the same point, so the binding cannot be assumed to survive between draws.
      */
-    bind(context: Context, program: WebGLProgram): void {
+    bind(context: Context, program: WebGLProgram | null): void {
+        // older WebKit returns a null program on a lost context
+        if (!program) return;
+
         let hasBlock = hasBlockByProgram.get(program);
         if (hasBlock === undefined) {
             const gl = context.gl;
