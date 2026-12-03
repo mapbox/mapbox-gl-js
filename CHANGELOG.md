@@ -9,6 +9,8 @@
 - Fix `getImageData` error breaks style loading.
 - Fix an error thrown when rendering line, symbol, or 3D model layers after the WebGL context is lost in Safari.
 
+## 3.36.1
+
 ## 3.37.0-rc.1
 
 ### Features and improvements ✨
