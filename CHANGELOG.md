@@ -8,6 +8,7 @@
 - Fix a GPU memory leak in fill-extrusion layers with `fill-extrusion-line-width`.
 - Fix `getImageData` error breaks style loading.
 - Fix an error thrown when rendering line, symbol, or 3D model layers after the WebGL context is lost in Safari.
+- Fix `mapboxgl.supported()` throwing when the browser blocks reading canvas pixels.
 
 ## 3.36.1
 
