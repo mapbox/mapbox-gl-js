@@ -10,6 +10,8 @@
 - Fix an error thrown when rendering line, symbol, or 3D model layers after the WebGL context is lost in Safari.
 - Fix `mapboxgl.supported()` throwing when the browser blocks reading canvas pixels.
 
+## 3.35.4
+
 ## 3.36.1
 
 ## 3.37.0-rc.1
