@@ -107,7 +107,72 @@ function triangleAABBIntersect(
     return true;
 }
 
-// Reused across findHighestPoint calls; calls are synchronous so a single shared array is safe.
+// Distance at which a ray enters node i's box (0 if the origin is inside), or -1 if the ray misses the box
+// within maxDistance
+function nodeRayEntry(
+    nodeMin: Float32Array, nodeMax: Float32Array, i: number,
+    origin: ArrayLike<number>, dir: ArrayLike<number>, maxDistance: number
+): number {
+    const o = i * 3;
+    let tMin = 0;
+    let tMax = maxDistance;
+    for (let axis = 0; axis < 3; axis++) {
+        const min = nodeMin[o + axis]!;
+        const max = nodeMax[o + axis]!;
+        const p = origin[axis]!;
+        const d = dir[axis]!;
+        if (Math.abs(d) < 1e-12) {
+            // parallel to this slab
+            if (p < min || p > max) return -1;
+            continue;
+        }
+        let t1 = (min - p) / d;
+        let t2 = (max - p) / d;
+        if (t1 > t2) {
+            const tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+        }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return -1;
+    }
+    return tMin;
+}
+
+// Möller–Trumbore ray-triangle intersection, for both triangle windings.
+// Returns the distance along the ray, or -1 if the ray misses the triangle or hits it behind the origin.
+function rayTriangleDistance(
+    origin: ArrayLike<number>, dir: ArrayLike<number>,
+    vertices: Float32Array, i0: number, i1: number, i2: number
+): number {
+    const v0x = vertices[i0]!, v0y = vertices[i0 + 1]!, v0z = vertices[i0 + 2]!;
+    const e1x = vertices[i1]! - v0x, e1y = vertices[i1 + 1]! - v0y, e1z = vertices[i1 + 2]! - v0z;
+    const e2x = vertices[i2]! - v0x, e2y = vertices[i2 + 1]! - v0y, e2z = vertices[i2 + 2]! - v0z;
+    const dx = dir[0]!, dy = dir[1]!, dz = dir[2]!;
+
+    const px = dy * e2z - dz * e2y;
+    const py = dz * e2x - dx * e2z;
+    const pz = dx * e2y - dy * e2x;
+    const det = e1x * px + e1y * py + e1z * pz;
+    if (det === 0) return -1; // ray is parallel to the triangle plane
+    const invDet = 1 / det;
+
+    const sx = origin[0]! - v0x, sy = origin[1]! - v0y, sz = origin[2]! - v0z;
+    const u = (sx * px + sy * py + sz * pz) * invDet;
+    if (u < 0 || u > 1) return -1;
+
+    const qx = sy * e1z - sz * e1y;
+    const qy = sz * e1x - sx * e1z;
+    const qz = sx * e1y - sy * e1x;
+    const v = (dx * qx + dy * qy + dz * qz) * invDet;
+    if (v < 0 || u + v > 1) return -1;
+
+    const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+    return t >= 0 ? t : -1;
+}
+
+// Reused across findHighestPoint and raycast calls; calls are synchronous so a single shared array is safe.
 const findHighestPointStack: number[] = [];
 
 export class ModelBVH {
@@ -170,13 +235,13 @@ export class ModelBVH {
 
     findHighestPoint(aabbMin: [number, number, number], aabbMax: [number, number, number]): number | null {
         const nodeData = this._nodeData;
-        if (!nodeData) return null;
+        const vertices = this._vertices;
+        if (!nodeData || !vertices) return null;
         const nodeMin = this._nodeMin;
         const nodeMax = this._nodeMax;
         if (!nodeOverlap(nodeMin, nodeMax, 0, aabbMin, aabbMax)) return null;
 
         const indices = this._indices;
-        const vertices = this._vertices;
         const stack = findHighestPointStack;
         stack.length = 0;
         stack.push(0);
@@ -229,6 +294,70 @@ export class ModelBVH {
         }
 
         return highest >= 0 ? highest : null;
+    }
+
+    /**
+     * Finds the closest triangle hit along a ray, in the BVH's model space.
+     * Hits behind the origin don't count. Returns null if the BVH or its vertices are missing.
+     * @param origin Start of the ray.
+     * @param dir Direction of the ray. The result is in multiples of its length, so pass it normalized to get a distance.
+     * @param maxDistance Hits at or beyond this distance are ignored.
+     * @returns The distance to the closest hit, or null if there is no hit.
+     */
+    raycast(origin: ArrayLike<number>, dir: ArrayLike<number>, maxDistance: number = Infinity): number | null {
+        const nodeData = this._nodeData;
+        const vertices = this._vertices;
+        if (!nodeData || !vertices) return null;
+        const nodeMin = this._nodeMin;
+        const nodeMax = this._nodeMax;
+        const indices = this._indices;
+
+        const stack = findHighestPointStack;
+        stack.length = 0;
+        stack.push(0);
+        let closest = maxDistance;
+
+        while (stack.length > 0) {
+            const nodeIdx = stack.pop()!;
+            // Re-test on pop, since a hit found in the meantime may make this node too far away
+            if (nodeRayEntry(nodeMin, nodeMax, nodeIdx, origin, dir, closest) < 0) continue;
+
+            const backIdx = nodeData[nodeIdx * 3]!;
+
+            if (backIdx === LEAF) {
+                const indexCount = nodeData[nodeIdx * 3 + 1]!;
+                const indexOffset = nodeData[nodeIdx * 3 + 2]!;
+                for (let tri = 0; tri < indexCount; tri += 3) {
+                    const t = rayTriangleDistance(origin, dir, vertices,
+                        indices[indexOffset + tri]! * 3,
+                        indices[indexOffset + tri + 1]! * 3,
+                        indices[indexOffset + tri + 2]! * 3);
+                    if (t >= 0 && t < closest) closest = t;
+                }
+                continue;
+            }
+
+            const frontIdx = nodeIdx + 1;
+            const frontEntry = nodeRayEntry(nodeMin, nodeMax, frontIdx, origin, dir, closest);
+            const backEntry = nodeRayEntry(nodeMin, nodeMax, backIdx, origin, dir, closest);
+
+            // Push the farther child first, so the nearer one is processed first and can prune the other
+            if (frontEntry >= 0 && backEntry >= 0) {
+                if (frontEntry < backEntry) {
+                    stack.push(backIdx);
+                    stack.push(frontIdx);
+                } else {
+                    stack.push(frontIdx);
+                    stack.push(backIdx);
+                }
+            } else if (frontEntry >= 0) {
+                stack.push(frontIdx);
+            } else if (backEntry >= 0) {
+                stack.push(backIdx);
+            }
+        }
+
+        return closest < maxDistance ? closest : null;
     }
 }
 

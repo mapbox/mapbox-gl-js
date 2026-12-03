@@ -2,6 +2,7 @@
 
 - Fix `model-scale` with an x or y scale other than 1 moving 3D landmarks away from their center.
 - Fix `queryRenderedFeatures` reporting wrong positions for 3D landmarks, and missing landmarks that use `model-translation`.
+- Fix `queryRenderedFeatures` and tap interactions returning 3D landmarks for points in empty space near a building, and in the wrong order when landmarks overlap.
 - Fix `fill-extrusion-pattern-cross-fade` causing extra shader compilation and not being applied on some tiles with shadows enabled.
 - Fix fill-extrusion buildings hidden by a `clip` layer still being returned by `queryRenderedFeatures`.
 - Fix a GPU memory leak in fill-extrusion layers with `fill-extrusion-line-width`.

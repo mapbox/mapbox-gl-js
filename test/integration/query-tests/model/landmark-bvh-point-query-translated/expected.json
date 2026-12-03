@@ -1,0 +1,18 @@
+[
+  {
+    "type": "Feature",
+    "state": {},
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        11.55796955460761,
+        48.17503302957351
+      ]
+    },
+    "properties": {
+      "height": 13.008712768554688
+    },
+    "id": "158050570",
+    "source": "landmarks"
+  }
+]
