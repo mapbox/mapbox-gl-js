@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 3.36.1
+
 ## 3.36.0
 
 ### Features and improvements ✨
