@@ -9,9 +9,12 @@ import {getHTML, getDiagnosticsHTML} from './test/util/html_generator.ts';
 import type {DiagnosticInfo} from './test/util/html_generator.ts';
 import type {Plugin} from 'vite';
 
+// Private test data. It has the same folder layout as `test/integration` and is not in the public repository.
+const internalTestDataDir = 'internal/test-data';
+
 export function suiteDirs(name: 'render-tests' | 'query-tests'): string[] {
     const dirs = [`test/integration/${name}`];
-    const internalDir = `internal/test/integration/${name}`;
+    const internalDir = `${internalTestDataDir}/${name}`;
     if (existsSync(internalDir)) dirs.push(internalDir);
     return dirs;
 }
@@ -102,7 +105,7 @@ export function setupIntegrationTestsMiddlewares({reportPath}: {reportPath: stri
             let browserDiagnostics: Partial<DiagnosticInfo> = {};
             staticFolders.forEach((folder) => {
                 server.middlewares.use(`/${folder}`, serveStatic(resolve(import.meta.dirname, `test/integration/${folder}`), staticCacheOptions));
-                const internalPath = resolve(import.meta.dirname, `internal/test/integration/${folder}`);
+                const internalPath = resolve(import.meta.dirname, `${internalTestDataDir}/${folder}`);
                 if (existsSync(internalPath)) server.middlewares.use(`/${folder}`, serveStatic(internalPath, staticCacheOptions));
             });
             server.middlewares.use('/report-html/send-fragment', (req, res) => {
