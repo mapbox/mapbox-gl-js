@@ -1,0 +1,86 @@
+{
+  "description": [
+    "Checks that a fill filter reading the worldview re-evaluates when the worldview changes to TR after the first render, so the TR-only polygon draws."
+  ],
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setWorldview",
+          "TR"
+        ]
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 1,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -60,
+                -40
+              ],
+              [
+                60,
+                -40
+              ],
+              [
+                60,
+                40
+              ],
+              [
+                -60,
+                40
+              ],
+              [
+                -60,
+                -40
+              ]
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "source": "geojson",
+      "paint": {
+        "fill-color": "green"
+      },
+      "filter": [
+        "==",
+        [
+          "worldview"
+        ],
+        "TR"
+      ]
+    }
+  ]
+}

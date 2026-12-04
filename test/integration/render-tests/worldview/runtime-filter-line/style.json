@@ -1,0 +1,135 @@
+{
+  "description": [
+    "Checks that a line filter reading the worldview re-evaluates when the worldview changes to TR after the first render, so only the non-disputed boundary draws, in red."
+  ],
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 512,
+      "width": 512,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setWorldview",
+          "TR"
+        ]
+      ]
+    }
+  },
+  "zoom": 7,
+  "center": [
+    0,
+    0
+  ],
+  "projection": {
+    "name": "mercator"
+  },
+  "sources": {
+    "route": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -1,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  -1
+                ],
+                [
+                  -1,
+                  1
+                ]
+              ]
+            },
+            "properties": {
+              "disputed": "false"
+            }
+          },
+          {
+            "type": "Feature",
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [
+                  -1,
+                  1
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  1,
+                  -1
+                ],
+                [
+                  -1,
+                  -1
+                ],
+                [
+                  -1,
+                  1
+                ]
+              ]
+            },
+            "properties": {
+              "disputed": "true"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "boundary",
+      "type": "line",
+      "source": "route",
+      "minzoom": 1,
+      "filter": [
+        "all",
+        [
+          "==",
+          [
+            "worldview"
+          ],
+          "TR"
+        ],
+        [
+          "==",
+          [
+            "get",
+            "disputed"
+          ],
+          "false"
+        ]
+      ],
+      "paint": {
+        "line-emissive-strength": 1,
+        "line-color": [
+          "match",
+          [
+            "worldview"
+          ],
+          "TR",
+          "red",
+          "blue"
+        ]
+      }
+    }
+  ]
+}
