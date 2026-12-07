@@ -20,6 +20,7 @@ import {
 import Style from '../style/style';
 import EvaluationParameters from '../style/evaluation_parameters';
 import Painter, {createProgramRecordingDuringLoad} from '../render/painter';
+import GpuFrameTimer from '../gl/gpu_frame_timer';
 import {createProgramStepsMeasurement, measureProgramSteps} from '../render/precompile_step_costs';
 import {Lite} from '../../modules/lite_main';
 import Transform from '../geo/transform';
@@ -238,6 +239,8 @@ export type MapOptions = {
     recordProgramsDuringLoad?: boolean;
     // Precompile list entries whose programs' build steps to measure, in this order.
     measureProgramSteps?: Array<string>;
+    // Measure GPU time per frame, reported as `frame-gpu` performance measures. Needs EXT_disjoint_timer_query_webgl2.
+    gpuTiming?: boolean;
     repaint?: boolean;
     fadeDuration?: number;
     placementAlgorithm?: PlacementAlgorithmName;
@@ -588,6 +591,8 @@ export class Map extends Camera {
     // Recording of programs during a load.
     _programRecordingDuringLoad: ProgramRecordingDuringLoad | null;
     _programStepsMeasurement: ProgramStepsMeasurement | null;
+    _gpuTiming: boolean;
+    _gpuFrameTimer: GpuFrameTimer | null;
     _interactions: InteractionSet;
     _scaleFactor: number;
     _tokenExpiration?: number;
@@ -718,6 +723,8 @@ export class Map extends Camera {
         this._precompilePrograms = options.precompilePrograms!;
         this._programRecordingDuringLoad = options.recordProgramsDuringLoad ? createProgramRecordingDuringLoad(browser.now()) : null;
         this._programStepsMeasurement = options.measureProgramSteps ? createProgramStepsMeasurement(options.measureProgramSteps) : null;
+        this._gpuTiming = !!options.gpuTiming;
+        this._gpuFrameTimer = null;
 
         this._averageElevationLastSampledAt = -Infinity;
         this._averageElevationExaggeration = 0;
@@ -4490,6 +4497,7 @@ export class Map extends Camera {
 
         this.painter = new Painter(gl, this._contextCreateOptions, this.transform, this._worldview, this._emissiveColorPrecision);
         this.painter._programRecordingDuringLoad = this._programRecordingDuringLoad;
+        if (this._gpuTiming) this._gpuFrameTimer = GpuFrameTimer.create(gl);
         this.on('data', (event) => {
             if (event.dataType === 'source') {
                 const elevationSource = this.transform.elevation ? this.transform.elevation._source() : null;
@@ -4756,6 +4764,9 @@ export class Map extends Camera {
             const renderStart = recording ? browser.now() : NaN;
             const programsAsked = recording ? recording.firstUse.size : NaN;
 
+            const gpuFrameTimer = this._gpuFrameTimer;
+            if (gpuFrameTimer) gpuFrameTimer.begin();
+
             this.painter.render(this.style, {
                 showTileBoundaries: this.showTileBoundaries,
                 showParseStatus: this.showParseStatus,
@@ -4778,6 +4789,13 @@ export class Map extends Camera {
                 showModelBounds: this.showModelBounds,
                 paintStartTimeStamp,
             });
+
+            if (gpuFrameTimer) {
+                gpuFrameTimer.end();
+                gpuFrameTimer.collect((start, duration) => {
+                    performance.measure('frame-gpu', {start, duration});
+                });
+            }
 
             if (recording && recording.firstFrameEnd === null) {
                 recording.firstFrameEnd = browser.now() - recording.start;
