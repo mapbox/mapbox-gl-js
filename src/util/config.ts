@@ -1,3 +1,4 @@
+import {version} from '../../package.json';
 import {isWasmSimdSupported} from './is_wasm_simd_supported';
 import browser from './browser';
 
@@ -76,7 +77,7 @@ const config: Config = {
     GLYPHS_URL: 'mapbox://fonts/mapbox/{fontstack}/{range}.pbf',
     TILES3D_URL_PREFIX: '3dtiles/v1',
     TILE_PROVIDER_URLS: Object.assign(Object.create(null) as Record<string, string>, {
-        pmtiles: `/mapbox-gl-js/plugins/mapbox-gl-pmtiles-provider/v0.0.3/mapbox-gl-pmtiles-provider.js`,
+        pmtiles: `/mapbox-gl-js/v${version}/mapbox-gl-pmtiles-provider.js`,
     }),
 };
 

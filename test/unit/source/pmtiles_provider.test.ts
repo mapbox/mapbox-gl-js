@@ -4,12 +4,12 @@ import {describe, test, expect, vi} from 'vitest';
 describe('pmtiles_provider', () => {
     describe('PMTilesProvider', () => {
         test('constructor without url throws', async () => {
-            const {default: PMTilesProvider} = await import('../src/pmtiles_provider');
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
             expect(() => new PMTilesProvider({type: 'vector'})).toThrow('PMTilesProvider requires a source url');
         });
 
         test('load delegates to PMTiles.getTileJson with the source URL', async () => {
-            const {default: PMTilesProvider} = await import('../src/pmtiles_provider');
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
             const {PMTiles} = await import('pmtiles');
 
             const url = 'http://example.com/tilejson-test.pmtiles';
@@ -37,7 +37,7 @@ describe('pmtiles_provider', () => {
         });
 
         test('loadTile returns data with cache headers', async () => {
-            const {default: PMTilesProvider} = await import('../src/pmtiles_provider');
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
             const {PMTiles} = await import('pmtiles');
             const data = new ArrayBuffer(16);
             const spy = vi.spyOn(PMTiles.prototype, 'getZxy').mockResolvedValue({
@@ -51,7 +51,7 @@ describe('pmtiles_provider', () => {
         });
 
         test('loadTile propagates getZxy errors', async () => {
-            const {default: PMTilesProvider} = await import('../src/pmtiles_provider');
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
             const {PMTiles} = await import('pmtiles');
             const spy = vi.spyOn(PMTiles.prototype, 'getZxy').mockRejectedValue(new Error('network error'));
             const url = 'http://example.com/test.pmtiles';
@@ -62,7 +62,7 @@ describe('pmtiles_provider', () => {
         });
 
         test('getZxy returns null → loadTile returns null', async () => {
-            const {default: PMTilesProvider} = await import('../src/pmtiles_provider');
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
             const {PMTiles} = await import('pmtiles');
 
             const url = 'http://example.com/test.pmtiles';
@@ -79,7 +79,7 @@ describe('pmtiles_provider', () => {
         });
 
         test('loadTile forwards request options to fetch', async () => {
-            const {default: PMTilesProvider} = await import('../src/pmtiles_provider');
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
 
             const url = 'http://example.com/test.pmtiles';
             const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new ArrayBuffer(0)));
@@ -98,7 +98,7 @@ describe('pmtiles_provider', () => {
         });
 
         test('load forwards request options to fetch', async () => {
-            const {default: PMTilesProvider} = await import('../src/pmtiles_provider');
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
 
             const url = 'http://example.com/test.pmtiles';
             const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new ArrayBuffer(0)));
@@ -117,7 +117,7 @@ describe('pmtiles_provider', () => {
         });
 
         test('reuses cached archive metadata across request option changes', async () => {
-            const {default: PMTilesProvider} = await import('../src/pmtiles_provider');
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
 
             const archive = new ArrayBuffer(128);
             const header = new DataView(archive);

@@ -8,7 +8,6 @@
   "include": [
     "./src/**/*",
     "./3d-style/**/*",
-    "./plugins/**/*",
     "./modules/**/*",
     "./internal/**/*",
     "./package.json",
@@ -19,9 +18,6 @@
     "./src/style-spec/dist",
     "./src/style-spec/test.js",
     "./src/style-spec/rollup.config.js",
-    "./internal/scripts/**/*",
-    "./plugins/**/rollup.config.ts",
-    "./plugins/*/dist",
-    "./plugins/mapbox-gl-webmcp"
+    "./internal/scripts/**/*"
   ]
 }

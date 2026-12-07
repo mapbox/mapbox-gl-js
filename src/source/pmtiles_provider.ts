@@ -1,6 +1,9 @@
 import {PMTiles, FetchSource, SharedPromiseCache} from 'pmtiles';
 
-import type {TileJSON, TileDataResponse, TileProvider, VectorSourceSpecification, RequestParameters} from 'mapbox-gl';
+import type {TileJSON} from '../types/tilejson';
+import type {TileDataResponse, TileProvider} from './tile_provider';
+import type {VectorSourceSpecification} from '../style-spec/types';
+import type {RequestParameters} from '../util/ajax';
 
 /**
  * PMTiles tile provider implementation.

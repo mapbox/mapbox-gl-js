@@ -15,7 +15,7 @@ declare global {
 
 const ROOT = path.join(__dirname, '..', '..');
 const TILES = path.join(ROOT, 'test', 'integration', 'tiles');
-const PLUGIN_DISTS = globSync(path.join(ROOT, 'plugins', '*', 'dist'));
+const PACKAGE_DIST = path.join(ROOT, 'node_modules', 'mapbox-gl', 'dist');
 const testNames = globSync(path.join(__dirname, '*', 'package.json')).map((p) => path.basename(path.dirname(p))).sort();
 
 function serve(roots: string[]): http.Server {
@@ -49,7 +49,7 @@ describe.each(testNames)('%s', (bundler) => {
     beforeAll(async () => {
         execSync(`npm run build -w test/bundlers/${bundler}`, {cwd: ROOT, stdio: 'inherit'});
         // Every project builds a self-contained page into dist/.
-        server = serve([path.join(dir, 'dist'), ...PLUGIN_DISTS, TILES]);
+        server = serve([path.join(dir, 'dist'), TILES, PACKAGE_DIST]);
         await new Promise<void>((resolve) => {
             server.listen(0, () => resolve());
         });

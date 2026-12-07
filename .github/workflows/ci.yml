@@ -53,7 +53,6 @@ jobs:
     - run: xvfb-run -a npm run test-csp
     - run: xvfb-run -a npm run test-bundlers
     - run: npm run test -w typescript-build-test
-    - run: npm run build -w @mapbox/mapbox-gl-pmtiles-provider
     - run: npm run size
     - run: npm run prepare-release-pages
       if: ${{ always() }}
