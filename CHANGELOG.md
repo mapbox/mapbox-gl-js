@@ -11,6 +11,8 @@
 - Fix `mapboxgl.supported()` throwing when the browser blocks reading canvas pixels.
 - Fix stretchable vector icons being cut incorrectly with `icon-text-fit` when `icon-size` or the scale factor is not 1.
 
+## 3.37.0-rc.2
+
 ## 3.35.4
 
 ## 3.36.1
