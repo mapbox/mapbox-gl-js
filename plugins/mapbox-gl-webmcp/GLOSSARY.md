@@ -120,6 +120,21 @@ _Avoid_: pin, drop
 A box of text or HTML at a LngLat, which a marker can open on click.
 _Avoid_: label
 
+## Navigation
+
+### Route
+
+The way through LngLats in travel order for a profile, such as `walking`, with its travel distance in meters and duration in seconds. See [Directions API](https://docs.mapbox.com/api/navigation/directions/).
+
+### Matrix
+
+The travel distance and duration from an origin to each destination for a profile. See [Matrix API](https://docs.mapbox.com/api/navigation/matrix/).
+
+### Origin
+
+The LngLat that the travel of a matrix starts from.
+_Avoid_: source, which is a GL JS source
+
 ## Results
 
 ### Result

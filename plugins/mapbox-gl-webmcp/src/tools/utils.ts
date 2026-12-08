@@ -24,6 +24,28 @@ export const featureRefSchema = {type: 'object', properties: {target: targetSche
 export const lngLatSchema = {type: 'object', properties: {lng: {type: 'number'}, lat: {type: 'number'}}, required: ['lng', 'lat'], additionalProperties: false} as const;
 export const propertiesSchema = {type: 'array', items: {type: 'string'}} as const;
 export const limitSchema = {type: 'integer', minimum: 1} as const;
+export const profileSchema = {enum: ['driving-traffic', 'driving', 'walking', 'cycling']} as const;
+
+type RequestManager = {
+    _customAccessToken?: string | null;
+    _makeAPIURL: (url: {protocol: string; authority: string; path: string; params: string[]}, accessToken?: string | null) => string;
+};
+
+export function mapboxAPIURL(map: MapboxMap, accessToken: string | undefined, path: string, query: Iterable<[string, string]>): string {
+    const requestManager = (map as unknown as {_requestManager: RequestManager})._requestManager;
+    const url = new URL(requestManager._makeAPIURL({protocol: '', authority: '', path, params: []}, accessToken || requestManager._customAccessToken));
+    for (const [key, value] of query) url.searchParams.append(key, value);
+    return url.toString();
+}
+
+export async function fetchAPI<Body>(map: MapboxMap, accessToken: string | undefined, api: string, profile: Infer<typeof profileSchema>, lngLats: Infer<typeof lngLatSchema>[], query: Record<string, string>, codes = ['Ok']): Promise<Body> {
+    const coordinates = lngLats.map(({lng, lat}) => `${lng},${lat}`).join(';');
+    const url = mapboxAPIURL(map, accessToken, `/${api}/mapbox/${profile}/${coordinates}`, Object.entries(query));
+    const response = await fetch(url, {signal: AbortSignal.timeout(30000)});
+    const body = await response.json() as {code?: string; message?: string};
+    if (!codes.includes(body.code!)) throw new Error(body.message);
+    return body as Body;
+}
 
 export function pick(value: object, properties: string[] | undefined): object {
     if (!properties) return value;

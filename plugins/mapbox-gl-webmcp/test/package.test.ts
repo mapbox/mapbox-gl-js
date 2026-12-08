@@ -51,7 +51,7 @@ test('CommonJS apps can require the package and its tools', () => {
     expect({
         control: Object.keys(require('@mapbox/mapbox-gl-webmcp') as object),
         tools: Object.keys(require('@mapbox/mapbox-gl-webmcp/tools') as object).sort()
-    }).toEqual({control: ['MapboxWebMCP'], tools: ['camera', 'feature', 'layer', 'marker', 'popup', 'source', 'style', 'tools']});
+    }).toEqual({control: ['MapboxWebMCP'], tools: ['camera', 'feature', 'layer', 'marker', 'matrix', 'popup', 'route', 'search', 'source', 'style', 'tools']});
 });
 
 test('the built files leave GL JS to the app', () => {

@@ -23,7 +23,7 @@ export type MapboxWebMCPTool<Schema extends ObjectSchema> = {
     title?: string;
     description: string;
     inputSchema: Schema;
-    execute: (input: Infer<Schema>, map: MapboxMap, mapboxgl: MapboxGLModule) => MapboxWebMCPToolOutput | Promise<MapboxWebMCPToolOutput>;
+    execute: (input: Infer<Schema>, map: MapboxMap, mapboxgl: MapboxGLModule, accessToken?: string) => MapboxWebMCPToolOutput | Promise<MapboxWebMCPToolOutput>;
 };
 
 type ModelContext = {
@@ -43,12 +43,12 @@ const toolNamesOnPage = new WeakMap<Document, Set<string>>();
 const counter = Symbol.for('mapbox-webmcp.counter');
 let warnedNoModelContext = false;
 
-async function runTool<S extends ObjectSchema>(tool: MapboxWebMCPTool<S>, input: unknown, map: MapboxMap, mapboxgl: MapboxGLModule, counts: Map<string, number>): Promise<MapboxWebMCPToolResult> {
+async function runTool<S extends ObjectSchema>(tool: MapboxWebMCPTool<S>, input: unknown, map: MapboxMap, mapboxgl: MapboxGLModule, accessToken: string | undefined, counts: Map<string, number>): Promise<MapboxWebMCPToolResult> {
     try {
         const checked = check(tool.inputSchema, input ?? {}) as Infer<S>;
         const counterName = (tool as {[counter]?: string})[counter];
         if (counterName) counts.set(counterName, (counts.get(counterName) ?? 0) + 1);
-        const {value: result, note} = await tool.execute(checked, map, mapboxgl);
+        const {value: result, note} = await tool.execute(checked, map, mapboxgl, accessToken);
         let lost = 0;
         const text = JSON.stringify(result ?? null, (_key, value: unknown) => {
             if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) lost++;
@@ -64,14 +64,16 @@ async function runTool<S extends ObjectSchema>(tool: MapboxWebMCPTool<S>, input:
 
 export class MapboxWebMCP<const T extends Record<string, ObjectSchema> = Record<string, ObjectSchema>> implements IControl {
     private _mapboxgl: MapboxGLModule;
+    private _accessToken?: string;
     private _tools: [string, MapboxWebMCPTool<T[keyof T]>][];
     private _container?: HTMLElement;
     private _registrationAbort?: AbortController;
     private _counts = new Map<string, number>();
 
     // GL JS's ESM entry, mapbox-gl/esm, declares its own types for the same classes.
-    constructor({mapboxgl, tools}: {mapboxgl: MapboxGLModule | typeof MapboxGLESM; tools: {[K in keyof T]: MapboxWebMCPTool<T[K]>}}) {
+    constructor({mapboxgl, tools, accessToken}: {mapboxgl: MapboxGLModule | typeof MapboxGLESM; tools: {[K in keyof T]: MapboxWebMCPTool<T[K]>}; accessToken?: string}) {
         this._mapboxgl = mapboxgl as MapboxGLModule;
+        this._accessToken = accessToken;
         this._tools = Object.keys(tools).map((name) => [name, tools[name as keyof T]]);
         for (const [name, tool] of this._tools) {
             if (tool.inputSchema.type !== 'object') throw new Error(`${name}: expected type "object"`);
@@ -109,7 +111,7 @@ export class MapboxWebMCP<const T extends Record<string, ObjectSchema> = Record<
             (async () => modelContext.registerTool({
                 ...tool,
                 name,
-                execute: (input) => runTool(tool, input, map as MapboxMap, this._mapboxgl, this._counts)
+                execute: (input) => runTool(tool, input, map as MapboxMap, this._mapboxgl, this._accessToken, this._counts)
             }, {signal: registrationAbort.signal}))().catch((error) => {
                 console.warn(`MapboxWebMCP could not register the tool "${name}".`, error);
             });

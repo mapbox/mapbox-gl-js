@@ -12,7 +12,7 @@ Install the package. It needs the latest `mapbox-gl`.
 npm install @mapbox/mapbox-gl-webmcp@experimental
 ```
 
-Add the control to your map and pass `mapboxgl` and `tools` for all tools, or an object with only the tools you want.
+Add the control to your map and pass `mapboxgl` and `tools`, or an object with only the tools you want.
 [DOCS.md](DOCS.md) lists each tool and the input fields of each action.
 
 ```ts
@@ -27,6 +27,8 @@ const map = new mapboxgl.Map({
 
 map.addControl(new MapboxWebMCP({mapboxgl, tools}));
 ```
+
+Set `accessToken` on `MapboxWebMCP` to override the map's token for Mapbox API requests.
 
 Turn on WebMCP in the browser. For example, in Chrome, turn on `chrome://flags/#enable-webmcp-testing` and relaunch the browser.
 

@@ -71,7 +71,7 @@ async function setData(map: MapboxMap, {sourceId, data, properties}: Of<'set'>) 
 
 export const source: MapboxWebMCPTool<typeof inputSchema> = {
     title: 'Sources',
-    description: `Read or edit root style sources. Use "list" to find source ids for layers or terrain. "list" and "remove" return id and type by default. "remove" lists the remaining sources with the "${OWN_PREFIX}" prefix.
+    description: `Read or edit root style sources. Use "list" to find source ids for layers or terrain. "list" and "remove" return id and type by default. "remove" lists the remaining sources with the "${OWN_PREFIX}" prefix. Before "remove", remove dependent layers. If terrain uses the source, change or disable terrain with style "set" first.
 Use sourceId with that prefix to add a source, replace its GeoJSON data with "set", or remove it. "get", "add" and "set" return the full source by default. For large GeoJSON, pass properties ["id", "type"] to omit data from the result.`,
     inputSchema,
     execute(input, map) {

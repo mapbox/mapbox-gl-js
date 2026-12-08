@@ -168,6 +168,7 @@ test('each built-in tool refuses an action its schema does not list', async () =
     const {registered} = await addControl(tools);
     const results = await Promise.all(Object.keys(tools).map((name) => registered.get(name)!.execute({action: 'toString'})));
     expect(results).toEqual(Object.values(tools).map(({inputSchema}) => {
+        if (!('oneOf' in inputSchema)) return {type: 'error', error: {message: 'action: unknown field'}};
         const actions = inputSchema.oneOf.flatMap(({properties}) => properties.action.enum).map((action) => JSON.stringify(action));
         return {type: 'error', error: {message: `action: expected one of ${actions.join(', ')}`}};
     }));
@@ -990,6 +991,590 @@ test('feature query at a LngLat returns only the rendered features under it, and
     expect([await query({}), await query({filter: ['==', ['get', 'name'], 'b']})]).toEqual([['rendered', [1, 2]], ['rendered', [2]]]);
 });
 
+const navigationPath = /^\/(?:directions\/v5|directions-matrix\/v1|search\/searchbox\/v1|places\/v1)\//;
+
+async function addNavigation(response: object = {}, {accessToken = 'pk.test', mapOptions = {}}: {accessToken?: string; mapOptions?: Partial<mapboxgl.MapOptions>} = {}) {
+    const control = await addControl({}, undefined, undefined, mapOptions);
+    control.map.addControl(new MapboxWebMCP({mapboxgl, tools, accessToken}));
+    const browserFetch = globalThis.fetch;
+    const fetch = vi.fn((_url: string, _options?: RequestInit) => Promise.resolve(Response.json(response)));
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, options?: RequestInit) => {
+        if (typeof input === 'string') {
+            const url = URL.parse(input);
+            if (url?.origin === 'https://api.mapbox.com' && navigationPath.test(url.pathname)) {
+                return fetch(input, options);
+            }
+        }
+        return browserFetch(input, options);
+    });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const requested = () => {
+        const url = new URL(fetch.mock.calls[0][0]);
+        return {url: `${url.origin}${url.pathname}`, query: Object.fromEntries(url.searchParams)};
+    };
+    return {...control, fetch, requested};
+}
+
+test('route requests the Directions API with the accessToken of MapboxWebMCP, and returns the distance and duration of the first route', async () => {
+    const geometry = {type: 'LineString', coordinates: [[13.37, 52.52], [13.41, 52.52]]};
+    const {run, requested} = await addNavigation({code: 'Ok', routes: [{distance: 3493.3, duration: 2509.6, geometry}, {distance: 4000, duration: 3000, geometry}]});
+    const result = await run('route', {profile: 'walking', lngLats: [{lng: 13.37, lat: 52.52}, {lng: 13.41, lat: 52.52}]});
+    expect({request: requested(), result}).toEqual({
+        request: {url: 'https://api.mapbox.com/directions/v5/mapbox/walking/13.37,52.52;13.41,52.52', query: {geometries: 'geojson', overview: 'full', 'access_token': 'pk.test'}},
+        result: {distance: 3493.3, duration: 2509.6}
+    });
+});
+
+test('route returns the geometry when properties lists it, and layer add draws it from an inline geojson source', async () => {
+    const geometry = {type: 'LineString', coordinates: [[0, 0], [5.625, 0]]};
+    const {map, run} = await addNavigation({code: 'Ok', routes: [{distance: 1, duration: 2, geometry}]});
+    const {geometry: data} = await run('route', {profile: 'driving', lngLats: [{lng: 0, lat: 0}, {lng: 5.625, lat: 0}], properties: ['geometry']});
+    await run('layer', {action: 'add', layer: {id: 'mapbox-webmcp-route', type: 'line', source: {type: 'geojson', data}}});
+    await loaded(map);
+    expect(map.queryRenderedFeatures({layers: ['mapbox-webmcp-route']}).map((f) => f.geometry.type)).toEqual(['LineString']);
+});
+
+test('route returns the message of a Directions API error as the tool error', async () => {
+    const {registered} = await addNavigation({code: 'NoRoute', message: 'No route found', routes: []});
+    expect(await registered.get('route')!.execute({profile: 'driving', lngLats: [{lng: 0, lat: 0}, {lng: -74, lat: 40.7}]})).toEqual({type: 'error', error: {message: 'No route found'}});
+});
+
+test('route returns an error when the Directions API gives no answer in time', async () => {
+    const {registered, fetch} = await addNavigation({});
+    const timeout = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    fetch.mockImplementation((_url, options) => new Promise((_resolve, reject) => {
+        const signal = options!.signal!;
+        signal.addEventListener('abort', () => reject(signal.reason as Error));
+    }));
+    const result = registered.get('route')!.execute({profile: 'driving', lngLats: [{lng: 0, lat: 0}, {lng: 1, lat: 0}]});
+    timeout.abort(new DOMException('signal timed out', 'TimeoutError'));
+    expect(await result).toEqual({type: 'error', error: {message: 'signal timed out'}});
+});
+
+test('route sends the accessToken of MapboxWebMCP before the accessToken option of the map', async () => {
+    const {run, requested} = await addNavigation({code: 'Ok', routes: [{distance: 1, duration: 2}]}, {accessToken: 'pk.plugin', mapOptions: {accessToken: 'pk.map'}});
+    await run('route', {profile: 'driving', lngLats: [{lng: 0, lat: 0}, {lng: 1, lat: 0}]});
+    expect(requested().query['access_token']).toEqual('pk.plugin');
+});
+
+test('route without an accessToken of MapboxWebMCP sends the accessToken option of the map', async () => {
+    const {run, requested} = await addNavigation({code: 'Ok', routes: [{distance: 1, duration: 2}]}, {accessToken: '', mapOptions: {accessToken: 'pk.map'}});
+    await run('route', {profile: 'driving', lngLats: [{lng: 0, lat: 0}, {lng: 1, lat: 0}]});
+    expect(requested().query['access_token']).toEqual('pk.map');
+});
+
+test('route without any access token returns the GL JS error', async () => {
+    const {registered} = await addControl(tools);
+    expect(await registered.get('route')!.execute({profile: 'driving', lngLats: [{lng: 0, lat: 0}, {lng: 1, lat: 0}]})).toEqual({
+        type: 'error', error: {message: 'An API access token is required to use Mapbox GL. See https://docs.mapbox.com/api/overview/#access-tokens-and-token-scopes'}
+    });
+});
+
+test('matrix requests the Matrix API from the origin to each destination, and returns them in the order of destinations', async () => {
+    const {run, requested} = await addNavigation({code: 'Ok', durations: [[2509.6, 980.1]], distances: [[3493.3, 1363.1]]});
+    const result = await run('matrix', {profile: 'walking', origin: {lng: 13.37, lat: 52.52}, destinations: [{lng: 13.41, lat: 52.52}, {lng: 13.38, lat: 52.51}]});
+    expect({request: requested(), result}).toEqual({
+        request: {
+            url: 'https://api.mapbox.com/directions-matrix/v1/mapbox/walking/13.37,52.52;13.41,52.52;13.38,52.51',
+            query: {sources: '0', destinations: '1;2', annotations: 'duration,distance', 'access_token': 'pk.test'}
+        },
+        result: {total: 2, destinations: [{index: 0, duration: 2509.6, distance: 3493.3}, {index: 1, duration: 980.1, distance: 1363.1}]}
+    });
+});
+
+test('matrix with sort "distance" and limit 1 returns the nearest destination, not one without a route, and total counts every destination', async () => {
+    const {run} = await addNavigation({code: 'Ok', durations: [[null, 300, 250]], distances: [[null, 371, 276]]});
+    const destinations = [{lng: 0, lat: 1}, {lng: 0, lat: 2}, {lng: 0, lat: 3}];
+    expect(await run('matrix', {profile: 'walking', origin: {lng: 0, lat: 0}, destinations, sort: 'distance', limit: 1})).toEqual({
+        total: 3, destinations: [{index: 2, duration: 250, distance: 276}]
+    });
+});
+
+test('matrix checks zero-length routes between distinct coordinates before sorting', async () => {
+    const {run, fetch} = await addNavigation();
+    const island = '/directions/v5/mapbox/walking/25.031655,60.133515;25.05150422,60.10062797';
+    const nearby = '/directions/v5/mapbox/walking/25.031655,60.133515;25.031656,60.133515';
+    const throttled = '/directions/v5/mapbox/walking/25.031655,60.133515;25.031657,60.133515';
+    fetch.mockResolvedValueOnce(Response.json({code: 'Ok', durations: [[0, 0, 0, 859.2, 0]], distances: [[0, 0, 0, 1196.4, 0]]}));
+    fetch.mockImplementation(url => {
+        switch (new URL(url).pathname) {
+        case island: return Promise.resolve(Response.json({code: 'NoRoute', message: 'No route found'}));
+        case nearby: return Promise.resolve(Response.json({code: 'Ok', routes: [{distance: 0, duration: 0}]}));
+        case throttled: return Promise.resolve(Response.json({message: 'Rate limit exceeded'}, {status: 429}));
+        default: throw new Error('Unexpected Directions request');
+        }
+    });
+    const origin = {lng: 25.031655, lat: 60.133515};
+    const destinations = [{lng: 25.05150422, lat: 60.10062797}, {lng: 25.031656, lat: 60.133515}, origin, {lng: 25.029345, lat: 60.138674}, {lng: 25.031657, lat: 60.133515}];
+    expect(await run('matrix', {profile: 'walking', origin, destinations, sort: 'duration'})).toEqual({
+        total: 5, destinations: [
+            {index: 1, duration: 0, distance: 0},
+            {index: 2, duration: 0, distance: 0},
+            {index: 3, duration: 859.2, distance: 1196.4},
+            {index: 0, duration: null, distance: null},
+            {index: 4, duration: null, distance: null}
+        ]
+    });
+    const background = await globalThis.fetch(new Request('data:text/plain,background'));
+    expect(await background.text()).toBe('background');
+    expect(fetch.mock.calls.slice(1).map(([url]) => new URL(url).pathname).sort()).toEqual([island, nearby, throttled].sort());
+});
+
+test('matrix checks only returned zero-length routes when limit is set without sorting', async () => {
+    const {run, fetch, requested} = await addNavigation({code: 'Ok', durations: [[859.2, 0]], distances: [[1196.4, 0]]});
+    const origin = {lng: 25.031655, lat: 60.133515};
+    const destinations = [{lng: 25.029345, lat: 60.138674}, {lng: 25.05150422, lat: 60.10062797}];
+    expect(await run('matrix', {profile: 'walking', origin, destinations, limit: 1})).toEqual({
+        total: 2, destinations: [{index: 0, duration: 859.2, distance: 1196.4}]
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(requested().query.destinations).toBe('1;2');
+});
+
+test('matrix with one destination also requests the origin, and returns only the destination', async () => {
+    const {run, requested} = await addNavigation({code: 'Ok', durations: [[980.1, 0]], distances: [[1363.1, 0]]});
+    const result = await run('matrix', {profile: 'walking', origin: {lng: 13.37, lat: 52.52}, destinations: [{lng: 13.38, lat: 52.51}]});
+    expect({request: requested(), result}).toEqual({
+        request: {
+            url: 'https://api.mapbox.com/directions-matrix/v1/mapbox/walking/13.37,52.52;13.38,52.51;13.37,52.52',
+            query: {sources: '0', destinations: '1;2', annotations: 'duration,distance', 'access_token': 'pk.test'}
+        },
+        result: {total: 1, destinations: [{index: 0, duration: 980.1, distance: 1363.1}]}
+    });
+});
+
+test('matrix returns null values for each destination when the Matrix API finds no route to any of them', async () => {
+    const {run} = await addNavigation({code: 'NoRoute', message: 'No route found', routes: []});
+    const result = await run('matrix', {profile: 'driving', origin: {lng: 13.37, lat: 52.52}, destinations: [{lng: -74, lat: 40.7}, {lng: -157.9, lat: 21.3}]});
+    expect(result).toEqual({total: 2, destinations: [{index: 0, duration: null, distance: null}, {index: 1, duration: null, distance: null}]});
+});
+
+test.each([
+    {answer: 'no distances', response: {code: 'Ok', durations: [[300, 250]]}},
+    {answer: 'a short row', response: {code: 'Ok', durations: [[300]], distances: [[900]]}}
+])('matrix returns an error, not a sorted result, when an Ok answer of the Matrix API has $answer', async ({response}) => {
+    const {registered} = await addNavigation(response);
+    const result = await registered.get('matrix')!.execute({profile: 'walking', origin: {lng: 13.37, lat: 52.52}, destinations: [{lng: 13.38, lat: 52.51}, {lng: 13.39, lat: 52.5}], sort: 'distance', limit: 1});
+    expect(result).toEqual({type: 'error', error: {message: 'The Matrix API returned an incomplete matrix.'}});
+});
+
+const placeId = (index: number) => btoa(`urn:mbxpoi:00000000-0000-4000-8000-${String(index).padStart(12, '0')}`)
+    .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+
+test('search find sends the map token and returns its coordinate without moving the map', async () => {
+    const {map, run, requested} = await addNavigation({
+        type: 'FeatureCollection',
+        attribution: 'Mapbox',
+        features: [{
+            type: 'Feature',
+            geometry: {type: 'Point', coordinates: [18.07235, 59.32551]},
+            properties: {'mapbox_id': 'Q500533', 'feature_type': 'poi', name: 'Järnpojke'}
+        }]
+    }, {accessToken: '', mapOptions: {accessToken: 'pk.map'}});
+    const center = map.getCenter();
+    const query = 'Järnpojke, Stockholm access_token';
+    const result = await run('search', {
+        action: 'find', query, near: 'Uppsala',
+        bbox: {west: 18.06, south: 59.32, east: 18.08, north: 59.33},
+        properties: ['id', 'name', 'lngLat']
+    });
+    expect({request: requested(), result, center: map.getCenter()}).toEqual({
+        request: {
+            url: 'https://api.mapbox.com/search/searchbox/v1/forward',
+            query: {q: query, bbox: '18.06,59.32,18.08,59.33', 'exclude_fields': 'photos,reviews', 'access_token': 'pk.map'}
+        },
+        result: {
+            places: [{id: 'Q500533', name: 'Järnpojke', lngLat: {lng: 18.07235, lat: 59.32551}}],
+            attribution: 'Mapbox'
+        },
+        center
+    });
+});
+
+test('search categories returns IDs that discover accepts', async () => {
+    const {run, fetch, requested} = await addNavigation({
+        listItems: [
+            {'canonical_id': 'art_gallery', name: 'Art Gallery'},
+            {'canonical_id': 'outdoor_sculpture', name: 'Outdoor Sculpture'},
+            {'canonical_id': 'public_artwork', name: 'Public Artwork'}
+        ],
+        attribution: 'Mapbox'
+    });
+    const {categories, attribution} = await run('search', {action: 'categories', query: 'public art', limit: 1}) as {
+        categories: {id: string; name: string}[];
+        attribution: string;
+    };
+    expect(categories).toEqual([{id: 'public_artwork', name: 'Public Artwork'}]);
+    expect(attribution).toBe('Mapbox');
+    expect(requested().url).toBe('https://api.mapbox.com/search/searchbox/v1/list/category');
+    fetch.mockClear();
+    fetch.mockResolvedValueOnce(Response.json({type: 'FeatureCollection', features: []}));
+    await run('search', {action: 'discover', categories: [categories[0].id], near: 'Stockholm'});
+    expect(requested().url).toBe('https://api.mapbox.com/search/searchbox/v1/category/public_artwork');
+});
+
+test('search discover merges nearby duplicate places before limiting the results', async () => {
+    const supportedId = placeId(7);
+    const {run} = await addNavigation({
+        type: 'FeatureCollection',
+        features: [
+            {id: 'first', lng: 18.07012, address: 'Slottsbacken, Stockholm', categories: ['historic_site']},
+            {id: supportedId, lng: 18.07005, address: 'slottsbacken, stockholm', categories: ['historic_site', 'monument']},
+            {id: 'different-category', lng: 18.07005, address: 'Slottsbacken, Stockholm', categories: ['monument']},
+            {id: 'different-address', lng: 18.07005, address: 'Köpmangatan, Stockholm', categories: ['historic_site']},
+            {id: 'no-address', lng: 18.07005, address: undefined, categories: ['historic_site']}
+        ].map(({id, lng, address, categories}) => ({
+            type: 'Feature',
+            geometry: {type: 'Point', coordinates: [lng, 59.32544]},
+            properties: {'mapbox_id': id, 'feature_type': 'poi', name: 'Rikstelefon', 'full_address': address,
+                'place_formatted': 'Slottsbacken, Stockholm', 'poi_category_ids': categories}
+        }))
+    });
+    const result = await run('search', {
+        action: 'discover', categories: ['historic_site'], near: 'Stockholm', limit: 4, properties: ['id', 'categoryIds', 'lngLat']
+    });
+    expect(result.places).toEqual([
+        {id: supportedId, categoryIds: ['historic_site', 'monument'], lngLat: {lng: 18.07012, lat: 59.32544}},
+        {id: 'different-category', categoryIds: ['monument'], lngLat: {lng: 18.07005, lat: 59.32544}},
+        {id: 'different-address', categoryIds: ['historic_site'], lngLat: {lng: 18.07005, lat: 59.32544}},
+        {id: 'no-address', categoryIds: ['historic_site'], lngLat: {lng: 18.07005, lat: 59.32544}}
+    ]);
+});
+
+test('search discover returns places along a route when one category request fails', async () => {
+    const geometry = {type: 'LineString', coordinates: [[0, 0], [0.001, 0.001]]};
+    const {run, registered, fetch} = await addNavigation({code: 'Ok', routes: [{distance: 160, duration: 110, geometry}]});
+    const {geometry: routeGeometry} = await run('route', {
+        profile: 'walking',
+        lngLats: [{lng: 0, lat: 0}, {lng: 0.001, lat: 0.001}],
+        properties: ['geometry']
+    });
+    fetch.mockClear();
+    fetch.mockImplementation((url) => {
+        switch (new URL(url).pathname) {
+        case '/search/searchbox/v1/category/public_artwork':
+            return Promise.resolve(Response.json({
+                type: 'FeatureCollection',
+                attribution: 'Mapbox',
+                features: [...Array.from({length: 24}, () => ({
+                    type: 'Feature',
+                    geometry: {type: 'Point', coordinates: [0.003, 0.003]},
+                    properties: {'mapbox_id': 'outside', 'feature_type': 'poi', name: 'Outside'}
+                })), {
+                    type: 'Feature',
+                    geometry: {type: 'Point', coordinates: [0.0005, 0.0005]},
+                    properties: {'mapbox_id': 'sculpture', 'feature_type': 'poi', name: 'Clock', 'poi_category': ['Sculpture']}
+                }]
+            }));
+        case '/search/searchbox/v1/category/park':
+            return Promise.resolve(Response.json({message: 'Service unavailable'}, {status: 503}));
+        default:
+            throw new Error('Unexpected search endpoint');
+        }
+    });
+    const result = await registered.get('search')!.execute({
+        action: 'discover',
+        categories: ['public_artwork', 'park'],
+        bbox: {west: -0.002, south: -0.002, east: 0.002, north: 0.002},
+        route: {geometry: routeGeometry, maxDetourMinutes: 3},
+        limit: 1,
+        properties: ['id', 'name', 'lngLat']
+    });
+    const requests = fetch.mock.calls.map(([location, options]) => {
+        const url = new URL(location);
+        return {
+            path: url.pathname,
+            query: Object.fromEntries(url.searchParams),
+            method: options?.method ?? 'GET',
+            body: typeof options?.body === 'string' ? JSON.parse(options.body) as unknown : options?.body
+        };
+    });
+    expect(requests).toEqual(['public_artwork', 'park'].map(category => ({
+        path: `/search/searchbox/v1/category/${category}`,
+        query: {
+            'access_token': 'pk.test',
+            'exclude_fields': 'photos,reviews',
+            bbox: '-0.002,-0.002,0.002,0.002',
+            limit: '25',
+            'sar_type': 'isochrone',
+            'time_deviation': '3'
+        },
+        method: 'POST',
+        body: {route: '??o}@o}@', 'route_geometry': 'polyline6'}
+    })));
+    expect(result).toMatchObject({
+        type: 'success',
+        value: {places: [{id: 'sculpture', name: 'Clock', lngLat: {lng: 0.0005, lat: 0.0005}}]},
+        note: 'Search did not finish for: park. Search Box reached its route match limit before applying all filters. Other places may match.'
+    });
+});
+
+test('search discover filters text results along a route by category before applying the limit', async () => {
+    const {run, requested} = await addNavigation({
+        type: 'FeatureCollection',
+        features: ['park', 'museum'].map(category => ({
+            type: 'Feature',
+            geometry: {type: 'Point', coordinates: [0.0005, 0.0005]},
+            properties: {'mapbox_id': category, 'feature_type': 'poi', name: category, 'poi_category_ids': [category]}
+        }))
+    });
+    const result = await run('search', {
+        action: 'discover', query: 'historic', categories: ['museum'], limit: 1, properties: ['id'],
+        route: {geometry: {type: 'LineString', coordinates: [[0, 0], [0.001, 0.001]]}}
+    });
+    expect(result).toEqual({places: [{id: 'museum'}]});
+    expect(requested().query).toMatchObject({q: 'historic', 'poi_category': 'museum', limit: '10'});
+});
+
+test('search discover measures each walking detour between the original route stops', async () => {
+    const {run, fetch} = await addNavigation();
+    fetch.mockResolvedValueOnce(Response.json({
+        type: 'FeatureCollection',
+        features: [
+            {id: 'entrance', lng: 0.0015, routablePoints: [{name: 'walking', longitude: 0.0016, latitude: 0}]},
+            {id: 'unreachable', lng: 0.0017, routablePoints: []}
+        ].map(({id, lng, routablePoints}) => ({
+            type: 'Feature',
+            geometry: {type: 'Point', coordinates: [lng, 0]},
+            properties: {'mapbox_id': id, 'feature_type': 'poi', name: id, coordinates: {'routable_points': routablePoints}}
+        }))
+    })).mockResolvedValueOnce(Response.json({code: 'Ok', routes: [{duration: 210}]}))
+        .mockResolvedValueOnce(Response.json({code: 'Ok', durations: [[100, 210], [0, 110]]}))
+        .mockResolvedValueOnce(Response.json({code: 'Ok', durations: [[90, null], [44, null]]}))
+        .mockResolvedValueOnce(Response.json({code: 'Ok', durations: [[70, 77], [null, null]]}))
+        .mockResolvedValueOnce(Response.json({code: 'Ok', routes: [{duration: 284}]}));
+    const result = await run('search', {
+        action: 'discover', categories: ['park'], limit: 2, properties: ['id', 'walkingDetour'],
+        route: {
+            geometry: {type: 'LineString', coordinates: [[0, 0], [0.001, 0], [0.002, 0]]},
+            lngLats: [{lng: 0, lat: 0}, {lng: 0.001, lat: 0}, {lng: 0.002, lat: 0}]
+        }
+    });
+    const requests = fetch.mock.calls.slice(1).map(([url]) => new URL(url));
+    expect(requests.map(url => [url.pathname, url.searchParams.get('sources'), url.searchParams.get('destinations')])).toEqual([
+        ['/directions/v5/mapbox/walking/0,0;0.001,0;0.002,0', null, null],
+        ['/directions-matrix/v1/mapbox/walking/0,0;0.001,0;0.002,0', '0;1', '1;2'],
+        ['/directions-matrix/v1/mapbox/walking/0,0;0.001,0;0.002,0;0.0016,0;0.0017,0', '0;1', '3;4'],
+        ['/directions-matrix/v1/mapbox/walking/0,0;0.001,0;0.002,0;0.0016,0;0.0017,0', '3;4', '1;2'],
+        ['/directions/v5/mapbox/walking/0,0;0.001,0;0.0016,0;0.002,0', null, null]
+    ]);
+    expect(result.places).toEqual([
+        {id: 'entrance', walkingDetour: {duration: 74, insertAfterIndex: 1}},
+        {id: 'unreachable', walkingDetour: null}
+    ]);
+});
+
+test('search discover uses Directions alone for a route with two stops and preserves partial results', async () => {
+    const {registered, fetch} = await addNavigation();
+    fetch.mockResolvedValueOnce(Response.json({
+        type: 'FeatureCollection',
+        features: [0.0002, 0.0004].map((lng, index) => ({
+            type: 'Feature',
+            geometry: {type: 'Point', coordinates: [lng, 0]},
+            properties: {'mapbox_id': String(index), 'feature_type': 'poi', name: String(index)}
+        }))
+    })).mockResolvedValueOnce(Response.json({code: 'Ok', routes: [{duration: 100}]}))
+        .mockResolvedValueOnce(Response.json({code: 'Ok', routes: [{duration: 174}]}))
+        .mockResolvedValueOnce(Response.json({}, {status: 503}));
+    const result = await registered.get('search')!.execute({
+        action: 'discover', categories: ['park'], limit: 2, properties: ['id', 'walkingDetour'],
+        route: {
+            geometry: {type: 'LineString', coordinates: [[0, 0], [0.001, 0]]},
+            lngLats: [{lng: 0, lat: 0}, {lng: 0.001, lat: 0}]
+        }
+    });
+    expect(fetch.mock.calls.slice(1).map(([url]) => new URL(url).pathname)).toEqual([
+        '/directions/v5/mapbox/walking/0,0;0.001,0',
+        '/directions/v5/mapbox/walking/0,0;0.0002,0;0.001,0',
+        '/directions/v5/mapbox/walking/0,0;0.0004,0;0.001,0'
+    ]);
+    expect(result).toEqual({
+        type: 'success',
+        value: {places: [{id: '0', walkingDetour: {duration: 74, insertAfterIndex: 0}}, {id: '1', walkingDetour: null}]},
+        note: 'Mapbox could not check all walking detours.'
+    });
+});
+
+test.each([[3, 180], [1.14, 68.4]])('search discover only returns measured walking detours within the time budget of %s minutes', async (maxDetourMinutes, duration) => {
+    const {run, fetch} = await addNavigation();
+    fetch.mockResolvedValueOnce(Response.json({
+        type: 'FeatureCollection',
+        features: [
+            {id: 'over-budget', lng: 0.0002},
+            {id: 'at-budget', lng: 0.0004},
+            {id: 'unreachable', lng: 0.0006}
+        ].map(({id, lng}) => ({
+            type: 'Feature',
+            geometry: {type: 'Point', coordinates: [lng, 0]},
+            properties: {'mapbox_id': id, 'feature_type': 'poi', name: id}
+        }))
+    })).mockResolvedValueOnce(Response.json({code: 'Ok', routes: [{duration: 100}]}))
+        .mockResolvedValueOnce(Response.json({code: 'Ok', routes: [{duration: 100 + duration + 0.001}]}))
+        .mockResolvedValueOnce(Response.json({code: 'Ok', routes: [{duration: 100 + duration}]}))
+        .mockResolvedValueOnce(Response.json({code: 'NoRoute'}));
+    const result = await run('search', {
+        action: 'discover', categories: ['park'], limit: 3, properties: ['id', 'walkingDetour'],
+        route: {
+            geometry: {type: 'LineString', coordinates: [[0, 0], [0.001, 0]]},
+            lngLats: [{lng: 0, lat: 0}, {lng: 0.001, lat: 0}],
+            maxDetourMinutes
+        }
+    });
+    expect(result.places).toEqual([{id: 'at-budget', walkingDetour: {duration, insertAfterIndex: 0}}]);
+});
+
+test('search discover uses the bounding box and returns hours supplied by Search Box', async () => {
+    const id = placeId(1);
+    const openingHours = {periods: [{open: {day: 6, time: '1000'}, close: {day: 6, time: '1800'}}]};
+    const {run, requested, fetch} = await addNavigation({
+        type: 'FeatureCollection',
+        features: [{
+            type: 'Feature',
+            geometry: {type: 'Point', coordinates: [18.07, 59.325]},
+            properties: {'mapbox_id': id, 'feature_type': 'poi', name: 'Museum', metadata: {'open_hours': openingHours}}
+        }]
+    });
+    const result = await run('search', {
+        action: 'discover', categories: ['museum'], near: 'Uppsala',
+        bbox: {west: 18.06, south: 59.32, east: 18.08, north: 59.33},
+        properties: ['id', 'openingHours']
+    });
+    expect(result).toEqual({places: [{id, openingHours}]});
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(requested()).toEqual({
+        url: 'https://api.mapbox.com/search/searchbox/v1/category/museum',
+        query: {bbox: '18.06,59.32,18.08,59.33', 'exclude_fields': 'photos,reviews', 'access_token': 'pk.test'}
+    });
+});
+
+test('search discover ranks measured popularity across categories while preserving unknown positions', async () => {
+    const {run, fetch} = await addNavigation();
+    const busy = placeId(1);
+    const unknown = placeId(2);
+    const quiet = placeId(3);
+    for (const ids of [[busy, unknown], [unknown, quiet]]) {
+        fetch.mockResolvedValueOnce(Response.json({
+            type: 'FeatureCollection',
+            features: ids.map(id => ({
+                type: 'Feature',
+                geometry: {type: 'Point', coordinates: [18.07, 59.325]},
+                properties: {'mapbox_id': id, 'feature_type': 'poi', name: id}
+            }))
+        }));
+    }
+    fetch.mockResolvedValueOnce(Response.json({
+        results: [{id: busy, popularity: 0.8}, {id: quiet, popularity: 0.1}].map(({id, popularity}) => ({
+            'mapbox_id': id,
+            name: id,
+            coordinates: {longitude: 18.07, latitude: 59.325},
+            score: {popularity}
+        })),
+        missing: [unknown]
+    }));
+    expect(await run('search', {
+        action: 'discover', categories: ['park', 'museum'], near: 'Gamla stan, Stockholm', preferLesserKnown: true, limit: 2, properties: ['id', 'popularity']
+    })).toEqual({
+        places: [{id: quiet, popularity: 0.1}, {id: unknown, popularity: null}]
+    });
+    expect(fetch.mock.calls.slice(0, 2).map(([url]) => new URL(url).searchParams.get('limit'))).toEqual(['25', '25']);
+});
+
+test.each([0.5, 31])('search discover rejects a detour of %s minutes before making a request', async (maxDetourMinutes) => {
+    const {registered, fetch} = await addNavigation();
+    const result = await registered.get('search')!.execute({
+        action: 'discover',
+        categories: ['park'],
+        route: {geometry: {type: 'LineString', coordinates: [[0, 0], [0.001, 0.001]]}, maxDetourMinutes}
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(result).toMatchObject({type: 'error', error: {message: expect.stringContaining('maxDetourMinutes') as unknown}});
+});
+
+test('search details returns known fields and identifies missing or unsupported places', async () => {
+    const {run, fetch, requested} = await addNavigation();
+    const museum = placeId(1);
+    const garden = 'dXJuOm1ieHBvaTptYXBib3gtbjg1NDc5Mw';
+    const missing = placeId(3);
+    const unprocessed = placeId(4);
+    const excess = placeId(101);
+    const malformed = 'dXJuOm1ieHBvaTpub3RfZm91bmQ';
+    const padded = `${museum}=`;
+    fetch.mockResolvedValueOnce(Response.json({
+        results: [{
+            'mapbox_id': museum,
+            name: 'Museum',
+            'full_address': 'Slottsbacken, Stockholm',
+            categories: ['museum'],
+            'opening_hours': 'Sa 10:00-18:00',
+            coordinates: {longitude: 18.07, latitude: 59.325, 'routable_points': [
+                {name: 'driving', longitude: 18.071, latitude: 59.325},
+                {name: 'walking', longitude: 18.07, latitude: 59.326}
+            ]}
+        }, {
+            'mapbox_id': garden,
+            name: 'Garden',
+            coordinates: {longitude: 18.069, latitude: 59.324}
+        }],
+        missing: [missing],
+        unprocessed: [unprocessed]
+    }, {status: 206}));
+    const ids = [museum, garden, missing, unprocessed, ...Array.from({length: 96}, (_, index) => placeId(index + 5))];
+    const result = await run('search', {
+        action: 'details', ids: [malformed, museum, padded, ...ids.slice(1), excess, 'Q500533'], properties: ['id', 'address', 'categoryIds', 'openingHours', 'walkingEntrance']
+    });
+    expect({request: requested(), method: fetch.mock.calls[0][1]?.method, body: fetch.mock.calls[0][1]?.body, result}).toEqual({
+        request: {url: 'https://api.mapbox.com/places/v1/details/retrieve', query: {'access_token': 'pk.test'}},
+        method: 'POST',
+        body: JSON.stringify({ids}),
+        result: {
+            places: [
+                {id: museum, address: 'Slottsbacken, Stockholm', categoryIds: ['museum'], openingHours: 'Sa 10:00-18:00', walkingEntrance: {lng: 18.07, lat: 59.326}},
+                {id: garden, address: null, categoryIds: null, openingHours: null, walkingEntrance: null}
+            ],
+            missing: [missing],
+            unprocessed: expect.arrayContaining([unprocessed, malformed, padded, excess, 'Q500533']) as unknown
+        }
+    });
+});
+
+test('search details rejects Search Box bounds and category names before retrieving POIs', async () => {
+    const {run, fetch} = await addNavigation();
+    const input = {action: 'details', ids: [placeId(1)]};
+    await expect(run('search', {...input, properties: ['bbox']})).rejects.toThrow('properties[0]');
+    await expect(run('search', {...input, properties: ['categories']})).rejects.toThrow('properties[0]');
+    expect(fetch).not.toHaveBeenCalled();
+});
+
+test.each(['find', 'discover', 'details'])('search %s returns Places attributes and historical busyness on request', async (action) => {
+    const {run, fetch} = await addNavigation();
+    const ids = [placeId(1), placeId(2)];
+    const attributes = {'feature_outdoor_seating': false, cuisine: ['italian']};
+    const busyness = {sat: [0, 0, 0, 0, 0, 0, 1, 2, 4, 8, 16, 32, 60, 80, 98, 100, 95, 85, 70, 55, 40, 30, 10, 2]};
+    const records = ids.map((id) => ({'mapbox_id': id, name: id, coordinates: {longitude: 18.07, latitude: 59.325}}));
+    const details = {results: [
+        {...records[0], attributes, telemetry: {'activity_score': {...busyness, fri: [5], holiday: busyness.sat}}},
+        {...records[1], telemetry: {'activity_score': {mon: [-1, ...busyness.sat.slice(1)]}}}
+    ]};
+    const searchBox = {type: 'FeatureCollection', features: records.map(record => ({
+        type: 'Feature', geometry: {type: 'Point', coordinates: [18.07, 59.325]}, properties: {...record, 'feature_type': 'poi'}
+    }))};
+    fetch.mockImplementation(url => Promise.resolve(Response.json(new URL(url).pathname === '/places/v1/details/retrieve' ? details : searchBox)));
+    const input = action === 'details' ? {action, ids} : {action, query: 'pizza', near: 'Stockholm'};
+    const plain = await run('search', input) as {places: object[]};
+    expect(plain.places).toHaveLength(2);
+    for (const place of plain.places) {
+        expect(place).not.toHaveProperty('attributes');
+        expect(place).not.toHaveProperty('busyness');
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((await run('search', {...input, properties: ['id', 'attributes', 'busyness']})).places).toEqual([
+        {id: ids[0], attributes, busyness}, {id: ids[1], attributes: null, busyness: null}
+    ]);
+    expect(fetch.mock.calls.at(-1)?.[1]?.body).toBe(JSON.stringify({ids}));
+});
+
 const point = (id: number, lng: number) => ({type: 'Feature' as const, id, properties: {}, geometry: {type: 'Point' as const, coordinates: [lng, 0]}});
 const collection = (...features: ReturnType<typeof point>[]) => ({type: 'FeatureCollection' as const, features});
 
@@ -1677,9 +2262,11 @@ test('style set with a terrain exaggeration that GL JS refuses changes the proje
     });
 });
 
+const dem: mapboxgl.RasterDEMSourceSpecification = {type: 'raster-dem', tiles: [Object.assign(document.createElement('canvas'), {width: 256, height: 256}).toDataURL()], tileSize: 256};
+
 test('style set changes the exaggeration of the app\'s own terrain', async () => {
     const {map, run} = await addControl(tools);
-    map.addSource('app-dem', {type: 'raster-dem', tiles: ['http://localhost/{z}/{x}/{y}.png'], tileSize: 256});
+    map.addSource('app-dem', dem);
     map.setTerrain({source: 'app-dem', exaggeration: 1});
     await run('style', {action: 'set', terrain: {exaggeration: 2}});
     expect(map.getTerrain()).toEqual({source: 'app-dem', exaggeration: 2});
@@ -1688,13 +2275,11 @@ test('style set changes the exaggeration of the app\'s own terrain', async () =>
 test('style set terrain keeps the app\'s exaggeration expression', async () => {
     const {map, run} = await addControl(tools);
     const exaggeration: mapboxgl.ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 0, 1, 10, 3];
-    map.addSource('app-dem', {type: 'raster-dem', tiles: ['http://localhost/{z}/{x}/{y}.png'], tileSize: 256});
+    map.addSource('app-dem', dem);
     map.setTerrain({source: 'app-dem', exaggeration});
     await run('style', {action: 'set', terrain: {}});
     expect(map.getTerrain()).toEqual({source: 'app-dem', exaggeration});
 });
-
-const dem: mapboxgl.RasterDEMSourceSpecification = {type: 'raster-dem', tiles: [Object.assign(document.createElement('canvas'), {width: 256, height: 256}).toDataURL()], tileSize: 256};
 
 test('style set turns terrain on and off', async () => {
     const {map, run} = await addControl(tools);
