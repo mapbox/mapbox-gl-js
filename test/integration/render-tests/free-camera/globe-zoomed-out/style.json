@@ -1,0 +1,70 @@
+{
+  "description": "Sets a pitched free camera near zoom 15 on a globe style whose default view is zoomed out; the camera renders where it was set, as on mercator.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "operations": [
+        ["setCameraPosition", [-73.975, 40.758, 900]],
+        ["lookAtPoint", [-73.968, 40.771]],
+        ["wait"]
+      ]
+    }
+  },
+  "center": [-10, 30],
+  "zoom": 1.5,
+  "projection": {"name": "globe"},
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.99, 40.75], [-73.986, 40.75], [-73.986, 40.754], [-73.99, 40.754], [-73.99, 40.75]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.99, 40.758], [-73.986, 40.758], [-73.986, 40.762], [-73.99, 40.762], [-73.99, 40.758]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.99, 40.766], [-73.986, 40.766], [-73.986, 40.77], [-73.99, 40.77], [-73.99, 40.766]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.99, 40.774], [-73.986, 40.774], [-73.986, 40.778], [-73.99, 40.778], [-73.99, 40.774]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.986, 40.754], [-73.982, 40.754], [-73.982, 40.758], [-73.986, 40.758], [-73.986, 40.754]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.986, 40.762], [-73.982, 40.762], [-73.982, 40.766], [-73.986, 40.766], [-73.986, 40.762]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.986, 40.77], [-73.982, 40.77], [-73.982, 40.774], [-73.986, 40.774], [-73.986, 40.77]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.986, 40.778], [-73.982, 40.778], [-73.982, 40.782], [-73.986, 40.782], [-73.986, 40.778]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.982, 40.75], [-73.978, 40.75], [-73.978, 40.754], [-73.982, 40.754], [-73.982, 40.75]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.982, 40.758], [-73.978, 40.758], [-73.978, 40.762], [-73.982, 40.762], [-73.982, 40.758]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.982, 40.766], [-73.978, 40.766], [-73.978, 40.77], [-73.982, 40.77], [-73.982, 40.766]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.982, 40.774], [-73.978, 40.774], [-73.978, 40.778], [-73.982, 40.778], [-73.982, 40.774]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.978, 40.754], [-73.974, 40.754], [-73.974, 40.758], [-73.978, 40.758], [-73.978, 40.754]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.978, 40.762], [-73.974, 40.762], [-73.974, 40.766], [-73.978, 40.766], [-73.978, 40.762]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.978, 40.77], [-73.974, 40.77], [-73.974, 40.774], [-73.978, 40.774], [-73.978, 40.77]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.978, 40.778], [-73.974, 40.778], [-73.974, 40.782], [-73.978, 40.782], [-73.978, 40.778]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.974, 40.75], [-73.97, 40.75], [-73.97, 40.754], [-73.974, 40.754], [-73.974, 40.75]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.974, 40.758], [-73.97, 40.758], [-73.97, 40.762], [-73.974, 40.762], [-73.974, 40.758]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.974, 40.766], [-73.97, 40.766], [-73.97, 40.77], [-73.974, 40.77], [-73.974, 40.766]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.974, 40.774], [-73.97, 40.774], [-73.97, 40.778], [-73.974, 40.778], [-73.974, 40.774]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.97, 40.754], [-73.966, 40.754], [-73.966, 40.758], [-73.97, 40.758], [-73.97, 40.754]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.97, 40.762], [-73.966, 40.762], [-73.966, 40.766], [-73.97, 40.766], [-73.97, 40.762]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.97, 40.77], [-73.966, 40.77], [-73.966, 40.774], [-73.97, 40.774], [-73.97, 40.77]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.97, 40.778], [-73.966, 40.778], [-73.966, 40.782], [-73.97, 40.782], [-73.97, 40.778]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.966, 40.75], [-73.962, 40.75], [-73.962, 40.754], [-73.966, 40.754], [-73.966, 40.75]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.966, 40.758], [-73.962, 40.758], [-73.962, 40.762], [-73.966, 40.762], [-73.966, 40.758]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.966, 40.766], [-73.962, 40.766], [-73.962, 40.77], [-73.966, 40.77], [-73.966, 40.766]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.966, 40.774], [-73.962, 40.774], [-73.962, 40.778], [-73.966, 40.778], [-73.966, 40.774]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.962, 40.754], [-73.958, 40.754], [-73.958, 40.758], [-73.962, 40.758], [-73.962, 40.754]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.962, 40.762], [-73.958, 40.762], [-73.958, 40.766], [-73.962, 40.766], [-73.962, 40.762]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.962, 40.77], [-73.958, 40.77], [-73.958, 40.774], [-73.962, 40.774], [-73.962, 40.77]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.962, 40.778], [-73.958, 40.778], [-73.958, 40.782], [-73.962, 40.782], [-73.962, 40.778]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.958, 40.75], [-73.954, 40.75], [-73.954, 40.754], [-73.958, 40.754], [-73.958, 40.75]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.958, 40.758], [-73.954, 40.758], [-73.954, 40.762], [-73.958, 40.762], [-73.958, 40.758]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.958, 40.766], [-73.954, 40.766], [-73.954, 40.77], [-73.958, 40.77], [-73.958, 40.766]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.958, 40.774], [-73.954, 40.774], [-73.954, 40.778], [-73.958, 40.778], [-73.958, 40.774]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.954, 40.754], [-73.95, 40.754], [-73.95, 40.758], [-73.954, 40.758], [-73.954, 40.754]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.954, 40.762], [-73.95, 40.762], [-73.95, 40.766], [-73.954, 40.766], [-73.954, 40.762]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.954, 40.77], [-73.95, 40.77], [-73.95, 40.774], [-73.954, 40.774], [-73.954, 40.77]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-73.954, 40.778], [-73.95, 40.778], [-73.95, 40.782], [-73.954, 40.782], [-73.954, 40.778]]]}}
+        ]
+      }
+    }
+  },
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "hsl(206, 100%, 74%)"}},
+    {"id": "fill", "type": "fill", "source": "geojson", "paint": {"fill-color": "hsl(43, 90%, 56%)"}}
+  ]
+}

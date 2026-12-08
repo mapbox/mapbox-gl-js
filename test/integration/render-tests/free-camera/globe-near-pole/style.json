@@ -1,0 +1,73 @@
+{
+  "description": "Moves a free camera from a zoomed-out globe over the equator to near the north pole, where the globe's height-to-zoom scale changes quickly with zoom; the map stays on the globe and renders where the camera was set.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "operations": [
+        ["setCameraPosition", [10, 78.33, 115000]],
+        ["lookAtPoint", [10, 80]],
+        ["wait"]
+      ]
+    }
+  },
+  "center": [10, 5],
+  "zoom": 1.5,
+  "projection": {"name": "globe"},
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-20, 78], [-15, 78], [-15, 79], [-20, 79], [-20, 78]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-20, 80], [-15, 80], [-15, 81], [-20, 81], [-20, 80]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-20, 82], [-15, 82], [-15, 83], [-20, 83], [-20, 82]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-20, 84], [-15, 84], [-15, 85], [-20, 85], [-20, 84]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-15, 79], [-10, 79], [-10, 80], [-15, 80], [-15, 79]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-15, 81], [-10, 81], [-10, 82], [-15, 82], [-15, 81]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-15, 83], [-10, 83], [-10, 84], [-15, 84], [-15, 83]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-10, 78], [-5, 78], [-5, 79], [-10, 79], [-10, 78]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-10, 80], [-5, 80], [-5, 81], [-10, 81], [-10, 80]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-10, 82], [-5, 82], [-5, 83], [-10, 83], [-10, 82]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-10, 84], [-5, 84], [-5, 85], [-10, 85], [-10, 84]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-5, 79], [0, 79], [0, 80], [-5, 80], [-5, 79]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-5, 81], [0, 81], [0, 82], [-5, 82], [-5, 81]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[-5, 83], [0, 83], [0, 84], [-5, 84], [-5, 83]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 78], [5, 78], [5, 79], [0, 79], [0, 78]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 80], [5, 80], [5, 81], [0, 81], [0, 80]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 82], [5, 82], [5, 83], [0, 83], [0, 82]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 84], [5, 84], [5, 85], [0, 85], [0, 84]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[5, 79], [10, 79], [10, 80], [5, 80], [5, 79]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[5, 81], [10, 81], [10, 82], [5, 82], [5, 81]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[5, 83], [10, 83], [10, 84], [5, 84], [5, 83]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[10, 78], [15, 78], [15, 79], [10, 79], [10, 78]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[10, 80], [15, 80], [15, 81], [10, 81], [10, 80]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[10, 82], [15, 82], [15, 83], [10, 83], [10, 82]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[10, 84], [15, 84], [15, 85], [10, 85], [10, 84]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[15, 79], [20, 79], [20, 80], [15, 80], [15, 79]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[15, 81], [20, 81], [20, 82], [15, 82], [15, 81]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[15, 83], [20, 83], [20, 84], [15, 84], [15, 83]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[20, 78], [25, 78], [25, 79], [20, 79], [20, 78]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[20, 80], [25, 80], [25, 81], [20, 81], [20, 80]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[20, 82], [25, 82], [25, 83], [20, 83], [20, 82]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[20, 84], [25, 84], [25, 85], [20, 85], [20, 84]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[25, 79], [30, 79], [30, 80], [25, 80], [25, 79]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[25, 81], [30, 81], [30, 82], [25, 82], [25, 81]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[25, 83], [30, 83], [30, 84], [25, 84], [25, 83]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[30, 78], [35, 78], [35, 79], [30, 79], [30, 78]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[30, 80], [35, 80], [35, 81], [30, 81], [30, 80]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[30, 82], [35, 82], [35, 83], [30, 83], [30, 82]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[30, 84], [35, 84], [35, 85], [30, 85], [30, 84]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[35, 79], [40, 79], [40, 80], [35, 80], [35, 79]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[35, 81], [40, 81], [40, 82], [35, 82], [35, 81]]]}},
+          {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[35, 83], [40, 83], [40, 84], [35, 84], [35, 83]]]}}
+
+        ]
+      }
+    }
+  },
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "hsl(206, 100%, 74%)"}},
+    {"id": "fill", "type": "fill", "source": "geojson", "paint": {"fill-color": "hsl(43, 90%, 56%)"}}
+  ]
+}
