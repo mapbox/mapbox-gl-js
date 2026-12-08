@@ -3318,7 +3318,7 @@ describe('Style#_updatePlacement', () => {
             // "symbol" layer's fqid, exactly as SymbolStyleLayer#placeSymbols looks it up.
             const projection = getProjection({name: 'mercator'});
             const collisionBoxArray = new CollisionBoxArray();
-            const bucket = createSymbolBucket('symbol', 'Test', 'abcde', collisionBoxArray);
+            const bucket = createSymbolBucket('symbol', 'Test', 'abcde', collisionBoxArray, {globalPlacement: true});
             bucket.populate([{feature: symbolPlacementFeature}], {iconDependencies: {}, glyphDependencies: {}});
             const bucketData = performSymbolLayout(bucket, symbolPlacementStacks, symbolPlacementGlyphPositions, null, null, null, null, null, projection);
             postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
@@ -3341,14 +3341,14 @@ describe('Style#_updatePlacement', () => {
             // FADE_DURATION-long fade-in, referenced to this timestamp.
             browser.setNow(1000);
             style._updatePlacement(tr, false, FADE_DURATION, false, replacementSource, 'global');
-            expect(bucket.placementFadeRunning[0]).toEqual(1);
+            expect(bucket.text.fade.running[0]).toEqual(1);
 
             // t=1150: the camera has stopped (nothing else changed -- same transform, same
             // replacementSource, no new symbol buckets), but the fade is only half done.
             browser.setNow(1150);
             const stillAnimating = style._updatePlacement(tr, false, FADE_DURATION, false, replacementSource, 'global');
 
-            expect(bucket.placementFadeRunning[0]).toEqual(1); // fade is genuinely still in flight
+            expect(bucket.text.fade.running[0]).toEqual(1); // fade is genuinely still in flight
             // Map._update() treats this as "nothing to do" and stops scheduling frames, freezing
             // u_now (and therefore the shader's fade math) mid-animation.
             expect(stillAnimating).toBe(true);

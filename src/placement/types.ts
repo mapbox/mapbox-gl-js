@@ -1,3 +1,5 @@
+import type {TextAnchor} from '../symbol/symbol_layout_shared';
+
 /**
  * Identity of a specific variant of a symbol: distinguishes alternatives of the same symbol,
  * either different text-variable-anchor values or upcoming alternatives.
@@ -35,3 +37,31 @@ export const SymbolVariantVisibility = {
 } as const;
 
 export type SymbolVariantVisibilityValue = typeof SymbolVariantVisibility[keyof typeof SymbolVariantVisibility];
+
+// The anchor bits of a symbol variant's key for each text anchor it can be laid out with
+const SYMBOL_VARIANT_ANCHORS: Record<TextAnchor, number> = {
+    'center': 0,
+    'left': 1,
+    'right': 2,
+    'top': 3,
+    'bottom': 4,
+    'top-left': 5,
+    'top-right': 6,
+    'bottom-left': 7,
+    'bottom-right': 8,
+};
+
+export const SymbolVariantOrientation = {
+    HORIZONTAL: 0,
+    VERTICAL: 1,
+} as const;
+
+export type SymbolVariantOrientationValue = typeof SymbolVariantOrientation[keyof typeof SymbolVariantOrientation];
+
+// Key of a symbol variant, see SymbolBucket#symbolVariantKeys: its text anchor in the low 4 bits and its
+// orientation in bit 4. Unique within a symbol, it identifies the same variant of the symbol in the
+// buckets it's laid out in, which may lay out different variants of it, when placement state is
+// transferred between them (see SymbolBucket#takePlacementStateFrom).
+export function symbolVariantKey(anchor: TextAnchor, orientation: SymbolVariantOrientationValue): number {
+    return SYMBOL_VARIANT_ANCHORS[anchor] | (orientation << 4);
+}

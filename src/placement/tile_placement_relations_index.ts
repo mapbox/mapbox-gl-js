@@ -279,6 +279,7 @@ export class TilePlacementRelationsIndex {
             const mask = new Uint8Array(bucket.symbolInstances.length);
             const matched = new Set<number>();
             for (let i = 0; i < mask.length; i++) {
+                if (!bucket.isSupportedByNewPlacement(i)) continue;
                 const match = old ? old.findMatch(bucket, i, canonical, matched) : -1;
                 if (match < 0) mask[i] = 1;
                 else bucket.takePlacementStateFrom(old!.bucket, match, i);
@@ -336,6 +337,7 @@ export class TilePlacementRelationsIndex {
             const newSymbols = unmatched ? unmatched.get(layerId) : undefined;
             const matched = new Map<BucketSymbolIndex, Set<number>>();
             for (let i = 0; i < bucket.symbolInstances.length; i++) {
+                if (!bucket.isSupportedByNewPlacement(i)) continue;
                 const {tileAnchorX, tileAnchorY} = bucket.symbolInstances.get(i);
                 if (finestCovering(after, tileID, tileAnchorX, tileAnchorY) !== entry) continue;
                 // Owned it before too: only a symbol new in the relayout has state elsewhere, in

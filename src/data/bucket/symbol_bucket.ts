@@ -109,9 +109,9 @@ import type {AppearanceProps} from '../../style/appearance_properties';
 import type {FeatureState, GlobalProperties} from '../../style-spec/expression';
 import type ImageManager from '../../render/image_manager';
 import type {AppearanceUpdateResult} from './feature_appearances';
-import type {PartPlacementRules} from '../../placement/placement_rules';
+import type {Geometry} from '../../placement/geometry';
 import type {SymbolSource} from '../../placement/symbol_source';
-import type {SymbolVariantId} from '../../placement/types';
+import type {SymbolVariantId, SymbolVariantVisibilityValue} from '../../placement/types';
 import type {GlobalPlacement} from '../../placement/global_placement';
 import type {TileIdentity} from '../../placement/placement_debug';
 import type {GlobalPlacementPriority} from '../../placement/global_placement_priority';
@@ -215,6 +215,7 @@ const createCollisionBox = (): SingleCollisionBox => ({
     tileAnchorX: 0, tileAnchorY: 0, elevation: undefined, tileID: undefined
 });
 const scratchTextBox = createCollisionBox();
+const scratchVariantTextBox = createCollisionBox();
 const scratchVerticalTextBox = createCollisionBox();
 const scratchIconBox = createCollisionBox();
 const scratchVerticalIconBox = createCollisionBox();
@@ -403,6 +404,130 @@ function evaluateFadeOpacity(refTime: number, target: boolean, settled: boolean,
     return target ? clamp(t, 0, 1) : clamp(1 - t, 0, 1);
 }
 
+// New placement fade state of a set of entries (symbol variants or symbols): the target
+// visibility, the reference time of the fade toward it, whether that fade is still running, and the
+// number of entries whose fade is running
+type FadeTrack = {
+    visible: Uint8Array;
+    refTime: Float64Array;
+    running: Uint8Array;
+    runningCount: number;
+};
+
+function createFadeTrack(length: number): FadeTrack {
+    return {visible: new Uint8Array(length), refTime: new Float64Array(length), running: new Uint8Array(length), runningCount: 0};
+}
+
+function resetFadeTrack(track: FadeTrack) {
+    track.visible.fill(0);
+    track.refTime.fill(0);
+    track.running.fill(0);
+    track.runningCount = 0;
+}
+
+// Starts entry `i` fading toward `visible` from its current opacity, placementRunTimestamp `now`
+// anchoring the new ramp. Returns false, changing nothing, if it is already headed there.
+function startFade(track: FadeTrack, i: number, visible: boolean, now: number, fadeDuration: number): boolean {
+    if (visible === (track.visible[i] === 1)) return false;
+    const settled = track.running[i] === 0;
+    const currentOpacity = evaluateFadeOpacity(track.refTime[i]!, track.visible[i] === 1, settled, now, fadeDuration);
+    track.visible[i] = visible ? 1 : 0;
+    track.refTime[i] = visible ? now - currentOpacity * fadeDuration : now - (1 - currentOpacity) * fadeDuration;
+    track.running[i] = 1;
+    if (settled) track.runningCount++;
+    return true;
+}
+
+// Marks entry `i` settled once its fade is over. Returns whether it did.
+function settleFade(track: FadeTrack, i: number, now: number, fadeDuration: number): boolean {
+    if (track.running[i] === 0 || now - track.refTime[i]! < fadeDuration) return false;
+    track.running[i] = 0;
+    track.runningCount--;
+    return true;
+}
+
+// Moves the state of `source`'s entry `sourceIndex` to `target`'s entry `targetIndex`, which must be
+// hidden and settled, leaving the source hidden and settled
+function moveFade(source: FadeTrack, sourceIndex: number, target: FadeTrack, targetIndex: number): void {
+    assert(target.visible[targetIndex] === 0 && target.running[targetIndex] === 0);
+    target.visible[targetIndex] = source.visible[sourceIndex]!;
+    target.refTime[targetIndex] = source.refTime[sourceIndex]!;
+    target.running[targetIndex] = source.running[sourceIndex]!;
+    target.runningCount += source.running[sourceIndex]!;
+    hideFade(source, sourceIndex);
+}
+
+// Hides entry `i` at once
+function hideFade(track: FadeTrack, i: number): void {
+    track.runningCount -= track.running[i]!;
+    track.visible[i] = 0;
+    track.refTime[i] = 0;
+    track.running[i] = 0;
+}
+
+// Whether entry `i` is on screen: visible or still fading
+function isTrackEntryLive(track: FadeTrack, i: number): boolean {
+    return track.visible[i] !== 0 || track.running[i] !== 0;
+}
+
+// Whether the part of variant `v` in `buffers` is on screen: visible or still fading
+function isPartLive(buffers: SymbolBuffers, v: number): boolean {
+    const part = buffers.variantPartIndex[v]!;
+    return part >= 0 && isTrackEntryLive(buffers.fade, part);
+}
+
+// Moves the fade of the part of `source`'s variant `sourceVariant`, if visible or fading, to that
+// of `target`'s variant `targetVariant` (-1 if it has no match). Called for the variants of a symbol
+// most recently shown first, so a part shared by several variants goes with the one that showed it
+// last: it is dropped if that variant has no match, or if the target's part, shared with another
+// matched variant, already took the fade of a more recently shown one.
+function takePartFade(source: SymbolBuffers, sourceVariant: number, target: SymbolBuffers, targetVariant: number): void {
+    const sourcePart = source.variantPartIndex[sourceVariant]!;
+    if (sourcePart < 0 || !isTrackEntryLive(source.fade, sourcePart)) return;
+    const targetPart = targetVariant >= 0 ? target.variantPartIndex[targetVariant]! : -1;
+    if (targetPart >= 0 && !isTrackEntryLive(target.fade, targetPart)) {
+        moveFade(source.fade, sourcePart, target.fade, targetPart);
+        target._writeFadeState(targetPart);
+    } else {
+        hideFade(source.fade, sourcePart);
+    }
+}
+
+const partSizeScratch = {lowerSize: 0, upperSize: 0};
+
+// The size of the feature of a part, see evaluateSizeForFeature
+function evaluatePartSize(buffers: SymbolBuffers, sizeData: SizeData, size: InterpolatedSize, part: number): number {
+    partSizeScratch.lowerSize = buffers.partSize[2 * part]!;
+    partSizeScratch.upperSize = buffers.partSize[2 * part + 1]!;
+    return evaluateSizeForFeature(sizeData, size, partSizeScratch);
+}
+
+// Scratch for SymbolBucket#takePlacementStateFrom, per variant of the source symbol: the index of
+// its matching target variant (-1 if none)
+let variantMatchScratch = new Int32Array(16);
+
+// Resets the order of the variants [start, end) of a symbol (see SymbolBucket#variantOrder) to their
+// key order, as if none was ever shown
+function resetVariantOrder(order: Uint8Array, start: number, end: number): void {
+    for (let v = start; v < end; v++) order[v] = v - start;
+}
+
+// The part all the variants [start, end) of a symbol share in `buffers`, or -1 if they have none or
+// differ, i.e. the part doesn't depend on the variant
+function sharedVariantPart(buffers: SymbolBuffers, start: number, end: number): number {
+    const part = buffers.variantPartIndex[start]!;
+    for (let v = start + 1; v < end; v++) {
+        if (buffers.variantPartIndex[v] !== part) return -1;
+    }
+    return part;
+}
+
+// The refTime of the buffer's part of the variant if it is visible, 0 otherwise
+function visiblePartRefTime(buffers: SymbolBuffers, variant: number): number {
+    const part = buffers.variantPartIndex[variant]!;
+    return part >= 0 && buffers.fade.visible[part] === 1 ? buffers.fade.refTime[part]! : 0;
+}
+
 const EMPTY_FEATURE_STATE: FeatureState = {};
 const textZOffsetScratch = new ZOffsetVertexArray();
 const iconZOffsetScratch = new ZOffsetVertexArray();
@@ -428,6 +553,22 @@ export class SymbolBuffers {
 
     opacityVertexArray: SymbolOpacityArray;
     opacityVertexBuffer!: VertexBuffer;
+
+    // Global placement only. A part is a text or an icon drawn by the variants of a symbol: a
+    // contiguous run of glyph quads in the buffers. Variants of a symbol may share a part.
+    // Per variant (parallel to SymbolBucket#symbolVariantKeys), its part, or -1 if it has none.
+    variantPartIndex: Int32Array;
+    // Per part: its first vertex and number of vertices
+    partVertexStart: Uint32Array;
+    partVertexCount: Uint32Array;
+    // Per part, two entries: the packed lower and upper size of its feature, see evaluateSizeForFeature
+    partSize: Uint16Array;
+    // Per part: the index in the tile's collisionBoxArray of its collision box
+    partCollisionBoxIndex: Int32Array;
+    // New placement pipeline (see SymbolBucket#addToPlacement). Fade of each part: a part is visible
+    // while any variant referencing it is. Allocated (all hidden) on the first placement run, empty
+    // until then.
+    fade: FadeTrack;
 
     // Global placement's fade state
     fadeVertexArray: SymbolFadeArray;
@@ -465,6 +606,12 @@ export class SymbolBuffers {
         this.segments = new SegmentVector();
         this.dynamicLayoutVertexArray = new SymbolDynamicLayoutArray();
         this.opacityVertexArray = new SymbolOpacityArray();
+        this.variantPartIndex = new Int32Array(0);
+        this.partVertexStart = new Uint32Array(0);
+        this.partVertexCount = new Uint32Array(0);
+        this.partSize = new Uint16Array(0);
+        this.partCollisionBoxIndex = new Int32Array(0);
+        this.fade = createFadeTrack(0);
         this.fadeVertexArray = new SymbolFadeArray();
         this._minFadeStateChangeIndex = Infinity;
         this._maxFadeStateChangeIndex = -1;
@@ -636,6 +783,21 @@ export class SymbolBuffers {
         this._maxFadeStateChangeIndex = -1;
     }
 
+    // Writes the fade of a part, as `fade` holds it, into each of its vertices (one fade entry per
+    // vertex). The GPU buffer is updated on the next upload, covering every vertex changed since the
+    // previous one.
+    _writeFadeState(part: number): void {
+        if (part < 0 || this.fadeVertexArray.length === 0) return;
+        const vertexStart = this.partVertexStart[part]!;
+        const vertexCount = this.partVertexCount[part]!;
+        if (vertexCount === 0) return;
+        const refTime = this.fade.refTime[part]!;
+        const state = fadeState(this.fade.visible[part] === 1, this.fade.running[part] === 0);
+        for (let i = 0; i < vertexCount; i++) this.fadeVertexArray.emplace(vertexStart + i, refTime, state);
+        this._minFadeStateChangeIndex = Math.min(this._minFadeStateChangeIndex, vertexStart);
+        this._maxFadeStateChangeIndex = Math.max(this._maxFadeStateChangeIndex, vertexStart + vertexCount - 1);
+    }
+
     // New placement seeds the fade array (see SymbolBucket#_initPlacementOpacities) when it first runs
     // on the bucket, which can be after the bucket was uploaded; the buffer is created whenever that happens.
     // Later fade state changes are uploaded in a batch, covering only the changed range.
@@ -794,19 +956,37 @@ class SymbolBucket implements Bucket, SymbolSource {
     stableIds: Float64Array | null;
     hasAnySecondaryIcon: boolean;
     sortKeyRanges: Array<SortKeyRange>;
-    // New placement pipeline (see addToPlacement). Current per-instance visibility, fed back into
-    // placement next run as GlobalPlacementPriority.symbolVariantVisibility so it can detect
-    // visible<->hidden transitions and apply the right collision hysteresis. Parallel to
-    // symbolInstances; allocated (all hidden) on the first placement run, empty until then.
-    placementVariantVisible: Array<boolean>;
-    placementFadeRefTime: Float64Array;
-    placementFadeRunning: Uint8Array;
+    // Whether the bucket is laid out for global placement, which builds symbolVariantKeys
+    globalPlacement: boolean;
+    // Global placement only, null otherwise: the key of each placement variant of the symbols (see
+    // symbolVariantKey), which matches the same variant of a symbol across buckets when placement
+    // state is transferred between them. Each variant has an optional text and icon (see
+    // SymbolBuffers#variantPartIndex). The variants of symbol `i` are
+    // [symbolVariantStart[i], symbolVariantStart[i + 1]), in increasing key order; they may share a
+    // text or an icon.
+    symbolVariantKeys: Uint8Array | null;
+    symbolVariantStart: Uint32Array;
+    // Per variant, parallel to symbolVariantKeys and allocated with the placement state: 1 if
+    // placement shows the variant, 0 otherwise. Fed back into placement next run as
+    // GlobalPlacementPriority.symbolVariantVisibility so it can detect visible<->hidden transitions
+    // and apply the right collision hysteresis.
+    variantVisible: Uint8Array;
+    // Parallel to symbolVariantKeys and allocated with the placement state: the offsets of the
+    // variants of symbol `i` within [symbolVariantStart[i], symbolVariantStart[i + 1]), most recently
+    // shown first, then the never shown ones in key order. The visible variant, if any, is first.
+    // Tells which variant a fade of a text or icon shared by several of them belongs to (see
+    // takePlacementStateFrom). Offsets fit in a byte, as the keys of a symbol's variants are distinct bytes.
+    variantOrder: Uint8Array;
+    // One flag per symbol, parallel to symbolInstances and allocated with the placement state: 1 if
+    // any variant of the symbol is visible, or if the symbol continues a visible copy from another
+    // tile whose visible variant it lacks (see takePlacementStateFrom). Fed into placement as
+    // SymbolVariantVisibility.SYMBOL_VISIBLE_VARIANT_INVISIBLE for its hidden variants.
+    symbolVisible: Uint8Array;
     // One flag per symbol, parallel to symbolInstances and allocated with the placement state: 1 if
     // a rendered descendant tile owns the symbol's anchor, 0 otherwise. Set by
     // TilePlacementRelationsIndex. This copy feeds no geometry to placement then: the descendant
     // places the symbol.
     nonOwnedSymbols: Uint8Array;
-    _activeFadeCount: number;
     pixelRatio: number;
     tilePixelRatio!: number;
     compareText!: {
@@ -869,11 +1049,13 @@ class SymbolBucket implements Bucket, SymbolSource {
         this.fullyClipped = false;
         this.hasAnyIconTextFit = false;
         this.sortKeyRanges = [];
-        this.placementVariantVisible = [];
+        this.globalPlacement = !!options.globalPlacement;
+        this.symbolVariantKeys = null;
+        this.symbolVariantStart = new Uint32Array(0);
+        this.variantVisible = new Uint8Array(0);
+        this.variantOrder = new Uint8Array(0);
+        this.symbolVisible = new Uint8Array(0);
         this.nonOwnedSymbols = new Uint8Array(0);
-        this.placementFadeRefTime = new Float64Array(0);
-        this.placementFadeRunning = new Uint8Array(0);
-        this._activeFadeCount = 0;
         this.stableIds = null;
 
         this.collisionCircleArray = [];
@@ -1031,69 +1213,104 @@ class SymbolBucket implements Bucket, SymbolSource {
         if (this.hasIconData()) fillHidden(this.icon);
     }
 
-    // Sets the variant's instance to fade toward visible or hidden, recovering the instance index
-    // from the generated id (see generatedSymbolId). Mirrors the geometry fed in addToPlacement:
-    // the default text placement and the icon.
+    // Sets the variant visible or hidden, recovering its index from the generated id (see
+    // generatedSymbolId), and fades its text and icon toward it. At most one variant of a symbol is
+    // visible: its variants share their placement group and priority, so placement hides the
+    // visible one before it shows another. A text or icon shared by both is then faded out and back
+    // in at the same time, and so stays fully visible.
     _setSymbolVariantVisibility(variantId: SymbolVariantId, visible: boolean, now: number, fadeDuration: number): void {
-        assert(this.placementVariantVisible.length > 0);
-        const index = variantId.symbolId - this.bucketInstanceId * MAX_SYMBOLS_PER_BUCKET;
-        const instance = this.symbolInstances.get(index);
+        assert(this._hasPlacementState() && this.symbolVariantKeys);
+        const symbolIndex = variantId.symbolId - this.bucketInstanceId * MAX_SYMBOLS_PER_BUCKET;
+        const variantIndex = this.symbolVariantStart[symbolIndex]! + variantId.variantIdx;
+        assert(variantIndex < this.symbolVariantStart[symbolIndex + 1]!);
 
-        const settled = this.placementFadeRunning[index] === 0;
-        const currentOpacity = evaluateFadeOpacity(this.placementFadeRefTime[index]!, this.placementVariantVisible[index]!, settled, now, fadeDuration);
-        const refTime = visible ? now - currentOpacity * fadeDuration : now - (1 - currentOpacity) * fadeDuration;
+        this.variantVisible[variantIndex] = visible ? 1 : 0;
+        this.symbolVisible[symbolIndex] = visible ? 1 : 0;
+        if (visible) {
+            // Move the variant to the front of the symbol's order
+            const start = this.symbolVariantStart[symbolIndex]!;
+            const order = this.variantOrder;
+            let i = start;
+            while (order[i] !== variantId.variantIdx) i++;
+            for (; i > start; i--) order[i] = order[i - 1]!;
+            order[start] = variantId.variantIdx;
+        }
+        this._fadePart(this.text, this.text.variantPartIndex[variantIndex]!, visible, now, fadeDuration);
+        this._fadePart(this.icon, this.icon.variantPartIndex[variantIndex]!, visible, now, fadeDuration);
+    }
 
-        if (this.placementFadeRunning[index] === 0) this._activeFadeCount++;
+    // Starts fading the buffer's part toward `visible`, unless it is already headed there
+    _fadePart(buffer: SymbolBuffers, part: number, visible: boolean, now: number, fadeDuration: number): void {
+        if (part >= 0 && startFade(buffer.fade, part, visible, now, fadeDuration)) {
+            buffer._writeFadeState(part);
+        }
+    }
 
-        this.placementVariantVisible[index] = visible;
-        this.placementFadeRefTime[index] = refTime;
-        this.placementFadeRunning[index] = 1;
+    _anyVariantVisible(symbolIndex: number): boolean {
+        for (let v = this.symbolVariantStart[symbolIndex]!; v < this.symbolVariantStart[symbolIndex + 1]!; v++) {
+            if (this.variantVisible[v] === 1) return true;
+        }
+        return false;
+    }
 
-        this._updateFadeState(index, instance, refTime, fadeState(visible, false));
+    // Whether any variant of the symbol is visible, or its text or icon is visible or fading
+    _isSymbolLive(symbolIndex: number): boolean {
+        for (let v = this.symbolVariantStart[symbolIndex]!; v < this.symbolVariantStart[symbolIndex + 1]!; v++) {
+            if (this.variantVisible[v] === 1 || isPartLive(this.text, v) || isPartLive(this.icon, v)) return true;
+        }
+        return false;
     }
 
     hasActiveFade(): boolean {
-        return this._activeFadeCount > 0;
+        return this.text.fade.runningCount + this.icon.fade.runningCount > 0;
     }
 
-    // A placed symbol owns a contiguous run of vertices from its vertexStartIndex (4 per glyph
-    // quad, one fade entry per vertex); write the same (refTime, state) into all of them. The GPU
-    // buffer is updated on the next upload, covering every vertex changed since the previous one.
-    _updateFadeState(index: number, instance: SymbolInstance, refTime: number, state: number): void {
-        const write = (buffer: SymbolBuffers, placedIndex: number) => {
-            if (placedIndex < 0) return;
-            const placed = buffer.placedSymbolArray.get(placedIndex);
-            const vertexStart = placed.vertexStartIndex;
-            const vertexCount = placed.numGlyphs * 4;
-            if (vertexCount === 0) return;
-            for (let i = 0; i < vertexCount; i++) buffer.fadeVertexArray.emplace(vertexStart + i, refTime, state);
-            buffer._minFadeStateChangeIndex = Math.min(buffer._minFadeStateChangeIndex, vertexStart);
-            buffer._maxFadeStateChangeIndex = Math.max(buffer._maxFadeStateChangeIndex, vertexStart + vertexCount - 1);
-        };
-
-        if (this.hasTextData()) write(this.text, this.defaultPlacedTextSymbolIndex(instance, index));
-        if (this.hasIconData()) write(this.icon, instance.placedIconSymbolIndex);
+    // Hides the buffer's part at once
+    _hidePart(buffer: SymbolBuffers, part: number): void {
+        if (part < 0) return;
+        hideFade(buffer.fade, part);
+        buffer._writeFadeState(part);
     }
 
-    _settleFinishedFade(index: number, instance: SymbolInstance, now: number, fadeDuration: number): void {
-        if (this.placementFadeRunning[index] === 0) return;
-        if (now - this.placementFadeRefTime[index]! < fadeDuration) return;
-        this.placementFadeRunning[index] = 0;
-        this._activeFadeCount--;
-        this._updateFadeState(index, instance, 0, fadeState(this.placementVariantVisible[index]!, true));
+    // Marks the fades of the symbol's texts and icons that are over as settled
+    _settleFinishedFades(symbolIndex: number, now: number, fadeDuration: number): void {
+        for (let v = this.symbolVariantStart[symbolIndex]!; v < this.symbolVariantStart[symbolIndex + 1]!; v++) {
+            this._settlePart(this.text, this.text.variantPartIndex[v]!, now, fadeDuration);
+            this._settlePart(this.icon, this.icon.variantPartIndex[v]!, now, fadeDuration);
+        }
     }
 
-    // Allocates the per-instance placement state (all hidden) on first use: either the first
-    // placement run, or state carried over from a related tile before it (see
-    // TilePlacementRelationsIndex).
+    _settlePart(buffer: SymbolBuffers, part: number, now: number, fadeDuration: number): void {
+        if (part >= 0 && settleFade(buffer.fade, part, now, fadeDuration)) {
+            buffer._writeFadeState(part);
+        }
+    }
+
+    // Whether the placement state is allocated, see ensurePlacementState
+    _hasPlacementState(): boolean {
+        return this.nonOwnedSymbols.length !== 0;
+    }
+
+    // Allocates the placement state (all hidden) on first use: either the first placement run, or
+    // state carried over from a related tile before it (see TilePlacementRelationsIndex).
     ensurePlacementState(): void {
-        if (this.placementVariantVisible.length !== 0) return;
+        if (this._hasPlacementState()) return;
         assert(this.symbolInstances.length <= MAX_SYMBOLS_PER_BUCKET);
-        this.placementVariantVisible = new Array<boolean>(this.symbolInstances.length).fill(false);
-        this.placementFadeRefTime = new Float64Array(this.symbolInstances.length);
-        this.placementFadeRunning = new Uint8Array(this.symbolInstances.length);
+        this.text.fade = createFadeTrack(this.text.partVertexStart.length);
+        this.icon.fade = createFadeTrack(this.icon.partVertexStart.length);
+        const variantCount = this.symbolVariantKeys ? this.symbolVariantKeys.length : 0;
+        this.variantVisible = new Uint8Array(variantCount);
+        this.variantOrder = new Uint8Array(variantCount);
+        if (variantCount) this._resetAllVariantOrders();
+        this.symbolVisible = new Uint8Array(this.symbolInstances.length);
         this.nonOwnedSymbols = new Uint8Array(this.symbolInstances.length);
         this._initPlacementOpacities();
+    }
+
+    _resetAllVariantOrders(): void {
+        for (let i = 0; i < this.symbolInstances.length; i++) {
+            resetVariantOrder(this.variantOrder, this.symbolVariantStart[i]!, this.symbolVariantStart[i + 1]!);
+        }
     }
 
     // Id of the instance that is the same for the symbol in every tile it's laid out in, used to match
@@ -1105,33 +1322,132 @@ class SymbolBucket implements Bucket, SymbolSource {
         return Number.isNaN(id) ? undefined : id;
     }
 
-    // Moves the placement state of `source`'s instance at `sourceIndex` to this bucket's instance at
+    // Whether the new placement handles the symbol. It skips the others, so they must never take
+    // placement state from another copy (see TilePlacementRelationsIndex): nothing would settle
+    // the fades they took, and the taken parts would stay on screen without a collision box.
+    isSupportedByNewPlacement(index: number): boolean {
+        const layer = this.layers[0]!;
+        if (layer.appearances && layer.appearances.length > 0) return false;
+        if (layer.layout.get('symbol-placement') !== 'point') return false;
+        const instance = this.symbolInstances.get(index);
+        if (instance.hasIconTextFit || instance.numVerticalGlyphVertices > 0) return false;
+        return !(instance.numHorizontalGlyphVertices > 0 && layer.layout.get('text-variable-anchor'));
+    }
+
+    // Moves the placement state of `source`'s symbol at `sourceIndex` -- its visibility, the
+    // visibility of its variants and the fades of their texts and icons -- to this bucket's symbol at
     // `targetIndex`, so the same symbol arriving from another tile (or a relayout) keeps its
-    // visibility and fade progress instead of fading in from hidden. The source copy is hidden at
-    // once, without fading out, as this copy now draws the label: fading it out would show the label
-    // twice. Does nothing if the source copy is hidden and not fading. Returns whether it moved any state.
+    // visibility and fade progress instead of fading in from hidden. Variants are matched by key, as
+    // the symbol can have different variants in different buckets; a variant with no match here is
+    // dropped. As both copies can share texts and icons between variants differently, the fade of a
+    // text or icon goes with the variant that showed it last. An icon shared by all the variants of
+    // both copies doesn't depend on the variant, so its fade moves as is, matched variants or not.
+    // The symbol's visibility moves as is too: if no variant visible here took it, this copy is
+    // visible with none of its variants until it is fed to placement next (see addToPlacement). The
+    // source copy is hidden at once, without fading out, as this copy now draws the label: fading it
+    // out would show the label twice. Does nothing if neither the symbol, nor a variant matched here,
+    // nor its shared icon is visible or fading in the source copy. Returns whether it moved any state.
     takePlacementStateFrom(source: SymbolBucket, sourceIndex: number, targetIndex: number): boolean {
         assert(sourceIndex < source.symbolInstances.length && targetIndex < this.symbolInstances.length);
-        if (sourceIndex >= source.placementVariantVisible.length) return false;
-        const visible = source.placementVariantVisible[sourceIndex]!;
-        const running = source.placementFadeRunning[sourceIndex]!;
-        if (!visible && running === 0) return false;
-        const refTime = source.placementFadeRefTime[sourceIndex]!;
+        const sourceKeys = source.symbolVariantKeys;
+        const targetKeys = this.symbolVariantKeys;
+        if (!sourceKeys || !targetKeys || !source._hasPlacementState()) return false;
+
+        const sourceStart = source.symbolVariantStart[sourceIndex]!;
+        const sourceEnd = source.symbolVariantStart[sourceIndex + 1]!;
+        const targetStart = this.symbolVariantStart[targetIndex]!;
+        const targetEnd = this.symbolVariantStart[targetIndex + 1]!;
+
+        const sourceIcon = sharedVariantPart(source.icon, sourceStart, sourceEnd);
+        const targetIcon = sharedVariantPart(this.icon, targetStart, targetEnd);
+        const sharedIcon = sourceIcon >= 0 && targetIcon >= 0;
+
+        const count = sourceEnd - sourceStart;
+        if (variantMatchScratch.length < count) variantMatchScratch = new Int32Array(count);
+        const match = variantMatchScratch;
+
+        // The variants of both symbols are in increasing key order, so they are matched in one pass.
+        // Nothing is moved yet: if no state would be, the source copy is left alone to fade out
+        // while this one fades in.
+        let t = targetStart;
+        let live = source.symbolVisible[sourceIndex] === 1 || (sharedIcon && isTrackEntryLive(source.icon.fade, sourceIcon));
+        for (let i = 0; i < count; i++) {
+            const s = sourceStart + i;
+            const key = sourceKeys[s]!;
+            while (t < targetEnd && targetKeys[t]! < key) t++;
+            if (t === targetEnd || targetKeys[t] !== key) {
+                match[i] = -1;
+                continue;
+            }
+            match[i] = t;
+            live = live || isPartLive(source.text, s) || (!sharedIcon && isPartLive(source.icon, s));
+        }
+        if (!live) return false;
 
         this.ensurePlacementState();
+        assert(!this._isSymbolLive(targetIndex));
 
-        assert(!this.placementVariantVisible[targetIndex] && this.placementFadeRunning[targetIndex] === 0);
-        this._activeFadeCount += running - this.placementFadeRunning[targetIndex];
-        this.placementVariantVisible[targetIndex] = visible;
-        this.placementFadeRefTime[targetIndex] = refTime;
-        this.placementFadeRunning[targetIndex] = running;
-        this._updateFadeState(targetIndex, this.symbolInstances.get(targetIndex), refTime, fadeState(visible, running === 0));
+        this.symbolVisible[targetIndex] = source.symbolVisible[sourceIndex]!;
+        let visibleTarget = -1;
+        for (let i = 0; i < count; i++) {
+            const m = match[i]!;
+            if (m < 0) continue;
+            const s = sourceStart + i;
+            const visible = source.variantVisible[s]!;
+            this.variantVisible[m] = visible;
+            if (visible === 1) visibleTarget = m;
+        }
 
-        source._activeFadeCount -= running;
-        source.placementVariantVisible[sourceIndex] = false;
-        source.placementFadeRefTime[sourceIndex] = 0;
-        source.placementFadeRunning[sourceIndex] = 0;
-        source._updateFadeState(sourceIndex, source.symbolInstances.get(sourceIndex), 0, FADE_SETTLED_HIDDEN);
+        // Most recently shown first, so the visible variant, if any, comes first
+        const sourceOrder = source.variantOrder;
+        assert(visibleTarget < 0 || source.variantVisible[sourceStart + sourceOrder[sourceStart]!] === 1);
+        for (let i = 0; i < count; i++) {
+            const o = sourceOrder[sourceStart + i]!;
+            takePartFade(source.text, sourceStart + o, this.text, match[o]!);
+            if (!sharedIcon) takePartFade(source.icon, sourceStart + o, this.icon, match[o]!);
+        }
+        if (sharedIcon && isTrackEntryLive(source.icon.fade, sourceIcon)) {
+            moveFade(source.icon.fade, sourceIcon, this.icon.fade, targetIcon);
+            this.icon._writeFadeState(targetIcon);
+        }
+
+        // The matched variants keep their order, followed by the others in key order. Matches are
+        // in increasing order, so the unmatched ones are found by walking both in one pass.
+        let next = targetStart;
+        for (let i = 0; i < count; i++) {
+            const m = match[sourceOrder[sourceStart + i]!]!;
+            if (m >= 0) this.variantOrder[next++] = m - targetStart;
+        }
+        let i = 0;
+        for (let v = targetStart; v < targetEnd; v++) {
+            while (i < count && match[i]! < v) i++;
+            if (i === count || match[i] !== v) this.variantOrder[next++] = v - targetStart;
+        }
+        assert(next === targetEnd);
+
+        // State moves on a zoom change or a relayout, so the copies' parts of the visible variant may
+        // differ (e.g. text-field depends on zoom). A part missing from the source copy took no fade,
+        // and placement won't fade it in, as it only fades parts when the variant's visibility
+        // changes. So it takes the fade of the variant's other part:
+        // - both parts in both copies: each part keeps its own fade;
+        // - one part in the source, both here: the missing part fades along with the matched one;
+        // - one part in the source, only the other one here: the part is shown at once.
+        // Starting a zero-length fade at the other part's reference time copies its fade progress;
+        // a reference time of 0 shows the part at once.
+        if (visibleTarget >= 0) {
+            const textRefTime = visiblePartRefTime(this.text, visibleTarget);
+            const iconRefTime = visiblePartRefTime(this.icon, visibleTarget);
+            this._fadePart(this.text, this.text.variantPartIndex[visibleTarget]!, true, iconRefTime, 0);
+            this._fadePart(this.icon, this.icon.variantPartIndex[visibleTarget]!, true, textRefTime, 0);
+        }
+
+        resetVariantOrder(sourceOrder, sourceStart, sourceEnd);
+        source.symbolVisible[sourceIndex] = 0;
+        for (let s = sourceStart; s < sourceEnd; s++) {
+            source.variantVisible[s] = 0;
+            source._hidePart(source.text, source.text.variantPartIndex[s]!);
+            source._hidePart(source.icon, source.icon.variantPartIndex[s]!);
+        }
         return true;
     }
 
@@ -1140,15 +1456,16 @@ class SymbolBucket implements Bucket, SymbolSource {
     // not seen it and its decisions have gone stale -- keeping them would let a returning tile
     // outrank the symbols that are actually on screen, since a visible symbol is placed first.
     resetPlacementVisibility(): void {
-        if (this.placementVariantVisible.length === 0) {
+        if (!this._hasPlacementState()) {
             // Never fed to new placement (legacy placement, or not placed yet), so there is no state to drop.
             return;
         }
 
-        this.placementVariantVisible.fill(false);
-        this.placementFadeRefTime.fill(0);
-        this.placementFadeRunning.fill(0);
-        this._activeFadeCount = 0;
+        resetFadeTrack(this.text.fade);
+        resetFadeTrack(this.icon.fade);
+        this.variantVisible.fill(0);
+        this.symbolVisible.fill(0);
+        if (this.variantOrder.length) this._resetAllVariantOrders();
 
         const hideAll = (buffer: SymbolBuffers) => {
             const vertexCount = buffer.fadeVertexArray.length;
@@ -1161,11 +1478,11 @@ class SymbolBucket implements Bucket, SymbolSource {
         if (this.hasIconData()) hideAll(this.icon);
     }
 
-    // New placement pipeline: walks symbolInstances and registers one placement variant per symbol,
-    // streaming its icon and/or text collision box(es) into the run. Only the minimal point-symbol
-    // case is handled -- icon-text-fit, appearances and along-line placement are skipped (with a
-    // one-time warning), and symbols with neither an icon nor a text collision box are skipped
-    // silently. `textPixelRatio` (tile.tileSize / EXTENT) converts tile-space offsets to CSS pixels,
+    // New placement pipeline: walks symbolInstances and registers each of their variants as a
+    // placement variant, streaming the shared icon and the variant's own text collision box into the
+    // run. Only the minimal point-symbol case is handled -- icon-text-fit, appearances, text-variable-anchor,
+    // vertical text and along-line placement are skipped (with a one-time warning), and symbols with neither an
+    // icon nor a text collision box are skipped silently. `textPixelRatio` (tile.tileSize / EXTENT) converts tile-space offsets to CSS pixels,
     // matching the legacy collision index formula (see CollisionIndex#placeCollisionBox).
     addToPlacement(globalPlacement: GlobalPlacement, posMatrix: mat4, invMatrix: mat4, mercatorCenter: [number, number], transform: Transform, textPixelRatio: number, tile: Tile, fogState: FogState | null | undefined, groupOrders: PlacementGroupOrders, styleLayerOrder: number, featureStates: FeatureStates, replacementSource: ReplacementSource | null, fadeDuration: number): void {
         if (this.symbolInstances.length === 0) return;
@@ -1175,6 +1492,8 @@ class SymbolBucket implements Bucket, SymbolSource {
         }
 
         if (!tile.collisionBoxArray) return;
+
+        assert(this.symbolVariantKeys, 'Symbol bucket is not laid out for global placement');
 
         this.ensurePlacementState();
         const placementNow = globalPlacement.timestamp();
@@ -1192,7 +1511,6 @@ class SymbolBucket implements Bucket, SymbolSource {
             warnOnce('new placement: along-line symbol placement is not supported yet; hiding symbols');
             return;
         }
-        const hasVariableTextAnchor = !!layer.layout.get('text-variable-anchor');
 
         const bucketProjection = this.getProjection();
         const globeToMercator = bucketProjection.name === 'globe' ? globeToMercatorTransition(transform.zoom) : 1;
@@ -1295,50 +1613,36 @@ class SymbolBucket implements Bucket, SymbolSource {
             return projectAnchor(posMatrix, x, y, z, transform, bucketProjection, checkOcclusion, fogState, unwrappedTileID);
         };
 
-        // Streams a collision box into the run as a screen-aligned viewport rectangle. The box is
-        // stored anchor-relative: `box.x1/y1/x2/y2` are unscaled offsets from
+        // A collision box as a screen-aligned viewport rectangle, or null if it is degenerate. The
+        // box is stored anchor-relative: `box.x1/y1/x2/y2` are unscaled offsets from
         // `box.projectedAnchor{X,Y,Z}` in the feature's own layout units (shaping already baked the
-        // icon/text extent and *-offset/*-rotate into them). `scale` takes the offsets to the
-        // symbol's on-screen size at the current zoom. Absent, occluded and degenerate boxes
-        // contribute nothing.
-        // `getScale` is called only once `box` is known to exist: a symbol with no icon (or no text)
-        // has no valid placedIconSymbolIndex/placedSymbolArray entry to evaluate a size from.
-        const addCollisionBox = (box: SingleCollisionBox | undefined, rules: PartPlacementRules, instance: SymbolInstance, symbolZOffsetValue: number, getScale: () => number) => {
-            if (!box) return;
-            const anchor = projectCollisionBoxAnchor(box, instance, symbolZOffsetValue);
-            // Occluded, too far away to be worth a place or behind the camera
-            if (anchor.occluded || anchor.perspectiveRatio <= MIN_COLLISION_PERSPECTIVE_RATIO) return;
-            const scale = getScale();
+        // icon/text extent, *-offset/*-rotate and the variant's anchor into them). `scale` takes the
+        // offsets to the symbol's on-screen size at the current zoom.
+        const collisionBoxGeometry = (box: SingleCollisionBox, anchor: ProjectedAnchor, scale: number): Geometry | null => {
             const tileToViewport = textPixelRatio * anchor.perspectiveRatio;
             const left = (box.x1 * scale - box.padding) * tileToViewport + anchor.x;
             const top = (box.y1 * scale - box.padding) * tileToViewport + anchor.y;
             const right = (box.x2 * scale + box.padding) * tileToViewport + anchor.x;
             const bottom = (box.y2 * scale + box.padding) * tileToViewport + anchor.y;
-            if (!(left < right) || !(top < bottom)) return;
-            // One box is one part: the icon and the text of a symbol are placed as a whole, but each of
-            // them brings its own rules.
-            globalPlacement.addSymbolVariantPart([{kind: 'box', left, top, right, bottom}], rules);
+            if (!(left < right) || !(top < bottom)) return null;
+            return [{kind: 'box', left, top, right, bottom}];
         };
 
         for (let index = 0; index < this.symbolInstances.length; index++) {
+            if (!this.isSupportedByNewPlacement(index)) {
+                warnOnce('new placement: icon-text-fit, text-variable-anchor and vertical text-writing-mode are not supported yet; skipping symbols');
+                continue;
+            }
             const instance = this.symbolInstances.get(index);
 
-            if (instance.hasIconTextFit) {
-                warnOnce('new placement: icon-text-fit is not supported yet; skipping symbols');
-                continue;
-            }
-            const hasText = instance.numHorizontalGlyphVertices > 0 || instance.numVerticalGlyphVertices > 0;
-            if (hasVariableTextAnchor && hasText) {
-                warnOnce('new placement: text-variable-anchor is not supported yet; skipping symbols');
-                continue;
-            }
-            if (instance.numVerticalGlyphVertices > 0) {
-                warnOnce('new placement: vertical text-writing-mode is not supported yet; skipping symbols');
-                continue;
-            }
-
-            const collisionArrays = this.getCollisionArrays(tile.collisionBoxArray, instance);
-            if (!collisionArrays.iconBox && !collisionArrays.textBox) {
+            const variantStart = this.symbolVariantStart[index]!;
+            const variantEnd = this.symbolVariantStart[index + 1]!;
+            assert(variantEnd > variantStart);
+            // A symbol has either text in each variant or a single variant without text
+            const textParts = this.text.variantPartIndex;
+            const iconParts = this.icon.variantPartIndex;
+            const hasText = textParts[variantStart]! >= 0;
+            if (!hasText && iconParts[variantStart]! < 0) {
                 // Neither icon nor text: the symbol contributes no collision geometry, so never begin a variant.
                 continue;
             }
@@ -1357,7 +1661,7 @@ class SymbolBucket implements Bucket, SymbolSource {
                 if (clipped) break;
             }
 
-            const variantId: SymbolVariantId = {symbolId: generatedSymbolId(this.bucketInstanceId, index), variantIdx: 0};
+            const symbolId = generatedSymbolId(this.bucketInstanceId, index);
 
             // Every point of the map is owned by the finest rendered tile covering it: this tile may be
             // a coarser one retained alongside finer child tiles (e.g. while zooming out), and only the
@@ -1377,30 +1681,81 @@ class SymbolBucket implements Bucket, SymbolSource {
             const symbolPlacementPriority = needsFeatureForPlacementPriority && feature ? placementPriorityProperty.evaluate(feature, featureState) : placementPriorityFallback;
             const placementSubgroupOrder = needsFeatureForPlacementGroup && feature ? resolveGroupOrder(placementGroupProperty.evaluate(feature, featureState)) : placementSubgroupOrderFallback;
 
-            this._settleFinishedFade(index, instance, placementNow, fadeDuration);
+            this._settleFinishedFades(index, placementNow, fadeDuration);
 
-            // Feed the instance's current visibility so placement can detect show/hide transitions
-            // and pick the matching collision hysteresis. Placement is Fixed: along-line symbols are
-            // skipped above, so every fed symbol has a fixed position.
-            const priority: GlobalPlacementPriority = {
-                placementSubgroupOrder,
-                symbolPlacementPriority,
-                symbolVariantVisibility: this.placementVariantVisible[index] ? SymbolVariantVisibility.VARIANT_VISIBLE : SymbolVariantVisibility.SYMBOL_INVISIBLE,
-                symbolPlacementType: SymbolPlacementType.FIXED,
-                styleLayerOrder,
-                symbolDisplayOrder: 0,
-            };
-
-            // A symbol contributes its icon and/or text collision boxes as one variant.
-            globalPlacement.startSymbolVariantProcessing(variantId, priority, placementRules, tileIdentity, featureId);
-
-            if (!clipped && !nonOwned && !holdingForFade) {
-                const symbolZOffsetValue = needsFeatureForZOffset && feature ? symbolZOffsetProperty.evaluate(feature, {}) : constantSymbolZOffset;
-                addCollisionBox(collisionArrays.iconBox, iconPartPlacementRules, instance, symbolZOffsetValue, () => this.getSymbolInstanceIconSize(iconZoomSize, zoom, instance.placedIconSymbolIndex));
-                addCollisionBox(collisionArrays.textBox, textPartPlacementRules, instance, symbolZOffsetValue, () => this.getSymbolInstanceTextSize(textZoomSize, instance, zoom, index));
+            // A copy continued from another tile can be visible with none of its variants, e.g. with
+            // the shared icon of a variant it lacks. Placement reports only the changes of variants,
+            // so fade out what the copy shows now: if placement shows a variant in this run, a part
+            // it shares fades back in at the same time, and so stays fully visible.
+            const symbolVisible = this.symbolVisible[index] === 1;
+            if (symbolVisible && !this._anyVariantVisible(index)) {
+                for (let v = variantStart; v < variantEnd; v++) {
+                    this._fadePart(this.text, textParts[v]!, false, placementNow, fadeDuration);
+                    this._fadePart(this.icon, iconParts[v]!, false, placementNow, fadeDuration);
+                }
+                this.symbolVisible[index] = 0;
             }
 
-            globalPlacement.finishVariantProcessing(fadeDuration);
+            // What every variant shares: the projected anchor and the text scale. Absent, occluded and
+            // degenerate boxes contribute nothing.
+            let anchor: ProjectedAnchor | null = null;
+            let textScale = 0;
+            if (!clipped && !nonOwned && !holdingForFade) {
+                const symbolZOffsetValue = needsFeatureForZOffset && feature ? symbolZOffsetProperty.evaluate(feature, {}) : constantSymbolZOffset;
+                // All the boxes of a symbol share its anchor
+                const firstBoxIndex = hasText ? this.text.partCollisionBoxIndex[textParts[variantStart]!]! : this.icon.partCollisionBoxIndex[iconParts[variantStart]!]!;
+                readCollisionBox(tile.collisionBoxArray, firstBoxIndex, scratchVariantTextBox);
+                anchor = projectCollisionBoxAnchor(scratchVariantTextBox, instance, symbolZOffsetValue);
+                // Occluded, too far away to be worth a place or behind the camera
+                if (anchor.occluded || anchor.perspectiveRatio <= MIN_COLLISION_PERSPECTIVE_RATIO) anchor = null;
+            }
+            // A symbol with no text has no text part to evaluate a size from
+            if (anchor && hasText) textScale = this.tilePixelRatio * evaluatePartSize(this.text, this.textSizeData, textZoomSize, textParts[variantStart]!) / ONE_EM;
+
+            // The icon geometry of the last variant, reused by the next one when they share the icon
+            let iconPart = -1;
+            let iconGeometry: Geometry | null = null;
+            for (let v = variantStart; v < variantEnd; v++) {
+                const textPart = textParts[v]!;
+                assert((textPart >= 0) === hasText);
+                const variantId: SymbolVariantId = {symbolId, variantIdx: v - variantStart};
+
+                if (iconParts[v] !== iconPart) {
+                    iconPart = iconParts[v]!;
+                    iconGeometry = null;
+                    if (anchor && iconPart >= 0) {
+                        readCollisionBox(tile.collisionBoxArray, this.icon.partCollisionBoxIndex[iconPart]!, scratchIconBox);
+                        iconGeometry = collisionBoxGeometry(scratchIconBox, anchor, this.tilePixelRatio * evaluatePartSize(this.icon, this.iconSizeData, iconZoomSize, iconPart));
+                    }
+                }
+
+                // Feed the variant's current visibility so placement can detect show/hide transitions
+                // and pick the matching collision hysteresis; a variant of a visible symbol outranks the
+                // variants of hidden ones. Placement is Fixed: along-line symbols are skipped above, so
+                // every fed symbol has a fixed position.
+                let symbolVariantVisibility: SymbolVariantVisibilityValue = SymbolVariantVisibility.SYMBOL_INVISIBLE;
+                if (this.variantVisible[v] === 1) symbolVariantVisibility = SymbolVariantVisibility.VARIANT_VISIBLE;
+                else if (symbolVisible) symbolVariantVisibility = SymbolVariantVisibility.SYMBOL_VISIBLE_VARIANT_INVISIBLE;
+                const priority: GlobalPlacementPriority = {
+                    placementSubgroupOrder,
+                    symbolPlacementPriority,
+                    symbolVariantVisibility,
+                    symbolPlacementType: SymbolPlacementType.FIXED,
+                    styleLayerOrder,
+                    symbolDisplayOrder: 0,
+                };
+
+                // A variant contributes the icon and its text collision box. Each box is one part: they
+                // are placed as a whole, but each of them brings its own rules.
+                globalPlacement.startSymbolVariantProcessing(variantId, priority, placementRules, tileIdentity, featureId);
+                if (iconGeometry) globalPlacement.addSymbolVariantPart(iconGeometry, iconPartPlacementRules);
+                if (anchor && hasText) {
+                    readCollisionBox(tile.collisionBoxArray, this.text.partCollisionBoxIndex[textPart]!, scratchVariantTextBox);
+                    const textGeometry = collisionBoxGeometry(scratchVariantTextBox, anchor, textScale);
+                    if (textGeometry) globalPlacement.addSymbolVariantPart(textGeometry, textPartPlacementRules);
+                }
+                globalPlacement.finishVariantProcessing(fadeDuration);
+            }
         }
     }
 
@@ -2455,7 +2810,7 @@ class SymbolBucket implements Bucket, SymbolSource {
     _addTextDebugCollisionBoxes(size: InterpolatedSize, zoom: number, collisionBoxArray: CollisionBoxArray, startIndex: number, endIndex: number, instance: SymbolInstance) {
         for (let b = startIndex; b < endIndex; b++) {
             const box: CollisionBox = collisionBoxArray.get(b);
-            const scale = this.getSymbolInstanceTextSize(size, instance, zoom, b);
+            const scale = this.getSymbolInstanceTextSize(size, zoom, this.defaultPlacedTextSymbolIndex(instance));
 
             this._addCollisionDebugVertices(box, scale, this.textCollisionBox, box.projectedAnchorX, box.projectedAnchorY, box.projectedAnchorZ, instance);
         }
@@ -2492,7 +2847,7 @@ class SymbolBucket implements Bucket, SymbolSource {
 
     // The default (non-vertical, non-variable-anchor) placed text entry for an instance: whichever
     // horizontal justification was actually placed, falling back to vertical, then to -1 when the instance has no text
-    defaultPlacedTextSymbolIndex(instance: SymbolInstance, boxIndex: number): number {
+    defaultPlacedTextSymbolIndex(instance: SymbolInstance): number {
         return instance.rightJustifiedTextSymbolIndex >= 0 ?
             instance.rightJustifiedTextSymbolIndex : instance.centerJustifiedTextSymbolIndex >= 0 ?
                 instance.centerJustifiedTextSymbolIndex : instance.leftJustifiedTextSymbolIndex >= 0 ?
@@ -2510,10 +2865,8 @@ class SymbolBucket implements Bucket, SymbolSource {
         return {uSizeT, uSize: uSize * this.iconScaleFactor};
     }
 
-    getSymbolInstanceTextSize(textSize: InterpolatedSize, instance: SymbolInstance, zoom: number, boxIndex: number): number {
-        const symbolIndex = this.defaultPlacedTextSymbolIndex(instance, boxIndex);
-
-        const symbol = this.text.placedSymbolArray.get(symbolIndex);
+    getSymbolInstanceTextSize(textSize: InterpolatedSize, zoom: number, textIndex: number): number {
+        const symbol = this.text.placedSymbolArray.get(textIndex);
         const featureSize = evaluateSizeForFeature(this.textSizeData, textSize, symbol) / ONE_EM;
 
         return this.tilePixelRatio * featureSize;
@@ -2536,7 +2889,7 @@ class SymbolBucket implements Bucket, SymbolSource {
     _updateTextDebugCollisionBoxes(size: InterpolatedSize, zoom: number, collisionBoxArray: CollisionBoxArray, startIndex: number, endIndex: number, instance: SymbolInstance) {
         for (let b = startIndex; b < endIndex; b++) {
             const box: CollisionBox = collisionBoxArray.get(b);
-            const scale = this.getSymbolInstanceTextSize(size, instance, zoom, b);
+            const scale = this.getSymbolInstanceTextSize(size, zoom, this.defaultPlacedTextSymbolIndex(instance));
             const array = this.textCollisionBox.collisionVertexArrayExt;
             this._commitDebugCollisionVertexUpdate(array, scale, box.padding, instance.zOffset);
         }

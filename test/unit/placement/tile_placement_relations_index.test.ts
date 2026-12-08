@@ -39,7 +39,7 @@ function holdForFade(tile: Tile) {
 // space, so the same label can be placed at matching positions in tiles of different zoom levels.
 // With `stableId`, every symbol gets it as its feature id and the bucket is laid out with stable ids.
 function makeBucketAt(anchors: Array<[number, number]>, text = 'abcde', stableId?: number): SymbolBucket {
-    const bucket = createSymbolBucket('test', 'Test', text, new CollisionBoxArray());
+    const bucket = createSymbolBucket('test', 'Test', text, new CollisionBoxArray(), {globalPlacement: true});
     bucket.bucketInstanceId = ++SymbolBucket.maxBucketInstanceId;
     const projection = getProjection({name: 'mercator'});
     bucket.populate(anchors.map(() => ({feature, id: stableId})), {iconDependencies: {}, glyphDependencies: {}});
@@ -193,8 +193,8 @@ test('TilePlacementRelationsIndex continues a parent symbol\'s state in an added
     // Same label at the same world position, laid out in the child tile at twice the scale
     const childBucket = makeBucket(2000, 2000);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
-    expect(childBucket.placementVariantVisible).toEqual([true]);
-    expect(childBucket.placementFadeRefTime[0]).toEqual(42);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([1]);
+    expect(childBucket.text.fade.refTime[0]).toEqual(42);
     expect(childBucket.hasActiveFade()).toBe(true);
 });
 
@@ -207,8 +207,8 @@ test('TilePlacementRelationsIndex continues a parent symbol\'s state directly in
 
     const grandchildBucket = makeBucket(4000, 4000);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, makeBucket(2000, 2000)), makeTile(2, 0, 2, 0, 0, grandchildBucket)]);
-    expect(grandchildBucket.placementVariantVisible).toEqual([true]);
-    expect(grandchildBucket.placementFadeRefTime[0]).toEqual(42);
+    expect(Array.from(grandchildBucket.text.fade.visible)).toEqual([1]);
+    expect(grandchildBucket.text.fade.refTime[0]).toEqual(42);
 });
 
 test('TilePlacementRelationsIndex leaves the copy of a child added together with a grandchild hidden', () => {
@@ -220,7 +220,7 @@ test('TilePlacementRelationsIndex leaves the copy of a child added together with
 
     const childBucket = makeBucket(2000, 2000);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket), makeTile(2, 0, 2, 0, 0, makeBucket(4000, 4000))]);
-    expect(childBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([0]);
 });
 
 test('TilePlacementRelationsIndex hides the parent copy at once when an added child takes over its label', () => {
@@ -231,7 +231,7 @@ test('TilePlacementRelationsIndex hides the parent copy at once when an added ch
     index.sync([parent]);
 
     index.sync([parent, makeTile(1, 0, 1, 0, 0, makeBucket(2000, 2000))]);
-    expect(parentBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([0]);
     expect(parentBucket.hasActiveFade()).toBe(false);
 });
 
@@ -244,7 +244,7 @@ test('TilePlacementRelationsIndex does not continue the state of a different lab
 
     const childBucket = makeBucket(2000, 2000, 'edcba');
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
-    expect(childBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([0]);
 });
 
 test('TilePlacementRelationsIndex leaves a symbol under a rendered child hidden until the child stops rendering', () => {
@@ -262,11 +262,11 @@ test('TilePlacementRelationsIndex leaves a symbol under a rendered child hidden 
     const parentBucket = makeBucket(1000, 1000);
     const parent = makeTile(1, 0, 1, 0, 0, parentBucket);
     index.sync([grandparent, child, parent]);
-    expect(parentBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([0]);
 
     index.sync([grandparent, parent]);
-    expect(parentBucket.placementVariantVisible).toEqual([true]);
-    expect(parentBucket.placementFadeRefTime[0]).toEqual(7);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([1]);
+    expect(parentBucket.text.fade.refTime[0]).toEqual(7);
 });
 
 test('TilePlacementRelationsIndex continues a removed child symbol\'s state in its rendered ancestor', () => {
@@ -278,8 +278,8 @@ test('TilePlacementRelationsIndex continues a removed child symbol\'s state in i
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
 
     index.sync([parent]);
-    expect(parentBucket.placementVariantVisible).toEqual([true]);
-    expect(parentBucket.placementFadeRefTime[0]).toEqual(13);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([1]);
+    expect(parentBucket.text.fade.refTime[0]).toEqual(13);
 });
 
 test('TilePlacementRelationsIndex does not continue a parent symbol\'s state in a child of another world copy', () => {
@@ -291,7 +291,7 @@ test('TilePlacementRelationsIndex does not continue a parent symbol\'s state in 
 
     const childBucket = makeBucket(2000, 2000);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
-    expect(childBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([0]);
 });
 
 test('TilePlacementRelationsIndex does not continue a removed child symbol\'s state in a parent of another world copy', () => {
@@ -303,7 +303,7 @@ test('TilePlacementRelationsIndex does not continue a removed child symbol\'s st
     index.sync([parent, makeTile(1, 1, 1, 0, 0, childBucket)]);
 
     index.sync([parent]);
-    expect(parentBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([0]);
 });
 
 test('TilePlacementRelationsIndex continues a parent symbol\'s state in a child added after a wrap jump', () => {
@@ -317,7 +317,7 @@ test('TilePlacementRelationsIndex continues a parent symbol\'s state in a child 
     parent.tileID = parent.tileID.unwrapTo(0);
     const childBucket = makeBucket(2000, 2000);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
-    expect(childBucket.placementFadeRefTime[0]).toEqual(42);
+    expect(childBucket.text.fade.refTime[0]).toEqual(42);
 });
 
 test('TilePlacementRelationsIndex continues a tile\'s own symbol state across a relayout', () => {
@@ -330,8 +330,35 @@ test('TilePlacementRelationsIndex continues a tile\'s own symbol state across a 
     const newBucket = makeBucket(1000, 1000);
     tile.buckets = {[newBucket.layerIds[0]]: newBucket};
     index.sync([tile]);
-    expect(newBucket.placementVariantVisible).toEqual([true]);
-    expect(newBucket.placementFadeRefTime[0]).toEqual(99);
+    expect(Array.from(newBucket.text.fade.visible)).toEqual([1]);
+    expect(newBucket.text.fade.refTime[0]).toEqual(99);
+});
+
+test('TilePlacementRelationsIndex does not continue a tile\'s own symbol state across a relayout in a symbol the new placement does not support', () => {
+    const index = new TilePlacementRelationsIndex();
+    const oldBucket = makeBucket(1000, 1000);
+    makeVisible(oldBucket, 99);
+    const tile = makeTile(0, 0, 0, 0, 0, oldBucket);
+    index.sync([tile]);
+
+    const newBucket = makeBucket(1000, 1000);
+    vi.spyOn(newBucket, 'isSupportedByNewPlacement').mockReturnValue(false);
+    tile.buckets = {[newBucket.layerIds[0]]: newBucket};
+    index.sync([tile]);
+    expect(newBucket.hasActiveFade()).toBe(false);
+});
+
+test('TilePlacementRelationsIndex does not continue a parent symbol\'s state in a child symbol the new placement does not support', () => {
+    const index = new TilePlacementRelationsIndex();
+    const parentBucket = makeBucket(1000, 1000);
+    makeVisible(parentBucket, 42);
+    const parent = makeTile(0, 0, 0, 0, 0, parentBucket);
+    index.sync([parent]);
+
+    const childBucket = makeBucket(2000, 2000);
+    vi.spyOn(childBucket, 'isSupportedByNewPlacement').mockReturnValue(false);
+    index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
+    expect(childBucket.hasActiveFade()).toBe(false);
 });
 
 test('TilePlacementRelationsIndex leaves state untouched when the rendered set is unchanged', () => {
@@ -344,7 +371,7 @@ test('TilePlacementRelationsIndex leaves state untouched when the rendered set i
     const parentBucket = parent.buckets[childBucket.layerIds[0]];
     makeVisible(parentBucket, 5);
     index.sync([parent, child]);
-    expect(childBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([0]);
 });
 
 test('TilePlacementRelationsIndex continues a held child symbol\'s state in its rendered ancestor (zoom-out)', () => {
@@ -358,8 +385,8 @@ test('TilePlacementRelationsIndex continues a held child symbol\'s state in its 
 
     holdForFade(child);
     index.sync([parent, child]);
-    expect(parentBucket.placementVariantVisible).toEqual([true]);
-    expect(parentBucket.placementFadeRefTime[0]).toEqual(13);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([1]);
+    expect(parentBucket.text.fade.refTime[0]).toEqual(13);
 });
 
 test('TilePlacementRelationsIndex marks a parent symbol under a held child as owned', () => {
@@ -385,7 +412,7 @@ test('TilePlacementRelationsIndex leaves the state of a held tile\'s symbol miss
 
     holdForFade(child);
     index.sync([parent, child]);
-    expect(childBucket.placementVariantVisible).toEqual([true]);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([1]);
 });
 
 test('TilePlacementRelationsIndex continues a held parent symbol\'s state in a child that gets it in a relayout (zoom-in)', () => {
@@ -400,8 +427,8 @@ test('TilePlacementRelationsIndex continues a held parent symbol\'s state in a c
     const newBucket = makeBucket(2000, 2000, 'abcde');
     child.buckets = {[newBucket.layerIds[0]]: newBucket};
     index.sync([parent, child]);
-    expect(newBucket.placementVariantVisible).toEqual([true]);
-    expect(newBucket.placementFadeRefTime[0]).toEqual(21);
+    expect(Array.from(newBucket.text.fade.visible)).toEqual([1]);
+    expect(newBucket.text.fade.refTime[0]).toEqual(21);
 });
 
 test('TilePlacementRelationsIndex continues a held child symbol\'s state in a parent added after the hold (zoom-out)', () => {
@@ -415,9 +442,9 @@ test('TilePlacementRelationsIndex continues a held child symbol\'s state in a pa
 
     const parentBucket = makeBucket(1000, 1000);
     index.sync([child, makeTile(0, 0, 0, 0, 0, parentBucket)]);
-    expect(parentBucket.placementVariantVisible).toEqual([true]);
-    expect(parentBucket.placementFadeRefTime[0]).toEqual(13);
-    expect(childBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([1]);
+    expect(parentBucket.text.fade.refTime[0]).toEqual(13);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([0]);
 });
 
 test('TilePlacementRelationsIndex keeps a held tile\'s own symbol state when it is retained again', () => {
@@ -430,8 +457,8 @@ test('TilePlacementRelationsIndex keeps a held tile\'s own symbol state when it 
 
     child.holdingForFade = () => false;
     index.sync([child]);
-    expect(childBucket.placementVariantVisible).toEqual([true]);
-    expect(childBucket.placementFadeRefTime[0]).toEqual(13);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([1]);
+    expect(childBucket.text.fade.refTime[0]).toEqual(13);
 });
 
 test('TilePlacementRelationsIndex continues the owner\'s state in a held tile retained again', () => {
@@ -446,8 +473,8 @@ test('TilePlacementRelationsIndex continues the owner\'s state in a held tile re
 
     child.holdingForFade = () => false;
     index.sync([parent, child]);
-    expect(childBucket.placementVariantVisible).toEqual([true]);
-    expect(childBucket.placementFadeRefTime[0]).toEqual(34);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([1]);
+    expect(childBucket.text.fade.refTime[0]).toEqual(34);
 });
 
 test('TilePlacementRelationsIndex does not continue a parent symbol\'s state in a child symbol outside its cell', () => {
@@ -460,7 +487,7 @@ test('TilePlacementRelationsIndex does not continue a parent symbol\'s state in 
     // The parent's cell 1000 covers the child's cells 2000 and 2001 only
     const childBucket = makeBucket(2002, 2000);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
-    expect(childBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([0]);
 });
 
 test('TilePlacementRelationsIndex continues a parent symbol\'s state in a child symbol with the same stable id outside its cell', () => {
@@ -472,8 +499,8 @@ test('TilePlacementRelationsIndex continues a parent symbol\'s state in a child 
 
     const childBucket = makeBucket(2002, 2000, 'abcde', 7);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
-    expect(childBucket.placementVariantVisible).toEqual([true]);
-    expect(childBucket.placementFadeRefTime[0]).toEqual(42);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([1]);
+    expect(childBucket.text.fade.refTime[0]).toEqual(42);
 });
 
 test('TilePlacementRelationsIndex does not continue a parent symbol\'s state in a child symbol with a different stable id in its cell', () => {
@@ -485,11 +512,11 @@ test('TilePlacementRelationsIndex does not continue a parent symbol\'s state in 
 
     const childBucket = makeBucket(2000, 2000, 'abcde', 8);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
-    expect(childBucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(childBucket.text.fade.visible)).toEqual([0]);
 });
 
 test('TilePlacementRelationsIndex does not give a polygon feature\'s symbol a stable id', () => {
-    const bucket = createSymbolBucket('test', 'Test', 'abcde', new CollisionBoxArray());
+    const bucket = createSymbolBucket('test', 'Test', 'abcde', new CollisionBoxArray(), {globalPlacement: true});
     const projection = getProjection({name: 'mercator'});
     // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
     const polygon = new VectorTile(new PbfReader(vectorStub)).layers.water.feature(1);
@@ -534,7 +561,7 @@ test('TilePlacementRelationsIndex continues the state of each of two same label 
 
     const childBucket = makeBucketAt([[2000, 2000], [2001, 2001]]);
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
-    expect(Array.from(childBucket.placementFadeRefTime)).toEqual([42, 7]);
+    expect(Array.from(childBucket.text.fade.refTime)).toEqual([42, 7]);
 });
 
 test('TilePlacementRelationsIndex continues the state of each of two same label child symbols in its parent once', () => {
@@ -547,7 +574,7 @@ test('TilePlacementRelationsIndex continues the state of each of two same label 
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBucket)]);
 
     index.sync([parent]);
-    expect(Array.from(parentBucket.placementFadeRefTime)).toEqual([13, 5]);
+    expect(Array.from(parentBucket.text.fade.refTime)).toEqual([13, 5]);
 });
 
 test('TilePlacementRelationsIndex continues the parent symbols\' state in the loaded children of a parent kept for a missing child', () => {
@@ -561,9 +588,9 @@ test('TilePlacementRelationsIndex continues the parent symbols\' state in the lo
     // 1/1/1 is missing, so the parent stays rendered for the SE quadrant
     const childBuckets = [makeBucket(2000, 2000), makeBucket(2000, 2000), makeBucket(2000, 2000)];
     index.sync([parent, makeTile(1, 0, 1, 0, 0, childBuckets[0]), makeTile(1, 0, 1, 1, 0, childBuckets[1]), makeTile(1, 0, 1, 0, 1, childBuckets[2])]);
-    expect(childBuckets.map((bucket) => bucket.placementVariantVisible[0])).toEqual([true, true, true]);
-    expect(childBuckets.map((bucket) => bucket.placementFadeRefTime[0])).toEqual([10, 11, 12]);
-    expect(parentBucket.placementVariantVisible).toEqual([false, false, false, true]);
+    expect(childBuckets.map((bucket) => bucket.text.fade.visible[0])).toEqual([1, 1, 1]);
+    expect(childBuckets.map((bucket) => bucket.text.fade.refTime[0])).toEqual([10, 11, 12]);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([0, 0, 0, 1]);
     expect(parentBucket.nonOwnedSymbols).toEqual(new Uint8Array([1, 1, 1, 0]));
 });
 
@@ -583,9 +610,9 @@ test('TilePlacementRelationsIndex continues the child symbols\' state in the gra
     const grandchildBuckets = [makeBucket(4000, 4000), makeBucket(4000, 4000), makeBucket(4000, 4000)];
     const grandchildren = [makeTile(2, 0, 2, 0, 0, grandchildBuckets[0]), makeTile(2, 0, 2, 2, 0, grandchildBuckets[1]), makeTile(2, 0, 2, 0, 2, grandchildBuckets[2])];
     index.sync([parent, ...children, ...grandchildren]);
-    expect(grandchildBuckets.map((bucket) => bucket.placementVariantVisible[0])).toEqual([true, true, true]);
-    expect(grandchildBuckets.map((bucket) => bucket.placementFadeRefTime[0])).toEqual([10, 11, 12]);
-    expect(parentBucket.placementVariantVisible).toEqual([false, false, false, true]);
+    expect(grandchildBuckets.map((bucket) => bucket.text.fade.visible[0])).toEqual([1, 1, 1]);
+    expect(grandchildBuckets.map((bucket) => bucket.text.fade.refTime[0])).toEqual([10, 11, 12]);
+    expect(Array.from(parentBucket.text.fade.visible)).toEqual([0, 0, 0, 1]);
     expect(parentBucket.nonOwnedSymbols).toEqual(new Uint8Array([1, 1, 1, 0]));
 });
 
@@ -600,11 +627,11 @@ test('TilePlacementRelationsIndex continues a rendered grandparent symbol\'s fad
     const child = makeTile(1, 0, 1, 0, 0);
     index.sync([grandparent, child]);
     makeFadingOut(grandparentBucket, 42);
-    const refTime = grandparentBucket.placementFadeRefTime[0];
+    const refTime = grandparentBucket.text.fade.refTime[0];
 
     const grandchildBucket = makeBucket(4000, 4000);
     index.sync([grandparent, child, makeTile(2, 0, 2, 0, 0, grandchildBucket)]);
-    expect(grandchildBucket.placementFadeRefTime[0]).toEqual(refTime);
+    expect(grandchildBucket.text.fade.refTime[0]).toEqual(refTime);
     expect(grandchildBucket.hasActiveFade()).toBe(true);
     expect(grandparentBucket.hasActiveFade()).toBe(false);
 });
@@ -622,12 +649,12 @@ test('TilePlacementRelationsIndex continues a held grandchild symbol\'s state ra
     holdForFade(grandchild);
     index.sync([grandparent, child, grandchild]);
     makeFadingOut(grandchildBucket, 21);
-    const refTime = grandchildBucket.placementFadeRefTime[0];
+    const refTime = grandchildBucket.text.fade.refTime[0];
 
     const newBucket = makeBucket(2000, 2000);
     child.buckets = {[newBucket.layerIds[0]]: newBucket};
     index.sync([grandparent, child, grandchild]);
-    expect(newBucket.placementFadeRefTime[0]).toEqual(refTime);
+    expect(newBucket.text.fade.refTime[0]).toEqual(refTime);
     expect(newBucket.hasActiveFade()).toBe(true);
     expect(grandchildBucket.hasActiveFade()).toBe(false);
 });

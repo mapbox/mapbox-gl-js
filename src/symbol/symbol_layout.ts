@@ -1,3 +1,4 @@
+import assert from '../style-spec/util/assert';
 import Anchor from './anchor';
 import {getAnchors, getCenterAnchor} from './get_anchors';
 import {shapeText} from './shaping';
@@ -22,12 +23,14 @@ import {PROPERTY_ELEVATION_ID} from '../../3d-style/elevation/elevation_constant
 import {clipLines} from '../util/line_clipping';
 import {keys} from '../util/object';
 import {getImagePosition, ICON_PADDING, type ImagePositionMap, type ImagePosition} from '../render/image_atlas';
+import {symbolVariantKey, SymbolVariantOrientation} from '../placement/types';
 
 import type {FrcCoveragePolygons} from '../source/frc_coverage_snapshot';
-import type {SymbolFeature} from '../data/bucket/symbol_bucket';
+import type {SymbolBuffers, SymbolFeature} from '../data/bucket/symbol_bucket';
 import type SymbolBucket from '../data/bucket/symbol_bucket';
 import type {CanonicalTileID} from '../source/tile_id';
 import type {Shaping, PositionedIcon, TextJustify, SymbolAnchor} from './shaping_shared';
+import type {TextAnchor} from './symbol_layout_shared';
 import type {GlyphMap} from '../render/glyph_manager';
 import type {CollisionBoxArray} from '../data/array_types';
 import type {StyleImage, StyleImageMap} from '../style/style_image';
@@ -231,7 +234,58 @@ function getUpdateSymbolBoundingBox(
     }
 }
 
-type ShapedTextOrientations = {horizontal: Partial<Record<PlacementTypes, Shaping>>, vertical?: Shaping};
+// The text of one global placement variant (see SymbolBucket#symbolVariantKeys)
+type TextVariant = {shaping: Shaping, textOffset: [number, number], anchor: TextAnchor};
+
+// Global placement only: the parts of the texts or the icons, and the part of each variant, see
+// SymbolBuffers#variantPartIndex
+type PartLayout = {
+    variantPart: Array<number>,
+    vertexStart: Array<number>,
+    vertexCount: Array<number>,
+    size: Array<number>,
+    collisionBox: Array<number>
+};
+
+// Global placement only: per symbol, the start of its variants (see SymbolBucket#symbolVariantStart),
+// and per variant, its key (see SymbolBucket#symbolVariantKeys) and its text and icon parts
+type VariantLayout = {
+    starts: Array<number>,
+    keys: Array<number>,
+    text: PartLayout,
+    icon: PartLayout
+};
+
+function createPartLayout(): PartLayout {
+    return {variantPart: [], vertexStart: [], vertexCount: [], size: [], collisionBox: []};
+}
+
+// Adds a part for the placed symbol at `placedIndex`, colliding with `collisionBox`. Returns its index.
+// Must be called right after the symbol is added, while its segment is still the last one.
+function addPart(parts: PartLayout, buffers: SymbolBuffers, placedIndex: number, collisionBox: number): number {
+    const placed = buffers.placedSymbolArray.get(placedIndex);
+    // `vertexStartIndex` is relative to the symbol's segment, but the fade state is written by
+    // absolute vertex index (the fade buffer is bound at each segment's offset like the others)
+    const segment = buffers.segments.get().at(-1)!;
+    assert(placed.vertexStartIndex + placed.numGlyphs * 4 <= segment.vertexLength);
+    parts.vertexStart.push(segment.vertexOffset + placed.vertexStartIndex);
+    parts.vertexCount.push(placed.numGlyphs * 4);
+    parts.size.push(placed.lowerSize, placed.upperSize);
+    parts.collisionBox.push(collisionBox);
+    return parts.vertexStart.length - 1;
+}
+
+function setParts(buffers: SymbolBuffers, parts: PartLayout) {
+    buffers.variantPartIndex = new Int32Array(parts.variantPart);
+    buffers.partVertexStart = new Uint32Array(parts.vertexStart);
+    buffers.partVertexCount = new Uint32Array(parts.vertexCount);
+    buffers.partSize = new Uint16Array(parts.size);
+    buffers.partCollisionBoxIndex = new Int32Array(parts.collisionBox);
+}
+// `variants` is set for global placement only, for the text it lays out as variants: a single one,
+// empty if shaping fails; `horizontal` is left empty then. Not set for text along a line, which
+// collides with circles rather than a box
+type ShapedTextOrientations = {horizontal: Partial<Record<PlacementTypes, Shaping>>, vertical?: Shaping, variants?: Array<TextVariant>};
 export type SymbolFeatureData = {
     feature: SymbolFeature,
     shapedTextOrientations: ShapedTextOrientations,
@@ -422,7 +476,7 @@ export function performSymbolLayout(bucket: SymbolBucket,
                     if (singleLine) {
                         // If the shaping for the first justification was only a single line, we
                         // can re-use it for the other justifications
-                        shapedTextOrientations.horizontal[justification] = (shapedTextOrientations.horizontal as Record<number, Shaping>)[0];
+                        shapedTextOrientations.horizontal[justification] = shapedTextOrientations.horizontal[justifications[0]!];
                     } else {
                         // If using text-variable-anchor for the layer, we use a center anchor for all shapings and apply
                         // the offsets for the anchor in the placement step.
@@ -445,7 +499,14 @@ export function performSymbolLayout(bucket: SymbolBucket,
                 if (isPointPlacement || ((layout.get("text-writing-mode").includes('horizontal')) || !allowsVerticalWritingMode(unformattedText))) {
                     const shaping = shapeText(text, glyphMap, glyphPositions, imagePositions, fontstack, maxWidth, lineHeight, textAnchor, textJustify, spacingIfAllowed,
                                             textOffset, WritingMode.horizontal, false, layoutTextSize, pixelRatio, bucket.textScaleFactor);
-                    if (shaping) shapedTextOrientations.horizontal[textJustify] = shaping;
+                    if (bucket.globalPlacement && !textAlongLine) {
+                        // Global placement bakes the offset into the vertices and the collision box of
+                        // each variant, so a variant is shaped with its own anchor and justification
+                        // instead of sharing a shaping as the justifications in `horizontal` do
+                        shapedTextOrientations.variants = shaping ? [{shaping, textOffset, anchor: textAnchor}] : [];
+                    } else if (shaping) {
+                        shapedTextOrientations.horizontal[textJustify] = shaping;
+                    }
                 }
 
                 // Vertical point label (if allowVerticalPlacement is enabled).
@@ -499,7 +560,7 @@ export function performSymbolLayout(bucket: SymbolBucket,
 
         hasAnySecondaryIcon = hasAnySecondaryIcon || !!(feature.icon && feature.icon.hasSecondary());
 
-        const shapedText = getDefaultHorizontalShaping(shapedTextOrientations.horizontal) || shapedTextOrientations.vertical;
+        const shapedText = getDefaultTextShaping(shapedTextOrientations) || shapedTextOrientations.vertical;
         if (!bucket.iconsInText) {
             bucket.iconsInText = shapedText ? shapedText.iconsInText : false;
         }
@@ -599,9 +660,9 @@ function mergeAppearancesBboxes(bucket: SymbolBucket, shapedIcon: PositionedIcon
         }
     }
 
-    const defaultHorizontalShaping = getDefaultHorizontalShaping(shapedTextOrientations.horizontal);
-    if (defaultHorizontalShaping) {
-        textBBoxes.textBBox = getUpdateSymbolBoundingBox(defaultHorizontalShaping, textBBoxes.textBBox, baseTextRotate, 1.0, textOffset);
+    const defaultTextShaping = getDefaultTextShaping(shapedTextOrientations);
+    if (defaultTextShaping) {
+        textBBoxes.textBBox = getUpdateSymbolBoundingBox(defaultTextShaping, textBBoxes.textBBox, baseTextRotate, 1.0, textOffset);
     }
 
     if (shapedTextOrientations.vertical) {
@@ -618,7 +679,7 @@ function mergeAppearancesBboxes(bucket: SymbolBucket, shapedIcon: PositionedIcon
 
         if (appearance.hasTextLayoutProperties()) {
             updateTextBoundingBoxes(textBBoxes, symbolLayer!, appearance, feature, canonical, textOffset, baseTextRotate,
-                layoutTextSize, defaultHorizontalShaping!, shapedTextOrientations.vertical!);
+                layoutTextSize, defaultTextShaping!, shapedTextOrientations.vertical!);
         }
     }
 
@@ -768,6 +829,8 @@ export function postRasterizationSymbolLayout(bucket: SymbolBucket, bucketData: 
     // not built when the source has no stable ids
     const symbolOfId = stableIdField ? new Map<number, number>() : null;
 
+    const variantLayout: VariantLayout | null = bucket.globalPlacement ? {starts: [], keys: [], text: createPartLayout(), icon: createPartLayout()} : null;
+
     for (const data of featureData) {
         const {shapedIcon, verticallyShapedIcon, feature, shapedTextOrientations, shapedText, layoutTextSize, layoutIconSize,
             textOffset, isSDFIcon, iconPrimary, iconSecondary, iconTextFit, iconOffset, iconCollisionBounds, iconVerticalCollisionBounds,
@@ -784,7 +847,7 @@ export function postRasterizationSymbolLayout(bucket: SymbolBucket, bucketData: 
             const start = bucket.symbolInstances.length;
             addFeature(bucket, feature, shapedTextOrientations, shapedIcon, verticallyShapedIcon, imageMap, sizes, layoutTextSize,
                 layoutIconSize, textOffset, isSDFIcon, availableImages, canonical, projection, brightness, hasAnySecondaryIcon, iconTextFit,
-                iconOffset, textAlongLine, symbolPlacement, iconCollisionBounds, iconVerticalCollisionBounds, textCollisionBounds, textVerticalCollisionBounds,
+                iconOffset, textAlongLine, symbolPlacement, variantLayout, iconCollisionBounds, iconVerticalCollisionBounds, textCollisionBounds, textVerticalCollisionBounds,
                 coverageFrcMask, coveragePolygons, coverageTileZoom, symbolAnchorInFrcCoverage, elevationFeatureIndex);
             // Only a single point keeps its anchor across tiles. A feature repeated along its geometry would give several
             // symbols the same id, and a line or polygon anchor moves with the tile's clipping; those are matched by anchor instead
@@ -802,6 +865,15 @@ export function postRasterizationSymbolLayout(bucket: SymbolBucket, bucketData: 
                 }
             }
         }
+    }
+
+    if (variantLayout) {
+        // addSymbol recorded the start of each symbol's variants; close the last range
+        variantLayout.starts.push(variantLayout.keys.length);
+        bucket.symbolVariantKeys = new Uint8Array(variantLayout.keys);
+        bucket.symbolVariantStart = new Uint32Array(variantLayout.starts);
+        setParts(bucket.text, variantLayout.text);
+        setParts(bucket.icon, variantLayout.icon);
     }
 
     // One per symbol, parallel to symbolInstances; NaN for symbols without a stable id
@@ -847,6 +919,10 @@ function reconcileTextImagePositions(shapedTextOrientations: ShapedTextOrientati
     }
 
     reconcileTextOrientationImagePositions(shapedTextOrientations.vertical!, atlasIconPositions);
+
+    if (shapedTextOrientations.variants) {
+        for (const variant of shapedTextOrientations.variants) reconcileTextOrientationImagePositions(variant.shaping, atlasIconPositions);
+    }
 }
 
 function reconcileTextOrientationImagePositions(shapedText: Shaping | null, atlasIconPositions: ImagePositionMap) {
@@ -882,7 +958,7 @@ type IconTextFit = "none" | "height" | "width" | "both";
 function fitIconsToText(bucket: SymbolBucket, shapedIcon: PositionedIcon | undefined, layout: PossiblyEvaluated<LayoutProps>, feature: SymbolFeature,
     canonical: CanonicalTileID, shapedTextOrientations: ShapedTextOrientations, fontScale: number,
     iconOffset: [number, number], iconTextFit: IconTextFit): {defaultShapedIcon: PositionedIcon, verticallyShapedIcon: PositionedIcon | undefined} {
-    const defaultShaping = getDefaultHorizontalShaping(shapedTextOrientations.horizontal) || shapedTextOrientations.vertical;
+    const defaultShaping = getDefaultTextShaping(shapedTextOrientations) || shapedTextOrientations.vertical;
     const iconTextFitPadding = layout.get('icon-text-fit-padding').evaluate(feature, {}, canonical);
     const hasIconTextFit = iconTextFit !== 'none';
     let defaultShapedIcon = shapedIcon!;
@@ -927,6 +1003,7 @@ function addFeature(bucket: SymbolBucket,
                     iconOffset: [number, number],
                     textAlongLine: boolean,
                     symbolPlacement: "point" | "line" | "line-center",
+                    variantLayout: VariantLayout | null,
                     iconCollisionBounds?: SymbolBoundingBox | null,
                     iconVerticalCollisionBounds?: SymbolBoundingBox | null,
                     textCollisionBounds?: SymbolBoundingBox | null,
@@ -946,7 +1023,7 @@ function addFeature(bucket: SymbolBucket,
     const glyphSize = ONE_EM;
     const fontScale = layoutTextSize / glyphSize;
 
-    const defaultShaping = getDefaultHorizontalShaping(shapedTextOrientations.horizontal) || shapedTextOrientations.vertical;
+    const defaultShaping = getDefaultTextShaping(shapedTextOrientations) || shapedTextOrientations.vertical;
 
     // Store text shaping data for icon-text-fit and text appearance updates
     const hasTextAppearances = bucket.hasAnyAppearanceLayoutProperty(['text-size', 'text-offset', 'text-rotate']);
@@ -1005,7 +1082,7 @@ function addFeature(bucket: SymbolBucket,
             bucket.index, textPadding, textAlongLine, textOffset,
             iconBoxScale, iconPadding, iconAlongLine, iconOffset,
             feature, sizes, isSDFIcon, availableImages, canonical,
-            brightness, hasAnySecondaryIcon, iconTextFit, elevationFeatureIndex,
+            brightness, hasAnySecondaryIcon, iconTextFit, elevationFeatureIndex, variantLayout,
             iconCollisionBounds, iconVerticalCollisionBounds,
             textCollisionBounds, textVerticalCollisionBounds);
     };
@@ -1132,14 +1209,15 @@ function addTextVertices(bucket: SymbolBucket,
     return glyphQuads.length * 4;
 }
 
-function getDefaultHorizontalShaping(horizontalShaping: Partial<Record<TextJustify, Shaping>>): Shaping | null {
+function getDefaultTextShaping(shapedTextOrientations: ShapedTextOrientations): Shaping | null {
     // We don't care which shaping we get because this is used for collision purposes
-    // and all the justifications have the same collision box
+    // and all the justifications, and all the variants, have the same dimensions
     // eslint-disable-next-line no-unreachable-loop
-    for (const justification in horizontalShaping) {
-        return horizontalShaping[justification as TextJustify]!;
+    for (const justification in shapedTextOrientations.horizontal) {
+        return shapedTextOrientations.horizontal[justification as TextJustify]!;
     }
-    return null;
+    const variants = shapedTextOrientations.variants;
+    return variants && variants.length > 0 ? variants[0]!.shaping : null;
 }
 
 export function evaluateBoxCollisionFeature(
@@ -1256,6 +1334,7 @@ function addSymbol(bucket: SymbolBucket,
                     hasAnySecondaryIcon: boolean,
                     iconTextFit: "none" | "width" | "height" | "both",
                     elevationFeatureIndex: number,
+                    variantLayout: VariantLayout | null,
                     iconCollisionBounds?: SymbolBoundingBox | null,
                     iconVerticalCollisionBounds?: SymbolBoundingBox | null,
                     textCollisionBounds?: SymbolBoundingBox | null,
@@ -1274,6 +1353,8 @@ function addSymbol(bucket: SymbolBucket,
     let numHorizontalGlyphVertices = 0;
     let numVerticalGlyphVertices = 0;
     let placedIconSymbolIndex = -1;
+    // Global placement only: the part of the icon, see addPart
+    let iconPart = -1;
     let verticalPlacedIconSymbolIndex = -1;
     const placedTextSymbolIndices: Record<string, number> = {};
     let key = murmur3('');
@@ -1365,6 +1446,8 @@ function addSymbol(bucket: SymbolBucket,
             maxQuadCount);
 
         placedIconSymbolIndex = bucket.icon.placedSymbolArray.length - 1;
+        // Before the vertical icon is added, which may start a new segment, see addPart
+        if (variantLayout) iconPart = addPart(variantLayout.icon, bucket.icon, placedIconSymbolIndex, iconBoxIndex);
 
         if (verticalIconQuads) {
             numVerticalIconVertices = maxQuadCount * 4;
@@ -1394,27 +1477,62 @@ function addSymbol(bucket: SymbolBucket,
         }
     }
 
+    const variants = shapedTextOrientations.variants;
+    const symbolInstanceIndex = bucket.symbolInstances.length;
+    if (variantLayout) {
+        // Global placement: every symbol gets at least one variant. With text variants, one variant
+        // per text variant, each with its own text and collision box; they all reference the
+        // symbol's single icon, and this symbol has no text box of its own. Without them -- no
+        // text, or text global placement does not lay out as variants yet -- a single variant
+        // without text, for its icon
+        variantLayout.starts.push(variantLayout.keys.length);
+        if (!variants || variants.length === 0) {
+            // An icon has no anchor of its own to vary: its single variant is keyed as centered
+            variantLayout.keys.push(symbolVariantKey('center', SymbolVariantOrientation.HORIZONTAL));
+            variantLayout.text.variantPart.push(-1);
+            variantLayout.icon.variantPart.push(iconPart);
+        } else for (let variantIdx = 0; variantIdx < variants.length; variantIdx++) {
+            const {shaping, textOffset: variantTextOffset, anchor: variantAnchor} = variants[variantIdx]!;
+            const variantKey = symbolVariantKey(variantAnchor, SymbolVariantOrientation.HORIZONTAL);
+            // The variants of a symbol are stored in increasing key order, see SymbolBucket#takePlacementStateFrom
+            assert(variantIdx === 0 || variantKey > variantLayout.keys.at(-1)!);
+            // All variants share the text, so the key is hashed from the first one. If `active-anchor`
+            // is ever supported in text-field, the variants' texts can differ, and the key has to be
+            // computed from all of their unique texts.
+            if (variantIdx === 0) key = murmur3(shaping.text);
+            const variantTextBoxIndex = evaluateBoxCollisionFeature(collisionBoxArray, collisionFeatureAnchor, anchor, featureIndex, sourceLayerIndex, bucketIndex, shaping, textPadding, textCollisionRotate, variantTextOffset, textCollisionBounds!);
+            numHorizontalGlyphVertices += addTextVertices(
+                bucket, globe, anchor, shaping, imageMap, layer, textAlongLine, feature, variantTextOffset, lineArray,
+                shapedTextOrientations.vertical ? WritingMode.horizontal : WritingMode.horizontalOnly,
+                [], placedTextSymbolIndices, placedIconSymbolIndex, sizes, availableImages, canonical, symbolInstanceIndex, textRotate, brightness);
+            variantLayout.keys.push(variantKey);
+            variantLayout.text.variantPart.push(addPart(variantLayout.text, bucket.text, bucket.text.placedSymbolArray.length - 1, variantTextBoxIndex));
+            variantLayout.icon.variantPart.push(iconPart);
+        }
+    }
+    // Legacy placement, and global placement text not laid out as variants; with variants,
+    // `horizontal` is empty
     for (const placement in shapedTextOrientations.horizontal) {
         const justification = placement as PlacementTypes;
-        const shaping = shapedTextOrientations.horizontal[justification];
+        const shaping = shapedTextOrientations.horizontal[justification]!;
 
         if (!textBoxIndex) {
-            key = murmur3(shaping!.text);
+            key = murmur3(shaping.text);
             // As a collision approximation, we can use either the vertical or any of the horizontal versions of the feature
             // We're counting on all versions having similar dimensions
             if (textAlongLine) {
-                textCircle = evaluateCircleCollisionFeature(shaping!);
+                textCircle = evaluateCircleCollisionFeature(shaping);
             } else {
-                textBoxIndex = evaluateBoxCollisionFeature(collisionBoxArray, collisionFeatureAnchor, anchor, featureIndex, sourceLayerIndex, bucketIndex, shaping!, textPadding, textCollisionRotate, textOffset, textCollisionBounds!);
+                textBoxIndex = evaluateBoxCollisionFeature(collisionBoxArray, collisionFeatureAnchor, anchor, featureIndex, sourceLayerIndex, bucketIndex, shaping, textPadding, textCollisionRotate, textOffset, textCollisionBounds!);
             }
         }
 
-        const singleLine = shaping!.positionedLines.length === 1;
+        const singleLine = shaping.positionedLines.length === 1;
         numHorizontalGlyphVertices += addTextVertices(
-            bucket, globe, anchor, shaping!, imageMap, layer, textAlongLine, feature, textOffset, lineArray,
+            bucket, globe, anchor, shaping, imageMap, layer, textAlongLine, feature, textOffset, lineArray,
             shapedTextOrientations.vertical ? WritingMode.horizontal : WritingMode.horizontalOnly,
             singleLine ? keys(shapedTextOrientations.horizontal) : [justification],
-            placedTextSymbolIndices, placedIconSymbolIndex, sizes, availableImages, canonical, bucket.symbolInstances.length, textRotate, brightness);
+            placedTextSymbolIndices, placedIconSymbolIndex, sizes, availableImages, canonical, symbolInstanceIndex, textRotate, brightness);
 
         if (singleLine) {
             break;

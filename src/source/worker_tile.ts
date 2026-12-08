@@ -109,6 +109,7 @@ class WorkerTile {
     scope: string;
     promoteId: PromoteIdSpecification | null | undefined;
     stableIdField: 'id' | null;
+    globalPlacement: boolean;
     overscaling: number;
     showCollisionBoxes: boolean;
     showElevationIdDebug: boolean;
@@ -157,6 +158,7 @@ class WorkerTile {
         this.collectResourceTiming = (params.request ? params.request.collectResourceTiming : false)!;
         this.promoteId = params.promoteId;
         this.stableIdField = params.stableIdField || null;
+        this.globalPlacement = !!params.globalPlacement;
         this.renderSourceType = params.renderSourceType;
         this.frcCoverage = params.frcCoverage || null;
         this.elevation = params.elevation || null;
@@ -426,6 +428,7 @@ class WorkerTile {
                         worldview: this.worldview!,
                         localizable,
                         availableImages,
+                        globalPlacement: this.globalPlacement,
                         maxUniformBlockSizeDwords: this.maxUniformBlockSizeDwords
                     });
 

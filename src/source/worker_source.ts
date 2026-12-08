@@ -77,6 +77,8 @@ export type WorkerSourceVectorTileRequest = WorkerSourceTileRequest & {
     pixelRatio: number;
     promoteId: PromoteIdSpecification | null | undefined;
     stableIdField?: 'id' | null;
+    // Whether symbol buckets are laid out for global placement, see SymbolBucket#symbolVariantKeys
+    globalPlacement?: boolean;
     scaleFactor: number;
     showCollisionBoxes: boolean;
     showElevationIdDebug: boolean;

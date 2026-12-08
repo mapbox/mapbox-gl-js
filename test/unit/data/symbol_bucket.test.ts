@@ -28,6 +28,7 @@ import {getSymbolPlacementTileProjectionMatrix} from '../../../src/geo/projectio
 import EXTENT from '../../../src/style-spec/data/extent';
 import {makeFQID} from '../../../src/util/fqid';
 import {subgroupOrderForLayerPosition} from '../../../src/placement/symbol_placement_parameters';
+import {symbolVariantKey, SymbolVariantOrientation, SymbolVariantVisibility} from '../../../src/placement/types';
 
 import type CollisionIndex from '../../../src/symbol/collision_index';
 import type {BucketPart} from '../../../src/symbol/placement';
@@ -53,8 +54,8 @@ for (const id in glyphData.glyphs) {
     glyphPositonMap[id] = glyphData.glyphs[id].rect;
 }
 
-function bucketSetup(text = 'abcde') {
-    const bucket = createSymbolBucket('test', 'Test', text, collisionBoxArray);
+function bucketSetup(text = 'abcde', layout = {}, globalPlacement = true) {
+    const bucket = createSymbolBucket('test', 'Test', text, collisionBoxArray, {globalPlacement, layout});
     bucket.bucketInstanceId = SymbolBucket.maxBucketInstanceId++;
     return bucket;
 }
@@ -73,8 +74,8 @@ test('SymbolBucket clamps the scale factor to the size scale ranges', () => {
 });
 
 test('SymbolBucket', () => {
-    const bucketA = bucketSetup();
-    const bucketB = bucketSetup();
+    const bucketA = bucketSetup('abcde', {}, false);
+    const bucketB = bucketSetup('abcde', {}, false);
     const projection = getProjection({name: 'mercator'});
     const options = {iconDependencies: {}, glyphDependencies: {}};
     const placement = new Placement(transform, 0, true);
@@ -175,7 +176,7 @@ test('SymbolBucket#addToPlacement places a real symbol via the new placement pip
         expect(bucket.text.fadeVertexArray.int32[i * 2 + 1]).toEqual(FADE_ANIMATING_VISIBLE);
     }
     // Recorded so the next run feeds this instance's priority back as VARIANT_VISIBLE.
-    expect(bucket.placementVariantVisible).toEqual([true]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([1]);
 
     // A second run with the same (still non-colliding) symbol should keep it visible without a
     // redundant showSymbolVariant call, since there is no visibility transition.
@@ -195,7 +196,7 @@ test('SymbolBucket#addToPlacement places a real symbol via the new placement pip
     // per-instance visibility record clears, so a stale "visible" doesn't outrank on-screen symbols.
     bucket.resetPlacementVisibility();
 
-    expect(bucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([0]);
     for (let i = 0; i < bucket.text.opacityVertexArray.length; i++) {
         expect(bucket.text.opacityVertexArray.uint32[i]).toEqual(0);
     }
@@ -214,11 +215,7 @@ test('SymbolBucket#defaultPlacedTextSymbolIndex returns -1 for an icon-only inst
         verticalPlacedTextSymbolIndex: -1
     };
 
-    // boxIndex is the instance's raw position in symbolInstances, which has no meaning in
-    // bucket.text.placedSymbolArray's index space (one entry per instance that placed text, not
-    // per instance overall) and can be >= placedSymbolArray.length for a bucket with any icon-only
-    // instances -- exactly the case that crashed _updateFadeState's `.get()` call.
-    expect(bucket.defaultPlacedTextSymbolIndex(iconOnlyInstance, 5)).toEqual(-1);
+    expect(bucket.defaultPlacedTextSymbolIndex(iconOnlyInstance)).toEqual(-1);
 });
 
 test('SymbolBucket#updateZOffset does not throw for a symbol with no vertices', () => {
@@ -305,7 +302,7 @@ test('SymbolBucket#addToPlacement wraps a fade reference time past the 32-bit ra
         expect(bucket.text.fadeVertexArray.int32[i * 2]).toEqual(wrapped);
     }
     // The CPU keeps the unwrapped value, so its own fade math never has to undo the wrap.
-    expect(bucket.placementFadeRefTime[0]).toEqual(epochNow);
+    expect(bucket.text.fade.refTime[0]).toEqual(epochNow);
 });
 
 test('SymbolBucket#addToPlacement hides a symbol clipped by a 3D-object/clip-layer footprint', () => {
@@ -342,7 +339,7 @@ test('SymbolBucket#addToPlacement hides a symbol clipped by a 3D-object/clip-lay
     // The symbol's anchor falls inside the clip footprint, so no geometry was fed for it: it never
     // gets a chance to place, unlike the equivalent unclipped run in the previous test.
     expect(showSymbolVariantSpy).not.toHaveBeenCalled();
-    expect(bucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([0]);
     for (let i = 0; i < bucket.text.opacityVertexArray.length; i++) {
         expect(bucket.text.opacityVertexArray.uint32[i]).toEqual(0);
     }
@@ -387,7 +384,7 @@ test('SymbolBucket#addToPlacement hides a symbol owned by a rendered child tile'
     // The symbol is owned by a child tile, so no geometry was fed for it: it never gets a chance to
     // place, unlike the equivalent unshadowed run in the "places a real symbol" test above.
     expect(showSymbolVariantSpy).not.toHaveBeenCalled();
-    expect(bucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([0]);
 });
 
 test('SymbolBucket#addToPlacement hides the symbols of a tile held for fading', () => {
@@ -404,7 +401,7 @@ test('SymbolBucket#addToPlacement hides the symbols of a tile held for fading', 
     globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
 
     expect(showSymbolVariantSpy).not.toHaveBeenCalled();
-    expect(bucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([0]);
 });
 
 test('SymbolBucket#addToPlacement still places a symbol not owned by a rendered child tile', () => {
@@ -421,7 +418,7 @@ test('SymbolBucket#addToPlacement still places a symbol not owned by a rendered 
     globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
 
     expect(showSymbolVariantSpy).toHaveBeenCalledOnce();
-    expect(bucket.placementVariantVisible).toEqual([true]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([1]);
 });
 
 function bucketSetupWithPlacementProps(placementPriority?: number, placementGroup?: string): SymbolBucket {
@@ -442,7 +439,8 @@ function bucketSetupWithPlacementProps(placementPriority?: number, placementGrou
         collisionBoxArray,
         layers: [layer],
         sourceLayerIndex: PLACE_LABEL_SOURCE_LAYER_INDEX,
-        projection: {name: 'mercator'}
+        projection: {name: 'mercator'},
+        globalPlacement: true
     });
     bucket.bucketInstanceId = SymbolBucket.maxBucketInstanceId++;
     return bucket;
@@ -611,14 +609,55 @@ test('SymbolBucket#resetPlacementVisibility is a no-op before the bucket has eve
     expect(bucket.text.opacityVertexArray.length).toEqual(0);
 });
 
-function laidOutBucket(): SymbolBucket {
-    const bucket = bucketSetup();
+function laidOutBucket(layout = {}, globalPlacement = true): SymbolBucket {
+    const bucket = bucketSetup('abcde', layout, globalPlacement);
     const projection = getProjection({name: 'mercator'});
     bucket.populate([{feature}], {iconDependencies: {}, glyphDependencies: {}});
     const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
     postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
     return bucket;
 }
+
+test('SymbolBucket keys a symbol variant by its text anchor', () => {
+    expect(laidOutBucket().symbolVariantKeys[0]).toEqual(symbolVariantKey('center', SymbolVariantOrientation.HORIZONTAL));
+    expect(laidOutBucket({'text-anchor': 'top'}).symbolVariantKeys[0]).toEqual(symbolVariantKey('top', SymbolVariantOrientation.HORIZONTAL));
+});
+
+test('SymbolBucket lays out no symbol variants for legacy placement', () => {
+    expect(laidOutBucket({'text-variable-anchor': ['left', 'right']}, false).symbolVariantKeys).toBe(null);
+});
+
+test('SymbolBucket lays out a single symbol variant without text-variable-anchor', () => {
+    const bucket = laidOutBucket();
+
+    expect(bucket.symbolVariantKeys.length).toEqual(1);
+    expect(Array.from(bucket.symbolVariantStart)).toEqual([0, 1]);
+});
+
+test('SymbolBucket lays out the vertices of text parts by absolute index across segments', () => {
+    const originalMax = SegmentVector.MAX_VERTEX_ARRAY_LENGTH;
+    // One symbol of 5 glyphs (20 vertices) per segment
+    SegmentVector.MAX_VERTEX_ARRAY_LENGTH = 20;
+    try {
+        const bucket = bucketSetup();
+        const projection = getProjection({name: 'mercator'});
+        bucket.populate([{feature}, {feature}, {feature}], {iconDependencies: {}, glyphDependencies: {}});
+        const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
+        postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
+
+        expect(bucket.text.segments.get().map(s => s.vertexOffset)).toEqual([0, 20, 40]);
+        expect(Array.from(bucket.text.partVertexStart)).toEqual([0, 20, 40]);
+    } finally {
+        SegmentVector.MAX_VERTEX_ARRAY_LENGTH = originalMax;
+    }
+});
+
+test('SymbolBucket lays out a single symbol variant without text for text-variable-anchor', () => {
+    const bucket = laidOutBucket({'text-variable-anchor': ['left', 'right']});
+
+    expect(bucket.symbolVariantKeys.length).toEqual(1);
+    expect(bucket.text.variantPartIndex[0]).toEqual(-1);
+});
 
 test('SymbolBucket#takePlacementStateFrom continues the source symbol\'s fade', () => {
     const FADE_ANIMATING_VISIBLE = 1;
@@ -629,8 +668,8 @@ test('SymbolBucket#takePlacementStateFrom continues the source symbol\'s fade', 
     const target = laidOutBucket();
     expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
 
-    expect(target.placementVariantVisible).toEqual([true]);
-    expect(target.placementFadeRefTime[0]).toEqual(42);
+    expect(Array.from(target.text.fade.visible)).toEqual([1]);
+    expect(target.text.fade.refTime[0]).toEqual(42);
     expect(target.hasActiveFade()).toBe(true);
     expect(target.text.fadeVertexArray.length).toEqual(target.text.layoutVertexArray.length);
     for (let i = 0; i < target.text.fadeVertexArray.length; i++) {
@@ -646,7 +685,7 @@ test('SymbolBucket#takePlacementStateFrom hides the source copy at once', () => 
 
     laidOutBucket().takePlacementStateFrom(source, 0, 0);
 
-    expect(source.placementVariantVisible).toEqual([false]);
+    expect(Array.from(source.text.fade.visible)).toEqual([0]);
     expect(source.hasActiveFade()).toBe(false);
 });
 
@@ -659,8 +698,290 @@ test('SymbolBucket#takePlacementStateFrom of a hidden, settled source leaves the
     target.showSymbolVariant({symbolId: generatedSymbolId(target.bucketInstanceId, 0), variantIdx: 0}, 7, INSTANT_FADE_DURATION);
     expect(target.takePlacementStateFrom(source, 0, 0)).toBe(false);
 
-    expect(target.placementVariantVisible).toEqual([true]);
-    expect(target.placementFadeRefTime[0]).toEqual(7);
+    expect(Array.from(target.text.fade.visible)).toEqual([1]);
+    expect(target.text.fade.refTime[0]).toEqual(7);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves only the symbol visibility when no variant key matches', () => {
+    const source = laidOutBucket();
+    source.ensurePlacementState();
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    // The target's only variant has another anchor, so another key, than the source's
+    const target = laidOutBucket({'text-anchor': 'top'});
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.symbolVisible[0], target.variantVisible[0], target.text.fade.visible[0]]).toEqual([1, 0, 0]);
+    expect([source.symbolVisible[0], source.variantVisible[0], source.text.fade.visible[0]]).toEqual([0, 0, 0]);
+});
+
+test('SymbolBucket#takePlacementStateFrom of a hidden source with no variant key matching leaves both symbols as is', () => {
+    const source = laidOutBucket();
+    source.ensurePlacementState();
+    const symbolId = generatedSymbolId(source.bucketInstanceId, 0);
+    source.showSymbolVariant({symbolId, variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+    source.hideSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+
+    const target = laidOutBucket({'text-anchor': 'top'});
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(false);
+
+    // The target got no placement state, the source keeps fading out
+    expect(Array.from(target.variantVisible)).toEqual([]);
+    expect([source.text.fade.visible[0], source.text.fade.refTime[0], source.text.fade.running[0]]).toEqual([0, 1000, 1]);
+});
+
+// Replaces the variants of a laid out single-symbol bucket with one variant per given text part,
+// of the given increasing keys (0, 1, ... by default). Each placed text of the bucket becomes the
+// text part of the same index. The text and icon parts of a variant share the same fade logic, so
+// icon parts, if given, have no vertices.
+function withTextVariants(bucket: SymbolBucket, textParts: Array<number>, keys: Array<number> = textParts.map((_, i) => i), iconParts: Array<number> = textParts.map(() => -1)): SymbolBucket {
+    const placedTexts = bucket.text.placedSymbolArray;
+    bucket.symbolVariantKeys = new Uint8Array(keys);
+    bucket.text.variantPartIndex = new Int32Array(textParts);
+    bucket.text.partVertexStart = new Uint32Array(placedTexts.length);
+    bucket.text.partVertexCount = new Uint32Array(placedTexts.length);
+    for (let i = 0; i < placedTexts.length; i++) {
+        bucket.text.partVertexStart[i] = placedTexts.get(i).vertexStartIndex;
+        bucket.text.partVertexCount[i] = placedTexts.get(i).numGlyphs * 4;
+    }
+    bucket.icon.variantPartIndex = new Int32Array(iconParts);
+    const iconPartCount = Math.max(-1, ...iconParts) + 1;
+    bucket.icon.partVertexStart = new Uint32Array(iconPartCount);
+    bucket.icon.partVertexCount = new Uint32Array(iconPartCount);
+    bucket.symbolVariantStart = new Uint32Array([0, textParts.length]);
+    bucket.ensurePlacementState();
+    return bucket;
+}
+
+// Placement hides the visible variant of a symbol before it shows another one
+function showThenSwitchVariant(bucket: SymbolBucket) {
+    const symbolId = generatedSymbolId(bucket.bucketInstanceId, 0);
+    bucket.showSymbolVariant({symbolId, variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+    bucket.hideSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+    bucket.showSymbolVariant({symbolId, variantIdx: 1}, 1000, 300);
+}
+
+test('SymbolBucket switches the visible variant', () => {
+    const bucket = withTextVariants(laidOutBucket(), [0, 0]);
+    showThenSwitchVariant(bucket);
+
+    expect([bucket.variantVisible[0], bucket.variantVisible[1]]).toEqual([0, 1]);
+});
+
+test('SymbolBucket keeps a part shared by the variants placement switches between fully visible', () => {
+    const bucket = withTextVariants(laidOutBucket(), [0, 0]);
+    showThenSwitchVariant(bucket);
+
+    // A fade-in referenced a full fade duration back is fully visible at once
+    expect(bucket.text.fade.visible[0]).toEqual(1);
+    expect(bucket.text.fade.refTime[0]).toEqual(1000 - 300);
+});
+
+test('SymbolBucket fades out the part of the old variant and in the part of the new one', () => {
+    // A multi-line label is laid out once per justification
+    const bucket = laidOutBucket({'text-variable-anchor': ['left', 'right'], 'text-field': 'abc\nde', 'text-justify': 'auto'});
+    expect(bucket.text.placedSymbolArray.length).toBeGreaterThanOrEqual(2);
+    withTextVariants(bucket, [0, 1]);
+    showThenSwitchVariant(bucket);
+
+    expect([bucket.text.fade.visible[0], bucket.text.fade.refTime[0]]).toEqual([0, 1000]);
+    expect([bucket.text.fade.visible[1], bucket.text.fade.refTime[1]]).toEqual([1, 1000]);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves a part shared by matched variants once', () => {
+    const source = withTextVariants(laidOutBucket(), [0, 0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(laidOutBucket(), [0, 0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([1, 0]);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([1, 42]);
+    expect([source.variantVisible[0], source.text.fade.visible[0]]).toEqual([0, 0]);
+    expect(source.hasActiveFade()).toBe(false);
+});
+
+test('SymbolBucket#takePlacementStateFrom matches variants by key, skipping the ones the source lacks', () => {
+    const source = withTextVariants(laidOutBucket(), [0, 0], [0, 2]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 1}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(laidOutBucket(), [0, 0], [1, 2]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([0, 1]);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([1, 42]);
+});
+
+// A bucket of a single symbol with two placed texts, as a multi-line label is laid out once per justification
+function twoTextBucket(): SymbolBucket {
+    const bucket = laidOutBucket({'text-variable-anchor': ['left', 'right'], 'text-field': 'abc\nde', 'text-justify': 'auto'});
+    expect(bucket.text.placedSymbolArray.length).toBeGreaterThanOrEqual(2);
+    return bucket;
+}
+
+test('SymbolBucket#takePlacementStateFrom moves the fade-out of a shared part to the variant that showed it last', () => {
+    const source = withTextVariants(twoTextBucket(), [0, 0]);
+    showThenSwitchVariant(source);
+    source.hideSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 1}, 1100, 300);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.text.fade.visible[0], target.text.fade.running[0]]).toEqual([0, 0]);
+    expect([target.text.fade.visible[1], target.text.fade.refTime[1], target.text.fade.running[1]]).toEqual([0, 1100, 1]);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves a shared visible part to the visible variant only', () => {
+    const source = withTextVariants(twoTextBucket(), [0, 0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 1}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([0, 1]);
+    expect([target.text.fade.visible[0], target.text.fade.running[0]]).toEqual([0, 0]);
+    expect([target.text.fade.visible[1], target.text.fade.refTime[1]]).toEqual([1, 42]);
+});
+
+test('SymbolBucket#takePlacementStateFrom gives a part shared in the target the state of the visible variant', () => {
+    const source = withTextVariants(twoTextBucket(), [0, 1]);
+    showThenSwitchVariant(source);
+
+    const target = withTextVariants(twoTextBucket(), [0, 0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([0, 1]);
+    expect(target.text.fade.visible[0]).toEqual(1);
+    expect(target.text.fade.runningCount).toEqual(1);
+    expect(source.hasActiveFade()).toBe(false);
+});
+
+test('SymbolBucket#takePlacementStateFrom fades in a part of the visible variant the source copy lacks', () => {
+    const source = withTextVariants(laidOutBucket(), [-1]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(laidOutBucket(), [0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    // The variant has no other part to fade in along with, so it shows at once
+    expect(target.variantVisible[0]).toEqual(1);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0], target.text.fade.running[0]]).toEqual([1, 0, 1]);
+    expect(target.text.fade.runningCount).toEqual(1);
+});
+
+test('SymbolBucket#takePlacementStateFrom fades in a part the source copy lacks along with the variant\'s other part', () => {
+    const source = withTextVariants(laidOutBucket(), [-1], [0], [0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, 300);
+
+    const target = withTextVariants(laidOutBucket(), [0], [0], [0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.icon.fade.visible[0], target.icon.fade.refTime[0]]).toEqual([1, 42]);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([1, 42]);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves the fade-out of a shared part to the variant that showed it last at the same time', () => {
+    // Variants shown in the same placement run, as with a mocked clock
+    const source = withTextVariants(twoTextBucket(), [0, 0]);
+    const symbolId = generatedSymbolId(source.bucketInstanceId, 0);
+    source.showSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+    source.hideSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+    source.showSymbolVariant({symbolId, variantIdx: 1}, 1000, 300);
+    source.hideSymbolVariant({symbolId, variantIdx: 1}, 1000, 300);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    // Variant 1 showed the part last, and its part here is 1
+    expect([target.text.fade.visible[0], target.text.fade.running[0]]).toEqual([0, 0]);
+    expect([target.text.fade.visible[1], target.text.fade.running[1]]).toEqual([0, 1]);
+});
+
+test('SymbolBucket keeps the symbol visible while one of its variants is', () => {
+    const bucket = withTextVariants(laidOutBucket(), [0, 0]);
+    showThenSwitchVariant(bucket);
+    expect(bucket.symbolVisible[0]).toEqual(1);
+
+    bucket.hideSymbolVariant({symbolId: generatedSymbolId(bucket.bucketInstanceId, 0), variantIdx: 1}, 1100, 300);
+    expect(bucket.symbolVisible[0]).toEqual(0);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves the fade of an icon shared by all variants when no variant key matches', () => {
+    const source = withTextVariants(laidOutBucket(), [0], [0], [0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(laidOutBucket(), [0], [1], [0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.icon.fade.visible[0], target.icon.fade.refTime[0]]).toEqual([1, 42]);
+    expect([target.symbolVisible[0], target.variantVisible[0], target.text.fade.visible[0]]).toEqual([1, 0, 0]);
+    expect([source.symbolVisible[0], source.icon.fade.visible[0]]).toEqual([0, 0]);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves the fade of a shared icon when the visible variant has no match', () => {
+    // Variant 1 is visible, variant 0 fades out its text
+    const source = withTextVariants(twoTextBucket(), [0, 1], [0, 1], [0, 0]);
+    showThenSwitchVariant(source);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1], [0, 2], [0, 0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([0, 0]);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([0, 1000]);
+    expect([target.icon.fade.visible[0], target.icon.fade.refTime[0]]).toEqual([1, 1000 - 300]);
+    expect(target.symbolVisible[0]).toEqual(1);
+});
+
+test('SymbolBucket#takePlacementStateFrom leaves both symbols as is when no variant key matches and the icon depends on the variant', () => {
+    // Variant 0 fades out its text and icon
+    const source = withTextVariants(twoTextBucket(), [0, 1], [0, 1], [0, 1]);
+    const symbolId = generatedSymbolId(source.bucketInstanceId, 0);
+    source.showSymbolVariant({symbolId, variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+    source.hideSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1], [2, 3], [0, 1]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(false);
+
+    expect([target.icon.fade.visible[0], target.icon.fade.running[0]]).toEqual([0, 0]);
+    expect([source.icon.fade.visible[0], source.icon.fade.refTime[0], source.icon.fade.running[0]]).toEqual([0, 1000, 1]);
+});
+
+// Runs placement of the bucket's single symbol at `timestamp`, as a copy visible with none of its
+// variants, which shows a text it took from another copy. Returns the priority it fed placement.
+function placeVisibleSymbolWithoutVisibleVariant(holdingForFade: boolean) {
+    const {bucket, tile, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio} = setUpForChildCoverageTest();
+    tile.holdingForFade = () => holdingForFade;
+    bucket.ensurePlacementState();
+    bucket.symbolVisible[0] = 1;
+    bucket.text.fade.visible[0] = 1;
+
+    const globalPlacement = new GlobalPlacement();
+    const startVariantSpy = vi.spyOn(globalPlacement, 'startSymbolVariantProcessing');
+    globalPlacement.startPlacement(1000, 100, 100);
+    globalPlacement.startSymbolSourceProcessing(bucket);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, 300);
+    globalPlacement.finishSourceProcessing();
+    globalPlacement.finishPlacementRun(300);
+
+    return {bucket, priority: startVariantSpy.mock.calls[0][1]};
+}
+
+test('SymbolBucket#addToPlacement feeds a symbol visible with none of its variants as visible', () => {
+    const {priority} = placeVisibleSymbolWithoutVisibleVariant(true);
+    expect(priority.symbolVariantVisibility).toEqual(SymbolVariantVisibility.SYMBOL_VISIBLE_VARIANT_INVISIBLE);
+});
+
+test('SymbolBucket#addToPlacement fades out a symbol visible with none of its variants if placement shows none', () => {
+    const {bucket} = placeVisibleSymbolWithoutVisibleVariant(true);
+    expect(bucket.symbolVisible[0]).toEqual(0);
+    expect([bucket.text.fade.visible[0], bucket.text.fade.refTime[0], bucket.text.fade.running[0]]).toEqual([0, 1000, 1]);
+});
+
+test('SymbolBucket#addToPlacement keeps a symbol visible with none of its variants fully visible if placement shows one', () => {
+    const {bucket} = placeVisibleSymbolWithoutVisibleVariant(false);
+    expect([bucket.symbolVisible[0], bucket.variantVisible[0]]).toEqual([1, 1]);
+    // A fade-in referenced a full fade duration back is fully visible at once
+    expect([bucket.text.fade.visible[0], bucket.text.fade.refTime[0]]).toEqual([1, 1000 - 300]);
 });
 
 test('SymbolBucket integer overflow', () => {

@@ -503,6 +503,7 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
             showCollisionBoxes: this.map.showCollisionBoxes,
             showElevationIdDebug: this.map.painter ? this.map.painter._debugParams.showElevationIdDebug : false,
             promoteId: this.promoteId,
+            globalPlacement: this.map._placementAlgorithm === 'global',
             brightness: this.map.style ? (this.map.style.getBrightness() || 0.0) : 0.0,
             extraShadowCaster: tile.isExtraShadowCaster!,
             scaleFactor: this.map.getScaleFactor(),

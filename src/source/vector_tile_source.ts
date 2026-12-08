@@ -422,6 +422,7 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
             promoteId: this.promoteId,
             // Only global placement matches symbols across tiles by stable id
             stableIdField: this.map._placementAlgorithm === 'global' ? this._stableIdField : null,
+            globalPlacement: this.map._placementAlgorithm === 'global',
             renderSourceType: tile.renderSourceType,
             frcCoverage: (() => {
                 const painter = this.map.painter;
