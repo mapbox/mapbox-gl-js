@@ -18,6 +18,7 @@ export type LineUniformsType = {
     ['u_device_pixel_ratio']: Uniform1f;
     ['u_width_scale']: Uniform1f;
     ['u_floor_width_scale']: Uniform1f;
+    ['u_z_offset']: Uniform1f;
     ['u_units_to_pixels']: Uniform2f;
     ['u_has_dash']: Uniform1i;
     ['u_has_border']: Uniform1i;
@@ -35,6 +36,7 @@ export type LineUniformsType = {
     ['u_zbias_factor']: Uniform1f;
     ['u_road_view_depth_bias']: Uniform1f;
     ['u_tile_to_meter']: Uniform1f;
+    ['u_is_offset_elevated']: Uniform1i;
     ['u_ground_shadow_factor']: Uniform3f;
     ['u_opacity_multiplier']: Uniform1f;
     ['u_lpp_color']: Uniform4f;
@@ -58,6 +60,7 @@ export type LinePatternUniformsType = {
     ['u_device_pixel_ratio']: Uniform1f;
     ['u_width_scale']: Uniform1f;
     ['u_floor_width_scale']: Uniform1f;
+    ['u_z_offset']: Uniform1f;
     ['u_units_to_pixels']: Uniform2f;
     ['u_image']: Uniform1i;
     ['u_tile_units_to_pixels']: Uniform1f;
@@ -81,6 +84,7 @@ const lineUniforms = (context: Context): LineUniformsType => ({
     'u_device_pixel_ratio': new Uniform1f(context),
     'u_width_scale': new Uniform1f(context),
     'u_floor_width_scale': new Uniform1f(context),
+    'u_z_offset': new Uniform1f(context),
     'u_units_to_pixels': new Uniform2f(context),
     'u_dash_image': new Uniform1i(context),
     'u_has_dash': new Uniform1i(context),
@@ -98,6 +102,7 @@ const lineUniforms = (context: Context): LineUniformsType => ({
     'u_zbias_factor': new Uniform1f(context),
     'u_road_view_depth_bias': new Uniform1f(context),
     'u_tile_to_meter': new Uniform1f(context),
+    'u_is_offset_elevated': new Uniform1i(context),
     'u_ground_shadow_factor': new Uniform3f(context),
     'u_opacity_multiplier': new Uniform1f(context),
     'u_lpp_color': new Uniform4f(context),
@@ -121,6 +126,7 @@ const linePatternUniforms = (context: Context): LinePatternUniformsType => ({
     'u_device_pixel_ratio': new Uniform1f(context),
     'u_width_scale': new Uniform1f(context),
     'u_floor_width_scale': new Uniform1f(context),
+    'u_z_offset': new Uniform1f(context),
     'u_image': new Uniform1i(context),
     'u_units_to_pixels': new Uniform2f(context),
     'u_tile_units_to_pixels': new Uniform1f(context),
@@ -135,6 +141,12 @@ const linePatternUniforms = (context: Context): LinePatternUniformsType => ({
     'u_pattern_transition': new Uniform1f(context),
     'u_opacity_multiplier': new Uniform1f(context),
 });
+
+// Increase zbias factor for low pitch values based on the zoom level. Lower zoom level increases the zbias factor.
+// The values were found experimentally, to make an elevated line look good over a terrain with high elevation differences.
+function calculateZBiasFactor(transform: Transform): number {
+    return transform.pitch < 15.0 ? lerp(0.07, 0.7, clamp((14.0 - transform.zoom) / (14.0 - 9.0), 0.0, 1.0)) : 0.07;
+}
 
 const lineUniformValues = (
     painter: Painter,
@@ -152,15 +164,13 @@ const lineUniformValues = (
     const pixelsToTileUnits = transform.calculatePixelsToTileUnitsMatrix(tile);
     const ignoreLut = layer.paint.get('line-trim-color-use-theme').constantOr("default") === 'none';
 
-    // Increase zbias factor for low pitch values based on the zoom level. Lower zoom level increases the zbias factor.
-    // The values were found experimentally, to make an elevated line look good over a terrain with high elevation differences.
-    const zbiasFactor = transform.pitch < 15.0 ? lerp(0.07, 0.7, clamp((14.0 - transform.zoom) / (14.0 - 9.0), 0.0, 1.0)) : 0.07;
     return {
         'u_matrix': calculateMatrix(painter, tile, layer, matrix!),
         'u_pixels_to_tile_units': pixelsToTileUnits,
         'u_device_pixel_ratio': pixelRatio,
         'u_width_scale': widthScale,
         'u_floor_width_scale': floorWidthScale,
+        'u_z_offset': 0,
         'u_units_to_pixels': [
             1 / transform.pixelsToGLUnits[0],
             1 / transform.pixelsToGLUnits[1]
@@ -178,9 +188,10 @@ const lineUniformValues = (
         'u_trim_fade_range': layer.paint.get('line-trim-fade-range'),
         'u_trim_gradient_mix_range': [1.0, 1.0],
         'u_trim_color': layer.paint.get('line-trim-color').toPremultipliedRenderColor(ignoreLut ? null : layer.lut).toArray01(),
-        'u_zbias_factor': zbiasFactor,
+        'u_zbias_factor': calculateZBiasFactor(transform),
         'u_road_view_depth_bias': 0,
         'u_tile_to_meter': tileToMeter(tile.tileID.canonical, 0.0),
+        'u_is_offset_elevated': 1,
         'u_ground_shadow_factor': groundShadowFactor,
         'u_opacity_multiplier': 1,
         // u_lpp_* defaults below are overwritten per-draw in draw_line.ts; they only need to be
@@ -213,11 +224,8 @@ const linePatternUniformValues = (
     transition: number,
 ): UniformValues<LinePatternUniformsType> => {
     const transform = painter.transform;
-    const zbiasFactor = transform.pitch < 15.0 ? lerp(0.07, 0.7, clamp((14.0 - transform.zoom) / (14.0 - 9.0), 0.0, 1.0)) : 0.07;
     const ignoreLut = layer.paint.get('line-trim-color-use-theme').constantOr("default") === 'none';
 
-    // Increase zbias factor for low pitch values based on the zoom level. Lower zoom level increases the zbias factor.
-    // The values were found experimentally, to make an elevated line look good over a terrain with high elevation differences.
     return {
         'u_matrix': calculateMatrix(painter, tile, layer, matrix!),
         'u_texsize': (tile.imageAtlasTexture ? tile.imageAtlasTexture.size : [0, 0])!,
@@ -226,6 +234,7 @@ const linePatternUniformValues = (
         'u_device_pixel_ratio': pixelRatio,
         'u_width_scale': widthScale,
         'u_floor_width_scale': floorWidthScale,
+        'u_z_offset': 0,
         'u_image': 0,
         'u_tile_units_to_pixels': calculateTileRatio(tile, transform),
         'u_units_to_pixels': [
@@ -237,7 +246,7 @@ const linePatternUniformValues = (
         'u_trim_fade_range': layer.paint.get('line-trim-fade-range'),
         'u_trim_gradient_mix_range': [1.0, 1.0],
         'u_trim_color': layer.paint.get('line-trim-color').toPremultipliedRenderColor(ignoreLut ? null : layer.lut).toArray01(),
-        'u_zbias_factor': zbiasFactor,
+        'u_zbias_factor': calculateZBiasFactor(transform),
         'u_tile_to_meter': tileToMeter(tile.tileID.canonical, 0.0),
         'u_ground_shadow_factor': groundShadowFactor,
         'u_pattern_transition': transition,

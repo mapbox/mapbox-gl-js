@@ -42,6 +42,8 @@ uniform mat2 u_pixels_to_tile_units;
 uniform float u_device_pixel_ratio;
 uniform float u_width_scale;
 uniform float u_floor_width_scale;
+// Zero when line-z-offset is passed per-vertex; holds constant/zoom-only z-offset on gl-native.
+uniform float u_z_offset;
 
 #ifdef ELEVATED
 uniform lowp float u_zbias_factor;
@@ -104,9 +106,9 @@ void main() {
     #pragma mapbox: initialize mediump float pixel_ratio
     #pragma mapbox: initialize lowp float emissive_strength
 
-    float a_z_offset;
+    float a_z_offset = u_z_offset;
 #if defined(ELEVATED) || defined(ELEVATED_ROADS)
-    a_z_offset = a_z_offset_width.x;
+    a_z_offset += a_z_offset_width.x;
 #endif
 
     // the distance over which the line edge fades out.
@@ -158,10 +160,14 @@ void main() {
 #ifdef ELEVATED
     vec2 offsetTile = offset2 * u_pixels_to_tile_units;
     vec2 offset_pos = pos + offsetTile;
+    float exaggeration = 0.0;
+#ifdef TERRAIN
+    exaggeration = u_exaggeration;
+#endif
     float ele = 0.0;
     float scaled_z_offset = a_z_offset;
 #ifdef ELEVATION_GROUND_SCALE
-    scaled_z_offset = a_z_offset * mix(1.0, u_exaggeration, a_elevation_ground_scale);
+    scaled_z_offset = a_z_offset * mix(1.0, exaggeration, a_elevation_ground_scale);
 #endif
 #ifdef CROSS_SLOPE_VERTICAL
     // Vertical line
@@ -190,7 +196,7 @@ void main() {
 #endif // CROSS_SLOPE_VERTICAL
     gl_Position = u_matrix * vec4(offset_pos, ele, 1.0) + projected_extrude;
     float z = clamp(gl_Position.z / gl_Position.w, 0.5, 1.0);
-    float zbias = max(0.00005, (pow(z, 0.8) - z) * u_zbias_factor * u_exaggeration);
+    float zbias = max(0.00005, (pow(z, 0.8) - z) * u_zbias_factor * exaggeration);
     gl_Position.z -= (gl_Position.w * zbias);
     gl_Position = mix(gl_Position, AWAY, hidden);
 #else // ELEVATED

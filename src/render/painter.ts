@@ -297,7 +297,6 @@ class Painter {
     debugOverlayCanvas!: HTMLCanvasElement;
     _terrain: ITerrainRenderer | null | undefined;
     _terrainRendererRetryPending!: boolean;
-    _forceTerrainMode!: boolean;
     globeSharedBuffers: GlobeSharedBuffers | null | undefined;
     _backgroundTiles: Record<number, Tile>;
     _atmosphere: Atmosphere | null | undefined;
@@ -554,23 +553,9 @@ class Painter {
     }
 
     get terrain(): ITerrainRenderer | null | undefined {
-        return (this.transform._terrainEnabled() && this._terrain && this._terrain.enabled) || this._forceTerrainMode ?
+        return (this.transform._terrainEnabled() && this._terrain && this._terrain.enabled) ?
             this._terrain :
             null;
-    }
-
-    get forceTerrainMode(): boolean {
-        return this._forceTerrainMode;
-    }
-
-    set forceTerrainMode(value: boolean) {
-        if (value && !this._terrain) {
-            this._terrain = createTerrainRenderer(this, this.style);
-            if (!this._terrain) {
-                console.warn('forceTerrainMode: Lite module not loaded yet, terrain renderer unavailable');
-            }
-        }
-        this._forceTerrainMode = value;
     }
 
     get shadowRenderer(): ShadowRenderer | null | undefined {
@@ -1866,7 +1851,7 @@ class Painter {
 
     terrainRenderModeElevated(): boolean {
         // Whether elevation sampling should be enabled in the vertex shader.
-        return (this.style && this.style.hasTerrain() && !!this.terrain && !this.terrain.renderingToTexture) || this.forceTerrainMode;
+        return this.style && this.style.hasTerrain() && !!this.terrain && !this.terrain.renderingToTexture;
     }
 
     linearFloatFilteringSupported(): boolean {

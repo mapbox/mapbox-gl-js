@@ -264,7 +264,7 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
                 defines.push('LINE_PATTERN_TRANSITION');
             }
 
-            if (bucket.elevationGroundScaleVertexBuffer) {
+            if (elevated && !renderElevatedRoads && bucket.elevationGroundScaleVertexBuffer) {
                 defines.push('ELEVATION_GROUND_SCALE');
             }
 
@@ -465,8 +465,7 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
                 programConfiguration.updatePaintBuffers();
             }
 
-            if (elevated && !renderElevatedRoads) {
-                assert(painter.terrain);
+            if (elevated && !renderElevatedRoads && painter.terrain) {
                 painter.terrain.setupElevationDraw(tile, program);
             }
             painter.uploadCommonUniforms(context, program, coord.toUnwrapped());
@@ -617,16 +616,9 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
 
         // No need for tile clipping, a single pass only even for transparent lines.
         const stencilMode3D = useStencilMaskRenderPass ? painter.stencilModeFor3D() : StencilMode.disabled;
-        if (elevationReference !== 'hd-road-markup') {
-            painter.forceTerrainMode = true;
-        }
         renderTiles(coords, definesValues, depthMode, stencilMode3D, true, true);
         if (useStencilMaskRenderPass) {
             renderTiles(coords, definesValues, depthMode, stencilMode3D, true, false);
-        }
-        // It is important that this precedes resetStencilClippingMasks as in gl-js we don't clear stencil for terrain.
-        if (elevationReference !== 'hd-road-markup') {
-            painter.forceTerrainMode = false;
         }
     }
 

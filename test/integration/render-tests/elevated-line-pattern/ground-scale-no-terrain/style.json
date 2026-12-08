@@ -1,0 +1,117 @@
+{
+  "description": "Checks flat and offset-elevated line-pattern layers with constant and data-driven line-elevation-ground-scale against a 3D fill-extrusion without terrain.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0005},
+        {"platform-tag-contains": "native", "threshold": 0.003}
+      ]
+    }
+  },
+  "zoom": 17,
+  "pitch": 60,
+  "sprite": "local://sprites/standard",
+  "sources": {
+    "scene": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {"kind": "extrusion"},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-0.00028, -0.00005],
+                  [-0.00028, 0.00005],
+                  [0.00028, 0.00005],
+                  [0.00028, -0.00005],
+                  [-0.00028, -0.00005]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {"kind": "flat"},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [-0.00018, -0.00035],
+                [-0.00018, 0.00028]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {"kind": "elevated-default"},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [0, -0.00035],
+                [0, 0.00028]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {"kind": "elevated-scaled", "scale": 1},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [0.00018, -0.00035],
+                [0.00018, 0.00028]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "#ffffff"}
+    },
+    {
+      "id": "flat",
+      "type": "line",
+      "source": "scene",
+      "filter": ["==", ["get", "kind"], "flat"],
+      "paint": {"line-pattern": "information", "line-width": 14}
+    },
+    {
+      "id": "wall",
+      "type": "fill-extrusion",
+      "source": "scene",
+      "filter": ["==", ["get", "kind"], "extrusion"],
+      "paint": {"fill-extrusion-color": "#777777", "fill-extrusion-height": 18}
+    },
+    {
+      "id": "elevated-unscaled",
+      "type": "line",
+      "source": "scene",
+      "filter": ["==", ["get", "kind"], "elevated-default"],
+      "layout": {"line-z-offset": 26},
+      "paint": {"line-pattern": "information", "line-width": 14}
+    },
+    {
+      "id": "elevated-scaled",
+      "type": "line",
+      "source": "scene",
+      "filter": ["==", ["get", "kind"], "elevated-scaled"],
+      "layout": {
+        "line-elevation-reference": "sea",
+        "line-z-offset": 26,
+        "line-elevation-ground-scale": ["get", "scale"]
+      },
+      "paint": {"line-pattern": "information", "line-width": 14}
+    }
+  ]
+}

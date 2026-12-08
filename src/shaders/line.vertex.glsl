@@ -62,6 +62,8 @@ uniform highp float u_road_view_depth_bias;
 #ifdef ELEVATED
 uniform lowp float u_zbias_factor;
 uniform lowp float u_tile_to_meter;
+// OpenGL shares one ELEVATED program across flat (false) and offset-elevated (true) draws.
+uniform bool u_is_offset_elevated;
 
 float sample_elevation(vec2 apos) {
 #ifdef ELEVATION_REFERENCE_SEA
@@ -284,6 +286,13 @@ void main() {
     v_border_width = border_width;
     v_emissive_strength = emissive_strength;
 
+    // Metal turns ELEVATED into a function constant, so keep runtime branches balanced instead of
+    // opening an if-block inside one #if and closing it in another.
+    bool is_offset_elevated = false;
+#if defined(ELEVATED) && !defined(ELEVATED_ROADS)
+    is_offset_elevated = u_is_offset_elevated;
+#endif
+
     float a_z_offset = u_z_offset;
 #if defined(ELEVATED) || defined(ELEVATED_ROADS)
     a_z_offset += a_z_offset_width.x;
@@ -379,134 +388,136 @@ void main() {
     vec4 projected_extrude = u_matrix * vec4(extrude, 0.0, 0.0);
     vec2 projected_extrude_xy = projected_extrude.xy;
 
+    v_tile_pos = pos + offset2 * u_pixels_to_tile_units;
 #ifdef ELEVATED_ROADS
     v_road_z_offset = a_z_offset;
-    v_tile_pos = pos + offset2 * u_pixels_to_tile_units;
     gl_Position = u_matrix * vec4(v_tile_pos, a_z_offset, 1.0);
-#else
+#else // ELEVATED_ROADS
 #ifdef ELEVATED
-    vec2 offsetTile = offset2 * u_pixels_to_tile_units;
-    vec2 offset_pos = pos + offsetTile;
-    float ele = 0.0;
-    float scaled_z_offset = a_z_offset;
+    if (is_offset_elevated) {
+        float exaggeration = 0.0;
+#ifdef TERRAIN
+        exaggeration = u_exaggeration;
+#endif
+        float ele = 0.0;
+        float scaled_z_offset = a_z_offset;
 #ifdef ELEVATION_GROUND_SCALE
-    scaled_z_offset = a_z_offset * mix(1.0, u_exaggeration, a_elevation_ground_scale);
+        scaled_z_offset = a_z_offset * mix(1.0, exaggeration, a_elevation_ground_scale);
 #endif
 #ifdef CROSS_SLOPE_VERTICAL
-    // Vertical line
-    // The least significant bit of a_pos_normal.y hold 1 if it's on top, 0 for bottom
-    float top = pos_normal.y - 2.0 * floor(pos_normal.y * 0.5);
-    float line_height = 2.0 * u_tile_to_meter * outset * top * u_pixels_to_tile_units[1][1] + scaled_z_offset;
-    ele = sample_elevation(offset_pos) + line_height;
-    // Ignore projected extrude for vertical lines
-    projected_extrude = vec4(0);
+        // Vertical line
+        // The least significant bit of a_pos_normal.y hold 1 if it's on top, 0 for bottom
+        float top = pos_normal.y - 2.0 * floor(pos_normal.y * 0.5);
+        float line_height = 2.0 * u_tile_to_meter * outset * top * u_pixels_to_tile_units[1][1] + scaled_z_offset;
+        ele = sample_elevation(v_tile_pos) + line_height;
+        // Ignore projected extrude for vertical lines
+        projected_extrude = vec4(0);
 #else // CROSS_SLOPE_VERTICAL
 #ifdef CROSS_SLOPE_HORIZONTAL
-    // Horizontal line
-    float ele0 = sample_elevation(offset_pos);
-    float ele1 = max(sample_elevation(offset_pos + extrude), sample_elevation(offset_pos + extrude / 2.0));
-    float ele2 = max(sample_elevation(offset_pos - extrude), sample_elevation(offset_pos - extrude / 2.0));
-    float ele_max = max(ele0, max(ele1, ele2));
-    ele = ele_max + scaled_z_offset;
+        // Horizontal line
+        float ele0 = sample_elevation(v_tile_pos);
+        float ele1 = max(sample_elevation(v_tile_pos + extrude), sample_elevation(v_tile_pos + extrude / 2.0));
+        float ele2 = max(sample_elevation(v_tile_pos - extrude), sample_elevation(v_tile_pos - extrude / 2.0));
+        float ele_max = max(ele0, max(ele1, ele2));
+        ele = ele_max + scaled_z_offset;
 #else // CROSS_SLOPE_HORIZONTAL
-    // Line follows terrain slope
-    float ele0 = sample_elevation(offset_pos);
-    float ele1 = max(sample_elevation(offset_pos + extrude), sample_elevation(offset_pos + extrude / 2.0));
-    float ele2 = max(sample_elevation(offset_pos - extrude), sample_elevation(offset_pos - extrude / 2.0));
-    float ele_max = max(ele0, 0.5 * (ele1 + ele2));
-    ele = ele_max - ele0 + ele1 + scaled_z_offset;
+        // Line follows terrain slope
+        float ele0 = sample_elevation(v_tile_pos);
+        float ele1 = max(sample_elevation(v_tile_pos + extrude), sample_elevation(v_tile_pos + extrude / 2.0));
+        float ele2 = max(sample_elevation(v_tile_pos - extrude), sample_elevation(v_tile_pos - extrude / 2.0));
+        float ele_max = max(ele0, 0.5 * (ele1 + ele2));
+        ele = ele_max - ele0 + ele1 + scaled_z_offset;
 #endif // CROSS_SLOPE_HORIZONTAL
 #endif // CROSS_SLOPE_VERTICAL
-    v_tile_pos = offset_pos;
-    gl_Position = u_matrix * vec4(v_tile_pos, ele, 1.0) + projected_extrude;
-    float z = clamp(gl_Position.z / gl_Position.w, 0.5, 1.0);
-    float zbias = max(0.00005, (pow(z, 0.8) - z) * u_zbias_factor * u_exaggeration);
-    gl_Position.z -= (gl_Position.w * zbias);
-    gl_Position = mix(gl_Position, AWAY, hidden);
+        gl_Position = u_matrix * vec4(v_tile_pos, ele, 1.0) + projected_extrude;
+        float z = clamp(gl_Position.z / gl_Position.w, 0.5, 1.0);
+        float zbias = max(0.00005, (pow(z, 0.8) - z) * u_zbias_factor * exaggeration);
+        gl_Position.z -= (gl_Position.w * zbias);
+        gl_Position = mix(gl_Position, AWAY, hidden);
+    } else {
+        gl_Position = u_matrix * vec4(v_tile_pos, 0.0, 1.0);
+    }
 #else // ELEVATED
-    v_tile_pos = pos + offset2 * u_pixels_to_tile_units;
     gl_Position = u_matrix * vec4(v_tile_pos, 0.0, 1.0);
 #endif // ELEVATED
 #endif // ELEVATED_ROADS
 
-#ifndef ELEVATED
+    if (!is_offset_elevated) {
 #ifndef VARIABLE_LINE_WIDTH
 #ifndef RENDER_TO_TEXTURE
-    // Scale up sub-pixel extrusions of inner line width to ensure minimum half-pixel visibility.
-    // Only apply when line width >= 1px — lines intentionally styled < 1px should not be diluted.
-    float base_w = gl_Position.w;
-    vec2 screen_width = abs(projected_extrude.xy / base_w * u_units_to_pixels);
-    float max_extrude_component = max(screen_width.x, screen_width.y);
-    if (width >= 1.0 && base_w > 0.0 && max_extrude_component > 0.0001) {
-        float min_pixel = 1.05; // u_units_to_pixels is [2 / width, 2 / height], not using half pixel for halfwidth here
-        if (max_extrude_component < min_pixel) {
-            vec2 abs_pos = abs(gl_Position.xy);
-            float is_out = max(abs_pos.x, abs_pos.y) / base_w;
-            // smoothly disable dilute for a very long lines outside viewport (2.5 -> 4.5)
-            // bump width here and reduce opacity in fragment shader by dilute_scale factor
-            dilute_scale = mix(max_extrude_component / min_pixel, 1.0, smoothstep(2.5, 4.5, is_out));
-            // Scaling z/w too tears the quad at high pitch.
-            projected_extrude.xy /= dilute_scale;
-            projected_extrude_xy = projected_extrude.xy;
-        }
-        else if (gapwidth > 0.0) {
-            // For case layers (line-gap-width > 0), the visible border is just halfwidth
-            // on each side. The overall extrusion is wide due to the gap, but the visible
-            // portion can still be sub-pixel and needs dilution to reduce aliasing.
-            float visible_ratio = (halfwidth + ANTIALIASING) / outset;
-            vec2 visible_screen_width = screen_width * visible_ratio;
-            float max_visible_component = max(visible_screen_width.x, visible_screen_width.y);
-            dilute_scale = min(1.0, max_visible_component / min_pixel);
-            if (!u_has_border) {
-            // Must match the coverage filter condition in the fragment shader.
-            if (u_has_dash && blur < 0.01 && halfwidth >= ANTIALIASING) {
-                dilute_scale = 1.0;
+        // Scale up sub-pixel extrusions of inner line width to ensure minimum half-pixel visibility.
+        // Only apply when line width >= 1px — lines intentionally styled < 1px should not be diluted.
+        float base_w = gl_Position.w;
+        vec2 screen_width = abs(projected_extrude.xy / base_w * u_units_to_pixels);
+        float max_extrude_component = max(screen_width.x, screen_width.y);
+        if (width >= 1.0 && base_w > 0.0 && max_extrude_component > 0.0001) {
+            float min_pixel = 1.05; // u_units_to_pixels is [2 / width, 2 / height], not using half pixel for halfwidth here
+            if (max_extrude_component < min_pixel) {
+                vec2 abs_pos = abs(gl_Position.xy);
+                float is_out = max(abs_pos.x, abs_pos.y) / base_w;
+                // smoothly disable dilute for a very long lines outside viewport (2.5 -> 4.5)
+                // bump width here and reduce opacity in fragment shader by dilute_scale factor
+                dilute_scale = mix(max_extrude_component / min_pixel, 1.0, smoothstep(2.5, 4.5, is_out));
+                // Scaling z/w too tears the quad at high pitch.
+                projected_extrude.xy /= dilute_scale;
+                projected_extrude_xy = projected_extrude.xy;
             }
+            else if (gapwidth > 0.0) {
+                // For case layers (line-gap-width > 0), the visible border is just halfwidth
+                // on each side. The overall extrusion is wide due to the gap, but the visible
+                // portion can still be sub-pixel and needs dilution to reduce aliasing.
+                float visible_ratio = (halfwidth + ANTIALIASING) / outset;
+                vec2 visible_screen_width = screen_width * visible_ratio;
+                float max_visible_component = max(visible_screen_width.x, visible_screen_width.y);
+                dilute_scale = min(1.0, max_visible_component / min_pixel);
+                if (!u_has_border) {
+                // Must match the coverage filter condition in the fragment shader.
+                if (u_has_dash && blur < 0.01 && halfwidth >= ANTIALIASING) {
+                    dilute_scale = 1.0;
+                }
+                }
+            }
+            else
+            {
+                if (u_has_border) {
+                    // if line is wide enough, reduce opacity of thin borders only - no change of border width
+                    float border_ratio = (border_width * u_width_scale + ANTIALIASING) / outset;
+                    screen_width *= border_ratio;
+                    float max_border_component = max(screen_width.x, screen_width.y);
+                    dilute_border_scale = min(1.0, max_border_component / min_pixel);
+                }
             }
         }
-        else
-        {
-            if (u_has_border) {
-                // if line is wide enough, reduce opacity of thin borders only - no change of border width
-                float border_ratio = (border_width * u_width_scale + ANTIALIASING) / outset;
-                screen_width *= border_ratio;
-                float max_border_component = max(screen_width.x, screen_width.y);
-                dilute_border_scale = min(1.0, max_border_component / min_pixel);
-            }
-        }
-    }
 #endif
 #endif
 #ifdef VARIABLE_LINE_WIDTH
 #ifndef RENDER_TO_TEXTURE
-    vec2 ndc = gl_Position.xy / gl_Position.w;
-    vec4 projected_tangent = u_matrix * vec4(extrude.y, -extrude.x, 0.0, 0.0);
-    vec2 screen_extrude = (projected_extrude.xy - ndc * projected_extrude.w) * u_units_to_pixels;
-    vec2 screen_tangent = (projected_tangent.xy - ndc * projected_tangent.w) * u_units_to_pixels;
-    float thickness = abs(screen_extrude.x * screen_tangent.y - screen_extrude.y * screen_tangent.x) / max(length(screen_tangent), 1e-6);
-    float thickness_px = max(thickness, 0.2 * length(screen_extrude)) / gl_Position.w * u_device_pixel_ratio;
-    float headroom_scale = gl_Position.w > 0.0 ? 1.0 + (1.0 - smoothstep(2.0, 4.0, thickness_px)) / max(thickness_px, 0.0001) : 1.0;
-    projected_extrude *= headroom_scale;
-    extrude *= headroom_scale;
-    v_distance *= headroom_scale;
+        vec2 ndc = gl_Position.xy / gl_Position.w;
+        vec4 projected_tangent = u_matrix * vec4(extrude.y, -extrude.x, 0.0, 0.0);
+        vec2 screen_extrude = (projected_extrude.xy - ndc * projected_extrude.w) * u_units_to_pixels;
+        vec2 screen_tangent = (projected_tangent.xy - ndc * projected_tangent.w) * u_units_to_pixels;
+        float thickness = abs(screen_extrude.x * screen_tangent.y - screen_extrude.y * screen_tangent.x) / max(length(screen_tangent), 1e-6);
+        float thickness_px = max(thickness, 0.2 * length(screen_extrude)) / gl_Position.w * u_device_pixel_ratio;
+        float headroom_scale = gl_Position.w > 0.0 ? 1.0 + (1.0 - smoothstep(2.0, 4.0, thickness_px)) / max(thickness_px, 0.0001) : 1.0;
+        projected_extrude *= headroom_scale;
+        extrude *= headroom_scale;
+        v_distance *= headroom_scale;
 #endif
 #endif
-    v_tile_pos = (v_tile_pos + extrude) / EXTENT;
+        v_tile_pos = (v_tile_pos + extrude) / EXTENT;
 #ifdef ELEVATED_ROADS
-    gl_Position = gl_Position + projected_extrude;
+        gl_Position = gl_Position + projected_extrude;
 #ifdef VARIABLE_LINE_WIDTH
-#ifndef ELEVATED
-    // Depth-only pull toward camera (xy/w unchanged — no world-Z float). Must be the same clip z on
-    // every vertex: a per-vertex view-space pull is huge near the camera, and interpolation spreads it
-    // along long triangles. Ramped to 0 below -0.5 m so the tunnel seethrough comparison is unshifted
-    // (same range as the cutout route lift).
-    gl_Position.z -= u_road_view_depth_bias * smoothstep(-0.5, 0.0, a_z_offset);
-#endif // ELEVATED
+        // Depth-only pull toward camera (xy/w unchanged — no world-Z float). Must be the same clip z on
+        // every vertex: a per-vertex view-space pull is huge near the camera, and interpolation spreads it
+        // along long triangles. Ramped to 0 below -0.5 m so the tunnel seethrough comparison is unshifted
+        // (same range as the cutout route lift).
+        gl_Position.z -= u_road_view_depth_bias * smoothstep(-0.5, 0.0, a_z_offset);
 #endif // VARIABLE_LINE_WIDTH
 #else
-    gl_Position = mix(gl_Position + projected_extrude, AWAY, hidden);
+        gl_Position = mix(gl_Position + projected_extrude, AWAY, hidden);
 #endif
-#endif
+    }
 
 #ifdef ELEVATED_ROADS
 #ifdef RENDER_SHADOWS

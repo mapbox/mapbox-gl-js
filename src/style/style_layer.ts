@@ -40,7 +40,7 @@ import type {QueryResult} from '../source/query_features';
 
 const TRANSITION_SUFFIX = '-transition';
 
-export type RuntimeModuleType = 'HD' | 'Standard' | 'Lite' | 'RasterArray';
+export type RuntimeModuleType = 'HD' | 'Standard' | 'RasterArray';
 
 type LayerRenderingStats = {
     numRenderedVerticesInTransparentPass: number;
