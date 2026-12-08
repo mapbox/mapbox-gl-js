@@ -10,6 +10,7 @@
 - Fix an error thrown when rendering line, symbol, or 3D model layers after the WebGL context is lost in Safari.
 - Fix `mapboxgl.supported()` throwing when the browser blocks reading canvas pixels.
 - Fix stretchable vector icons being cut incorrectly with `icon-text-fit` when `icon-size` or the scale factor is not 1.
+- Fix globe symbol size during the globe-to-Mercator transition.
 
 ## 3.37.0-rc.2
 

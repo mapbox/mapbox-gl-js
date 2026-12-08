@@ -33,11 +33,6 @@
                 ["wait"],
                 ["setZoom", 5.5],
                 ["wait"]
-            ],
-            "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-2740"],
-            "skip-test": [
-                {"platform-tag-contains": "native-ios", "reason": "bug: Metal shader renders a different line symbol size than OpenGL - MAPSNAT-2740"},
-                {"platform-tag-contains": "native-macos", "reason": "bug: Metal shader renders a different line symbol size than OpenGL - MAPSNAT-2740"}
             ]
         }
     },

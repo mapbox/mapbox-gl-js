@@ -372,7 +372,7 @@ void main() {
     vec3 mercator_pos;
     vec3 world_pos_globe;
 #ifdef PROJECTION_GLOBE_VIEW
-    mercator_pos = u_projected_pos_on_viewport ? vec3(0.0) : mercator_tile_position(u_inv_rot_matrix, tile_anchor, u_tile_id, u_merc_center);
+    mercator_pos = mercator_tile_position(u_inv_rot_matrix, tile_anchor, u_tile_id, u_merc_center);
     world_pos_globe = vec3(a_globe_anchor) + h;
     world_pos = mix_globe_mercator(world_pos_globe, mercator_pos, u_zoom_transition);
 

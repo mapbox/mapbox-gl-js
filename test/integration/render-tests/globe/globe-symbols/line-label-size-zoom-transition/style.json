@@ -1,0 +1,70 @@
+{
+  "description": "Line labels on the globe should keep their text-size during the globe-to-mercator transition.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 96,
+      "height": 32
+    }
+  },
+  "center": [
+    -119.926,
+    51.786
+  ],
+  "zoom": 5.2,
+  "projection": {
+    "name": "globe"
+  },
+  "sources": {
+    "lines": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {
+          "text": "Line label"
+        },
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              -122.5,
+              51.786
+            ],
+            [
+              -117.5,
+              51.786
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line-labels",
+      "type": "symbol",
+      "source": "lines",
+      "layout": {
+        "text-field": [
+          "get",
+          "text"
+        ],
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 16,
+        "symbol-placement": "line-center",
+        "text-pitch-alignment": "viewport"
+      }
+    }
+  ]
+}
