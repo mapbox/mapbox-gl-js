@@ -1,5 +1,8 @@
+import path from 'path';
+import {readdir, rm} from 'node:fs/promises';
 import {visualizer} from 'rollup-plugin-visualizer';
 import {plugins} from './build/rollup_plugins.ts';
+import {onLog} from './rollup.config.ts';
 
 import type {Plugin, RollupOptions} from 'rollup';
 
@@ -70,8 +73,10 @@ function esmConfig(dir: string, workerSuffix: string, emitVisualizer = false): R
             moduleSideEffects: (id) => !id.endsWith('devtools.ts'),
         } : false,
         strictDeprecations: true,
+        onLog,
         preserveEntrySignatures: 'strict',
         plugins: [
+            cleanOutputDir(dir),
             esmSubstitutions(workerSuffix),
             assertWorkerChunkIsolation(),
             ...plugins({production, minified, test: false, keepClassNames: false, format: 'esm'}),
@@ -106,6 +111,27 @@ export default (): RollupOptions[] => {
         esmConfig('dist/esm-dev/', '_esm_npm'),
     ];
 };
+
+/**
+ * Empties the output directory before the first build so chunks from earlier builds
+ * (renamed or no longer emitted) don't linger. Rollup never removes stale output itself.
+ * Keeps `mapbox-gl.d.ts`, which `build-dts` writes into `dist/esm/` separately.
+ * Runs once per process, so watch-mode rebuilds don't delete files a dev server is serving.
+ */
+function cleanOutputDir(dir: string): Plugin {
+    let cleaned = false;
+    return {
+        name: 'clean-output-dir',
+        async buildStart() {
+            if (cleaned) return;
+            cleaned = true;
+            const entries = await readdir(dir).catch((): string[] => []);
+            await Promise.all(entries
+                .filter(name => name !== 'mapbox-gl.d.ts')
+                .map(name => rm(path.join(dir, name), {recursive: true, force: true})));
+        }
+    };
+}
 
 const filesToSub = new Set(['hd_main', 'hd_worker', 'standard_main', 'standard_registry', 'standard_worker', 'lite_main', 'raster_array_main', 'raster_array_worker', 'debug']);
 

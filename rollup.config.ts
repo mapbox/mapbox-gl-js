@@ -1,5 +1,4 @@
 import fs from 'fs';
-import path from 'path';
 import {fileURLToPath} from 'url';
 import {readFile} from 'node:fs/promises';
 import {transformSync} from 'esbuild';
@@ -7,7 +6,7 @@ import browserslistToEsbuild from 'browserslist-to-esbuild';
 import {plugins} from './build/rollup_plugins.ts';
 import banner from './build/banner.ts';
 
-import type {Plugin, RollupLog, RollupOptions, SourceMapInput} from 'rollup';
+import type {LogHandler, LogLevel, Plugin, RollupLog, RollupOptions, SourceMapInput} from 'rollup';
 
 const {BUILD, MINIFY} = process.env;
 const minified = MINIFY === 'true';
@@ -62,6 +61,7 @@ export default ({watch}: {watch: boolean}): RollupOptions[] => {
             chunkFileNames: 'shared.js',
             minifyInternalExports: production
         },
+        onLog,
         onwarn: production ? onwarn : undefined,
         treeshake: production ? {preset: 'recommended', moduleSideEffects: (id) => !id.endsWith('devtools.ts')} : false,
         plugins: [preserveDynamicImport(), lowerStringifiedChunks(), ...plugins({minified, production, test: false, keepClassNames: false, format: 'umd'})]
@@ -139,12 +139,22 @@ function sourcemaps({watch}: {watch: boolean}): Plugin {
     };
 }
 
+const styleSpecValidatePath = fileURLToPath(new URL('./src/style-spec/validate/', import.meta.url));
+
+export function onLog(level: LogLevel, log: RollupLog, handler: LogHandler) {
+    // The style-spec validators are mutually recursive through the `validate` dispatcher;
+    // that cycle is benign (function-only modules).
+    if (log.code === 'CIRCULAR_DEPENDENCY' && log.ids.every(id => id.startsWith(styleSpecValidatePath))) return;
+    // Info-level progress output from `experimentalMinChunkSize`, not a warning.
+    // Chunk layout is enforced by `chunkFileNames` and `assertWorkerChunkIsolation` in rollup.config.esm.ts.
+    if (log.code === 'OPTIMIZE_CHUNK_STATUS') return;
+    handler(level, log);
+}
+
 function onwarn(warning: RollupLog) {
-    const styleSpecValidatePath = path.resolve('src', 'style-spec', 'validate') + path.sep;
+    // The benign style-spec validate cycle is already removed by `onLog`, so any cycle left is a regression.
     if (warning.code === 'CIRCULAR_DEPENDENCY') {
-        // The style-spec validators are mutually recursive through the `validate` dispatcher;
-        // that cycle is benign (function-only modules), so allow it and throw on all others.
-        if (!warning.ids.every(id => id.startsWith(styleSpecValidatePath))) throw new Error(warning.message);
+        throw new Error(warning.message);
     } else {
         console.error(`(!) ${warning.message}`);
     }
