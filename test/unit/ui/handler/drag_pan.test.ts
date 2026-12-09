@@ -719,3 +719,55 @@ test('map.stop() ends an in-progress drag even while the pointer is still down',
 
     map.remove();
 });
+
+test('DragPanHandler#getInertiaOptions returns an empty object when no options were set', () => {
+    const map = createMap();
+
+    expect(map.dragPan.getInertiaOptions()).toEqual({});
+});
+
+test('DragPanHandler#getInertiaOptions returns the options given to enable', () => {
+    const map = createMap();
+    map.dragPan.enable({maxSpeed: 0});
+
+    expect(map.dragPan.getInertiaOptions().maxSpeed).toEqual(0);
+});
+
+test('DragPanHandler#setInertiaOptions does not enable the handler', () => {
+    const map = createMap();
+    map.dragPan.disable();
+    map.dragPan.setInertiaOptions({maxSpeed: 0});
+
+    expect(map.dragPan.isEnabled()).toEqual(false);
+});
+
+test('DragPanHandler#setInertiaOptions replaces the inertia options', () => {
+    const map = createMap();
+    map.dragPan.setInertiaOptions({maxSpeed: 0, deceleration: 1000});
+
+    expect(map.dragPan.getInertiaOptions()).toEqual({maxSpeed: 0, deceleration: 1000});
+});
+
+test('DragPanHandler#setInertiaOptions with a zero maximum speed stops the pan inertia', () => {
+    const map = createMap();
+    map.dragPan.setInertiaOptions({maxSpeed: 0});
+    const easeTo = vi.spyOn(map, 'easeTo');
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousedown(map.getCanvas());
+    map._renderTaskQueue.run();
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousemove(window.document, {buttons, clientX: 10, clientY: 10});
+    map._renderTaskQueue.run();
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousemove(window.document, {buttons, clientX: 20, clientY: 20});
+    map._renderTaskQueue.run();
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mouseup(window.document);
+    map._renderTaskQueue.run();
+
+    expect(easeTo.mock.calls[0][0].offset).toEqual({x: 0, y: 0});
+});
