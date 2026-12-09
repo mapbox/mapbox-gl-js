@@ -4,9 +4,6 @@
     "test": {
       "width": 512,
       "height": 512,
-      "ignore-metrics": [
-        {"platform-tag-contains": "native-android-gl", "reason": "flaky: numBuffers at the end probe is 2 or 3 depending on GPU timing (checked dec-2026)"}
-      ],
       "operations": [
         ["setProjection", "globe"],
         ["wait"],
