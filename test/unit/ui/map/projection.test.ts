@@ -2,6 +2,8 @@
 // @ts-nocheck
 import {beforeEach, describe, test, expect, waitFor, vi, createMap} from '../../../util/vitest';
 import {fixedLngLat} from '../../../util/fixed';
+import {FreeCameraOptions} from '../../../../src/ui/free_camera';
+import MercatorCoordinate from '../../../../src/geo/mercator_coordinate';
 
 function pointToFixed(p, n = 8) {
     return {
@@ -139,6 +141,22 @@ describe('Map#projection', () => {
             expect(map.transform.setMercatorFromTransition).toHaveBeenCalledTimes(1);
             expect(map.transform.mercatorFromTransition).toEqual(true);
             expect(map.transform._calcMatrices).toHaveBeenCalledTimes(3);
+        });
+
+        test('Free camera set from a zoomed-out globe keeps its position after the switch to mercator', async () => {
+            const map = createMap({projection: 'globe', zoom: 1.5});
+            await waitFor(map, "load");
+
+            const options = new FreeCameraOptions(MercatorCoordinate.fromLngLat([-73.975, 40.758], 900));
+            options.lookAtPoint([-73.968, 40.771]);
+            map.setFreeCameraOptions(options);
+            await waitFor(map, "render");
+
+            expect(map.transform.mercatorFromTransition).toEqual(true);
+            const {position} = map.getFreeCameraOptions();
+            expect(position.x).toBeCloseTo(options.position.x, 12);
+            expect(position.y).toBeCloseTo(options.position.y, 12);
+            expect(position.z).toBeCloseTo(options.position.z, 12);
         });
 
         test('Changing zoom on globe does not clear tiles', async () => {

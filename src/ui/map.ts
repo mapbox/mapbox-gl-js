@@ -1586,7 +1586,7 @@ export class Map extends Camera {
         return this._prioritizeAndUpdateProjection(projection, this.style!.projection);
     }
 
-    _updateProjectionTransition() {
+    override _updateProjectionTransition() {
         if (this.transform.updateProjectionTransition()) {
             this.style!.applyProjectionUpdate();
             this.style!._forceSymbolLayerUpdate();

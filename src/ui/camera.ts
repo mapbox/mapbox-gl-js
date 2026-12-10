@@ -1327,6 +1327,11 @@ class Camera extends Evented<MapEvents> {
         const prevBearing = tr.bearing;
 
         tr.setFreeCameraOptions(options);
+        // The new zoom can cross the globe/mercator switch, which changes how camera height maps to zoom.
+        const projection = tr.projection.name;
+        this._updateProjectionTransition();
+        // Solve again with the new projection so the camera stays where the options put it.
+        if (tr.projection.name !== projection) tr.setFreeCameraOptions(options);
 
         const zoomChanged = prevZoom !== tr.zoom;
         const pitchChanged = prevPitch !== tr.pitch;
@@ -1873,6 +1878,9 @@ class Camera extends Evented<MapEvents> {
 
     // No-op in the Camera class, implemented by the Map class
     _cancelRenderFrame(_: TaskID): void {}
+
+    // No-op in the Camera class, implemented by the Map class
+    _updateProjectionTransition(): void {}
 
     // Cancels any running camera animation.
     // `keepGesture` controls whether to keep a gesture that is currently in progress or not:
