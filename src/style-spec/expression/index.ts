@@ -7,6 +7,8 @@ import Step from './definitions/step';
 import Interpolate from './definitions/interpolate';
 import Coalesce from './definitions/coalesce';
 import Let from './definitions/let';
+import Coercion from './definitions/coercion';
+import Assertion from './definitions/assertion';
 import definitions from './definitions/index';
 import * as isConstant from './is_constant';
 import * as expressionDependencies from './expression_dependencies';
@@ -549,6 +551,12 @@ function findZoomCurve(expression: Expression): Step | Interpolate | ParsingErro
             }
         }
 
+    } else if ((expression instanceof Coercion || expression instanceof Assertion) &&
+        expression.args.length === 1 && expression.args[0] instanceof Coalesce) {
+        // `coalesce` omits type annotations of its arguments, so the annotation inferred from the
+        // property type wraps the whole `coalesce`, e.g. `["coalesce", ["get", "name"], <zoom curve>]`
+        // becomes `["<type>", ["coalesce", ...]]`.
+        result = findZoomCurve(expression.args[0]);
     } else if ((expression instanceof Step || expression instanceof Interpolate) &&
         expression.input instanceof CompoundExpression &&
         expression.input.name === 'zoom') {

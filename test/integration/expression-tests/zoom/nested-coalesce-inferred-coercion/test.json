@@ -1,0 +1,22 @@
+{
+  "propertySpec": {"type": "color"},
+  "expression": ["coalesce", ["step", ["zoom"], "red", 10, "blue"], "black"],
+  "inputs": [[{"zoom": 5}, {}], [{"zoom": 15}, {}]],
+  "expected": {
+    "compiled": {
+      "result": "success",
+      "isFeatureConstant": true,
+      "isZoomConstant": false,
+      "type": "color"
+    },
+    "outputs": [[1, 0, 0, 1], [0, 0, 1, 1]],
+    "serialized": [
+      "to-color",
+      [
+        "coalesce",
+        ["step", ["zoom"], ["rgba", 255, 0, 0, 1], 10, ["rgba", 0, 0, 255, 1]],
+        "black"
+      ]
+    ]
+  }
+}

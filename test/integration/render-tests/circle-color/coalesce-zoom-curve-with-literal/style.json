@@ -1,0 +1,36 @@
+{
+  "description": "A zoom curve inside coalesce with a string literal fallback is parsed, though the inferred to-color wraps the whole coalesce.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 32,
+      "height": 32
+    }
+  },
+  "center": [0, 0],
+  "zoom": 1,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [0, 0]}
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "circle",
+      "type": "circle",
+      "source": "geojson",
+      "paint": {
+        "circle-radius": 10,
+        "circle-color": [
+          "coalesce",
+          ["interpolate", ["linear"], ["zoom"], 0, "red", 2, "blue"],
+          "black"
+        ]
+      }
+    }
+  ]
+}
