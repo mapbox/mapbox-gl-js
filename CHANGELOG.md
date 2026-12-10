@@ -1,45 +1,6 @@
 ## Unreleased
 
-- Fix `model-scale` with an x or y scale other than 1 moving 3D landmarks away from their center.
-- Fix `queryRenderedFeatures` reporting wrong positions for 3D landmarks, and missing landmarks that use `model-translation`.
-- Fix `queryRenderedFeatures` and tap interactions returning 3D landmarks for points in empty space near a building, and in the wrong order when landmarks overlap.
-- Fix `fill-extrusion-pattern-cross-fade` causing extra shader compilation and not being applied on some tiles with shadows enabled.
-- Fix fill-extrusion buildings hidden by a `clip` layer still being returned by `queryRenderedFeatures`.
-- Fix a GPU memory leak in fill-extrusion layers with `fill-extrusion-line-width`.
-- Fix `getImageData` error breaks style loading.
-- Fix an error thrown when rendering line, symbol, or 3D model layers after the WebGL context is lost in Safari.
-- Fix `mapboxgl.supported()` throwing when the browser blocks reading canvas pixels.
-- Fix stretchable vector icons being cut incorrectly with `icon-text-fit` when `icon-size` or the scale factor is not 1.
-- Fix globe symbol size during the globe-to-Mercator transition.
-- Fix an uncaught error when the map is removed or the style is replaced while a `color-theme` is still loading.
-- Add `DragPanHandler#getInertiaOptions` and `DragPanHandler#setInertiaOptions` to read and set the drag-pan inertia options without enabling the handler.
-
-## 3.37.0
-
-### Features and improvements ✨
-
-- Improve initial load performance for maps using Mapbox Standard, `streets-v12`, `streets-v11`, `light-v11` or `dark-v11` style by precompiling the shaders.
-- Compile fewer shader variants when shadows are disabled and for symbols on the globe.
-- Add `Map#setTransition` and `Map#getTransition` to change the style transition at runtime, and `Map#setFadeDuration` and `Map#getFadeDuration` to change the label fade duration at runtime.
-- Add the experimental `@mapbox/mapbox-gl-webmcp` plugin for exposing a live Map to browser agents through WebMCP.
-- Optimize rain fragment shader.
-
-### Bug fixes 🐞
-
-- Fix UMD bundle compatibility with bundlers lowering spread or async syntax (e.g., Angular's esbuild).
-- Fix `setData` and `updateData` calls made while a GeoJSON source is still loading data being applied as the wrong kind of update, which could discard or wrongly merge features.
-- Fix GeoJSON sources occasionally showing outdated features after `setData` or `updateData` is called several times in quick succession.
-- Fix light/camera/zoom-dependent config re-evaluation.
-- Fix terrain and hillshade tiles occasionally rendering flat when a raster source with tiles of the same size is also on the map.
-- Fix icon sizes, symbol appearances, SDF icon halos and global placement with scale factor being ignored or applied twice.
-- Fix feature state changes on line layers draped over terrain not being rendered until the camera moves.
-- Fix `setFog`, `setTerrain`, `setRain` and `setSnow` resetting the style transition duration to zero.
-- Fix a faint seam between repeats of a `line-pattern` image, and pattern images being slightly squeezed along the line.
-- Fix fill-extrusion layers being hidden behind elevated raster layers at low pitch when terrain is disabled.
-- Fix custom sources occasionally showing an outdated tile image after `update()` is called several times in quick succession.
-- Fix style validation reporting a missing `glyphs` property for text in fragment styles and in the embedded `data` of imports.
-- Fix `model-color` so `model` layers that use the property look slightly different.
-- Fix devtools serialization for duplicate entries.
+## 3.35.5
 
 ## 3.35.4
 
