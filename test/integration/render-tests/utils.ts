@@ -213,8 +213,13 @@ export async function renderMap(style, options, currentTestName) {
     // 3. Run the operations on the map
     await applyOperations(mapRef.current, options, currentTestName);
 
-    // 4. Request one more frame for one last tail frame to align with GL Native behavior
-    await new Promise(requestAnimationFrame);
+    // 4. Render one last tail frame:
+    // in static mode, wait for the final frame, so the tests don't need a trailing wait
+    if (staticMapMode) {
+        await applyOperations(mapRef.current, {operations: [['wait']]}, currentTestName);
+    } else {
+        await new Promise(requestAnimationFrame);
+    }
 
     return mapRef.current;
 }
