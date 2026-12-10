@@ -11,6 +11,7 @@
 - Fix `mapboxgl.supported()` throwing when the browser blocks reading canvas pixels.
 - Fix stretchable vector icons being cut incorrectly with `icon-text-fit` when `icon-size` or the scale factor is not 1.
 - Fix globe symbol size during the globe-to-Mercator transition.
+- Fix an uncaught error when the map is removed or the style is replaced while a `color-theme` is still loading.
 - Add `DragPanHandler#getInertiaOptions` and `DragPanHandler#setInertiaOptions` to read and set the drag-pan inertia options without enabling the handler.
 
 ## 3.37.0-rc.2

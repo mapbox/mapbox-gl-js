@@ -379,6 +379,7 @@ class Style extends Evented<MapEvents> {
     _drapingLoaded?: boolean;
     _rasterArrayLoaded?: boolean;
     _initialBroadcastDone: boolean;
+    _removed: boolean;
     _programPrecompiler: ProgramPrecompiler | null;
     _changes: StyleChanges;
     _optionsChanged!: boolean;
@@ -536,6 +537,7 @@ class Style extends Evented<MapEvents> {
         this._drapingLoaded = undefined;
         this._rasterArrayLoaded = undefined;
         this._initialBroadcastDone = false;
+        this._removed = false;
         this._programPrecompiler = this.map._precompilePrograms && this.isRootStyle() ?
             new ProgramPrecompiler() :
             null;
@@ -1551,11 +1553,13 @@ class Style extends Evented<MapEvents> {
             const lutImage = new Image();
             lutImage.src = colorThemeData;
             lutImage.onerror = () => {
+                if (this._removed) return;
                 this._styleColorTheme.lutLoading = false;
                 reject(new Error('Failed to load image data'));
 
             };
             lutImage.onload = () => {
+                if (this._removed) return;
                 if (this._styleColorTheme.lutLoadingCorrelationID !== correlationID) {
                     resolve();
                     return;
@@ -4502,6 +4506,7 @@ class Style extends Evented<MapEvents> {
     }
 
     _remove() {
+        this._removed = true;
         if (this._programPrecompiler) {
             this._programPrecompiler.reset();
             this._programPrecompiler = null;

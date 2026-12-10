@@ -2787,6 +2787,75 @@ describe('Style#setColorTheme', () => {
     });
 });
 
+describe('Style#_remove while a color theme LUT is loading', () => {
+    // 1×1 PNG: a valid LUT, since its width equals its height squared
+    const lutData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+
+    // Removes the style once the LUT image exists, and collects what throws until the image settles
+    async function removeStyleWhileLutLoads(style: Style, loadLut: () => void): Promise<unknown[]> {
+        const lutImageCreated = new Promise<HTMLImageElement>((resolve) => {
+            vi.stubGlobal('Image', class extends Image {
+                constructor() {
+                    super();
+                    resolve(this);
+                }
+            });
+        });
+        loadLut();
+        const lutImage = await lutImageCreated;
+        style._remove();
+
+        const errors: unknown[] = [];
+        const onError = (e: ErrorEvent) => {
+            errors.push(e.error);
+            e.preventDefault();
+        };
+        const onRejection = (e: PromiseRejectionEvent) => {
+            errors.push(e.reason);
+            e.preventDefault();
+        };
+        window.addEventListener('error', onError);
+        window.addEventListener('unhandledrejection', onRejection);
+        // Listeners run in registration order, so this one runs after the style's onload / onerror
+        await new Promise((resolve) => {
+            lutImage.addEventListener('load', resolve);
+            lutImage.addEventListener('error', resolve);
+        });
+        // A rejection is reported in a later task
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+        window.removeEventListener('error', onError);
+        window.removeEventListener('unhandledrejection', onRejection);
+        return errors;
+    }
+
+    test('loading a style', async () => {
+        const style = new Style(new StubMap());
+        const errors = await removeStyleWhileLutLoads(style, () => {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            style.loadJSON(createStyleJSON({'color-theme': {data: lutData}}));
+        });
+        expect(errors).toEqual([]);
+    });
+
+    test('loading a style with an invalid LUT', async () => {
+        const style = new Style(new StubMap());
+        const errors = await removeStyleWhileLutLoads(style, () => {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            style.loadJSON(createStyleJSON({'color-theme': {data: 'invalid'}}));
+        });
+        expect(errors).toEqual([]);
+    });
+
+    test('Style#setColorTheme', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON());
+        await waitFor(style, 'style.load');
+        const errors = await removeStyleWhileLutLoads(style, () => style.setColorTheme({data: lutData}));
+        expect(errors).toEqual([]);
+    });
+});
+
 test('Style#addImage', async () => {
     const style = new Style(new StubMap());
     // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
