@@ -1,8 +1,6 @@
 ## Unreleased
 
-## 3.37.0-rc.2
-
-## 3.37.0-rc.1
+## 3.37.0
 
 ### Features and improvements ✨
 
