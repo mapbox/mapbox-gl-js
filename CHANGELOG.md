@@ -14,13 +14,7 @@
 - Fix an uncaught error when the map is removed or the style is replaced while a `color-theme` is still loading.
 - Add `DragPanHandler#getInertiaOptions` and `DragPanHandler#setInertiaOptions` to read and set the drag-pan inertia options without enabling the handler.
 
-## 3.37.0-rc.2
-
-## 3.35.4
-
-## 3.36.1
-
-## 3.37.0-rc.1
+## 3.37.0
 
 ### Features and improvements ✨
 
@@ -46,6 +40,10 @@
 - Fix style validation reporting a missing `glyphs` property for text in fragment styles and in the embedded `data` of imports.
 - Fix `model-color` so `model` layers that use the property look slightly different.
 - Fix devtools serialization for duplicate entries.
+
+## 3.35.4
+
+## 3.36.1
 
 ## 3.36.0
 
