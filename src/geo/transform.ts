@@ -37,6 +37,9 @@ import type {ProjectionSpecification} from '../style-spec/types';
 import type {FeatureDistanceData} from '../style-spec/feature_filter/index';
 
 const NUM_WORLD_COPIES = 3;
+// How exact the globe zoom search must be: small enough that the camera lands where it was set,
+// large enough that the search ends in about 45 steps.
+const GLOBE_ZOOM_TOLERANCE = 1e-12;
 export const DEFAULT_MIN_ZOOM = 0;
 export const DEFAULT_MAX_ZOOM = 25.5;
 export const MIN_LOD_PITCH = 60.0;
@@ -768,7 +771,7 @@ class Transform {
         }
 
         if (changed) {
-            this._updateStateFromCamera();
+            this._updateStateFromCamera(true);
             this.recenterOnTerrain();
         }
     }
@@ -2756,7 +2759,8 @@ class Transform {
         this._updateStateFromCamera();
     }
 
-    _updateStateFromCamera() {
+    // With `solveGlobeZoom`, the globe zoom is solved against its own height-to-zoom scale instead of the current one.
+    _updateStateFromCamera(solveGlobeZoom: boolean = false) {
         const position = this._camera.position;
         const dir = this._camera.forward();
         const {pitch, bearing} = this._camera.getPitchBearing();
@@ -2765,17 +2769,18 @@ class Transform {
         const centerAltitude = mercatorZfromAltitude(this._centerAltitude, this.center.lat) * this._pixelsPerMercatorPixel;
         const minHeight = this._mercatorZfromZoom(this._maxZoom) * Math.cos(degToRad(this._maxPitch));
         const height = Math.max((position[2] - centerAltitude) / Math.cos(pitch), minHeight);
-        const zoom = this._zoomFromMercatorZ(height);
 
         // Cast a ray towards the ground to find the center point
         vec3.scaleAndAdd(position, position, dir, height);
+        const center = this.coordinateLocation(new MercatorCoordinate(position[0], position[1], position[2]));
+        const zoom = solveGlobeZoom && this.projection.name === 'globe' ? this._globeZoomFromMercatorZ(height, center.lat) : this._zoomFromMercatorZ(height);
 
         this._pitch = clamp(pitch, degToRad(this.minPitch), degToRad(this.maxPitch));
         this.angle = wrap(bearing, -Math.PI, Math.PI);
         this._setZoom(clamp(zoom, this._minZoom, this._maxZoom));
         this._updateSeaLevelZoom();
 
-        this._center = this.coordinateLocation(new MercatorCoordinate(position[0], position[1], position[2]));
+        this._center = center;
         this._unmodified = false;
         this._constrain();
         this._calcMatrices();
@@ -2801,6 +2806,24 @@ class Transform {
 
     _zoomFromMercatorZ(z: number): number {
         return this.scaleZoom(this.cameraToCenterDistance / (Math.max(0, z) * this.tileSize));
+    }
+
+    // The globe's height-to-zoom scale changes with the zoom, so search for the zoom that matches its own scale.
+    _globeZoomFromMercatorZ(z: number, lat: number): number {
+        let low = this._minZoom;
+        let high = this._maxZoom;
+        while (high - low > GLOBE_ZOOM_TOLERANCE) {
+            const mid = 0.5 * (low + high);
+            const t = getProjectionInterpolationT(this.projection, mid, this.width, this.height, 1024);
+            const scale = this.projection.pixelSpaceConversion(lat, this._worldSizeFromZoom(mid), t);
+            const distance = 0.5 / Math.tan(this._fov * 0.5) * this.height * scale;
+            if (this.scaleZoom(distance / (Math.max(0, z) * this.tileSize)) > mid) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
     }
 
     // This function is helpful to approximate true zoom given a mercator height with varying ppm.

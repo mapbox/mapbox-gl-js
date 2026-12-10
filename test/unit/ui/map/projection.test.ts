@@ -159,6 +159,22 @@ describe('Map#projection', () => {
             expect(position.z).toBeCloseTo(options.position.z, 12);
         });
 
+        test('Free camera set near the pole on globe keeps its position', async () => {
+            const map = createMap({projection: 'globe', center: [10, 5], zoom: 1.5});
+            await waitFor(map, "load");
+
+            const options = new FreeCameraOptions(MercatorCoordinate.fromLngLat([10, 78.33], 115000));
+            options.lookAtPoint([10, 80]);
+            map.setFreeCameraOptions(options);
+            await waitFor(map, "render");
+
+            expect(map.transform.projection.name).toEqual('globe');
+            const {position} = map.getFreeCameraOptions();
+            expect(position.x).toBeCloseTo(options.position.x, 12);
+            expect(position.y).toBeCloseTo(options.position.y, 12);
+            expect(position.z).toBeCloseTo(options.position.z, 12);
+        });
+
         test('Changing zoom on globe does not clear tiles', async () => {
             const map = createMap({projection: 'globe'});
             vi.spyOn(map.painter, 'clearBackgroundTiles');
