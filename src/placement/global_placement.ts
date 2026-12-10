@@ -299,7 +299,9 @@ export class GlobalPlacement {
             }
 
             if (this._collectDebugData) {
-                const displayedPadding = visible ? VISIBLE_VARIANTS_COLLISION_PADDING : collisionPadding;
+                // Show the padding the variant would be checked with on the next placement run,
+                // so the debug view doesn't depend on how many runs passed since the variant was hidden.
+                const displayedPadding = visible ? VISIBLE_VARIANTS_COLLISION_PADDING : INVISIBLE_VARIANTS_COLLISION_PADDING;
                 // Parts of a variant are streamed in one after another, so their geometry elements
                 // are recorded in that same order here.
                 const elements: Array<GeometryElement> = [];
