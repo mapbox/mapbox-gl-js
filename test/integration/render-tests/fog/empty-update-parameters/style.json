@@ -7,8 +7,7 @@
       "operations": [
         ["setFog", {"color": "red"}],
         ["wait"],
-        ["setFog", {}],
-        ["wait"]
+        ["setFog", {}]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-1959"],
       "skip-test": [

@@ -7,8 +7,7 @@
       "height": 512,
       "operations": [
         ["wait"],
-        ["setProjection", "mercator"],
-        ["wait"]
+        ["setProjection", "mercator"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0007}

@@ -8,8 +8,7 @@
         [
           "removeImport",
           "basemap"
-        ],
-        ["wait"]
+        ]
       ]
     }
   },

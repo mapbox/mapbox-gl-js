@@ -3,10 +3,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "height": 256,
-      "operations": [
-        ["wait"]
-      ]
+      "height": 256
     }
   },
   "light": {

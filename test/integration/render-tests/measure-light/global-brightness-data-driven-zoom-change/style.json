@@ -43,9 +43,6 @@
         ],
         [
           "setZoom", 0.0
-        ],
-        [
-          "wait"
         ]
       ],
       "tickets":["https://mapbox.atlassian.net/browse/MAPS3D-2354"],

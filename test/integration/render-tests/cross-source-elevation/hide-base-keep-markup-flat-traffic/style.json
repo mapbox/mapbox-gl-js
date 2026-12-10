@@ -10,8 +10,7 @@
             "operations": [
                 ["wait"],
                 ["setLayoutProperty", "road-base", "visibility", "none"],
-                ["setLayoutProperty", "road-base-bridge", "visibility", "none"],
-                ["wait"]
+                ["setLayoutProperty", "road-base-bridge", "visibility", "none"]
             ],
             "image-threshold": [
                 {"platform-tag-contains": "", "threshold": 0.00035}

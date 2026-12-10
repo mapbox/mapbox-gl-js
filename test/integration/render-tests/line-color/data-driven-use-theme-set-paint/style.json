@@ -8,8 +8,7 @@
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4215"],
       "operations": [
         ["wait"],
-        ["setPaintProperty", "line", "line-color", "blue"],
-        ["wait"]
+        ["setPaintProperty", "line", "line-color", "blue"]
       ]
     }
   },

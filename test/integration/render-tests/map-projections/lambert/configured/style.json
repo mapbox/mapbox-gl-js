@@ -12,8 +12,7 @@
           "name": "lambertConformalConic",
           "center": [12.5683, 55.6761],
           "parallels": [60, 50]
-        }],
-        ["wait"]
+        }]
       ]
     }
   },

@@ -6,7 +6,6 @@
             "mapMode": "static",
             "spriteFormat": "raster",
             "operations": [
-                ["wait"],
                 ["wait"]
             ],
             "skip-test": [

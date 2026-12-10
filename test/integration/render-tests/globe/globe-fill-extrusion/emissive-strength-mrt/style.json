@@ -8,8 +8,7 @@
       "operations": [
         ["setProjection", "globe"],
         [ "wait" ],
-        ["setZoom", 2.0 ],
-        [ "wait" ]
+        ["setZoom", 2.0 ]
       ]
     }
   },

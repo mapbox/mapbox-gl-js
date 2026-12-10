@@ -9,8 +9,7 @@
           "setSlot",
           "yellow-in-the-middle",
           "below-bottom"
-        ],
-        ["wait"]
+        ]
       ]
     }
   },

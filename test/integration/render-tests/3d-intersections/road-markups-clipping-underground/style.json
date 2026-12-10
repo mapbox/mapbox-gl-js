@@ -3,11 +3,6 @@
     "metadata": {
         "test": {
             "mapMode": "static",
-            "operations": [
-                [
-                    "wait"
-                ]
-            ],
             "spriteFormat": "raster",
             "image-threshold": [
                 {"platform-tag-contains": "", "threshold": 0.00025}

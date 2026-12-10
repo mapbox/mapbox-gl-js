@@ -10,8 +10,7 @@
         ["setZoom", 13 ],
         ["setCenter", [-87.7942445, 41.8703965]],
         ["lookAtPoint", [-87.6942445, 41.8703965], [1, 1, 1]],
-        ["setZoom", 13 ],
-        ["wait"]
+        ["setZoom", 13 ]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}

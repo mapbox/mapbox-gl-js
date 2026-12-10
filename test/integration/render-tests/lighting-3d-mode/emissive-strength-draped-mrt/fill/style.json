@@ -4,10 +4,7 @@
     "test": {
       "width": 64,
       "height": 64,
-      "forceEmissiveFallback": true,
-      "operations": [
-        [ "wait" ]
-      ]
+      "forceEmissiveFallback": true
     }
   },
   "lights": [

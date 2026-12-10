@@ -23,9 +23,6 @@
           {
             "source": "geojson"
           }
-        ],
-        [
-            "wait"
         ]
       ]
     }

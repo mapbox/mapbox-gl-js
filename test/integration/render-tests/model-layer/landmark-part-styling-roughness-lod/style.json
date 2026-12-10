@@ -3,9 +3,6 @@
    "metadata": {
     "test": {
     "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4295"],
-    "operations": [
-        ["wait"]
-      ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00095}
       ]

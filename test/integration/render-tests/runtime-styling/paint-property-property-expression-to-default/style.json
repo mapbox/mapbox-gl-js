@@ -10,9 +10,6 @@
           "circle",
           "circle-radius",
           null
-        ],
-        [
-          "wait"
         ]
       ]
     }

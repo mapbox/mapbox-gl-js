@@ -31,8 +31,7 @@
                 ["wait"],
                 ["setZoom", 3.2],
                 ["wait"],
-                ["setZoom", 5.5],
-                ["wait"]
+                ["setZoom", 5.5]
             ]
         }
     },

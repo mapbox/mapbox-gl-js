@@ -8,7 +8,6 @@
       "pixelRatio": 0.5,
       "operations": [
         ["wait"],
-        ["wait"],
         ["wait"]
       ],
       "image-threshold": [

@@ -22,9 +22,6 @@
               "fill-pattern": "marker"
             }
           }
-        ],
-        [
-          "wait"
         ]
       ]
     }

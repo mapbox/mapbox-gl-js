@@ -9,8 +9,7 @@
         ["wait"],
         ["setLayoutProperty", "symbol", "icon-size", 3],
         ["wait"],
-        ["setLayoutProperty", "symbol", "icon-rotate", 10],
-        ["wait"]
+        ["setLayoutProperty", "symbol", "icon-rotate", 10]
       ],
       "image-threshold": [
         {"platform-tag-contains": "native", "threshold": 0.0002}

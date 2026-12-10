@@ -5,8 +5,7 @@
       "width": 200,
       "height": 200,
       "operations": [
-        ["setProjection", "globe"],
-        ["wait"]
+        ["setProjection", "globe"]
       ]
     }
   },

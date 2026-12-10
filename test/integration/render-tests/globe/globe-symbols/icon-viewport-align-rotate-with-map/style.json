@@ -6,8 +6,7 @@
       "height": 512,
       "width": 512,
       "operations": [
-        ["setProjection", "globe"],
-        ["wait"]
+        ["setProjection", "globe"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00017},

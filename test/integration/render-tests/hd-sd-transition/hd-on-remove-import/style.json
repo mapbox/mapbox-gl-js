@@ -12,9 +12,6 @@
         [
           "removeImport",
           "hd-roads-import"
-        ],
-        [
-          "wait"
         ]
       ],
       "skip-test": [

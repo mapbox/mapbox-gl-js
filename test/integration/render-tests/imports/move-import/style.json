@@ -9,8 +9,7 @@
           "moveImport",
           "basemap-yellow",
           "basemap-red"
-        ],
-        ["wait"]
+        ]
       ]
     }
   },

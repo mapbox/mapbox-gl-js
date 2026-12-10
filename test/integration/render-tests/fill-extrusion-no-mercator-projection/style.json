@@ -4,8 +4,7 @@
     "test": {
       "height": 256,
       "operations": [
-        ["setProjection", "albers"],
-        ["wait"]
+        ["setProjection", "albers"]
       ]
     }
 

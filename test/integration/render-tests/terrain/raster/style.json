@@ -11,8 +11,7 @@
         ["wait"],
         ["setTerrain", {
           "source": "rgbterrain"
-        }],
-        ["wait"]
+        }]
       ],
       "maxZoom": 11.5
     }

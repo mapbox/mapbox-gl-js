@@ -4,8 +4,7 @@
     "test": {
       "height": 256,
       "operations": [
-          [ "setBearing", 180 ],
-          [ "wait" ]
+          [ "setBearing", 180 ]
         ]
     }
   },

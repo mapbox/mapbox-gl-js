@@ -8,8 +8,7 @@
       "operations": [
         ["forceRenderCached", true],
         ["wait"],
-        ["setZoom", 11.4],
-        ["wait"]
+        ["setZoom", 11.4]
       ]
     }
   },

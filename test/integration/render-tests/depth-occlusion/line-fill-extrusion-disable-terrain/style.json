@@ -7,8 +7,7 @@
       "operations": [
         ["wait"],
         ["wait"],
-        ["setTerrain", null],
-        ["wait"]
+        ["setTerrain", null]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0002}

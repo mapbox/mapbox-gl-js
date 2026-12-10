@@ -5,8 +5,7 @@
       "width": 512,
       "height": 512,
       "operations": [
-        ["setProjection", "equirectangular"],
-        ["wait"]
+        ["setProjection", "equirectangular"]
       ]
     }
   },

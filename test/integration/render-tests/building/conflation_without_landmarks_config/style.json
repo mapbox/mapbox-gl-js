@@ -14,9 +14,6 @@
           "basemap",
           "show3dLandmarks",
           false
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

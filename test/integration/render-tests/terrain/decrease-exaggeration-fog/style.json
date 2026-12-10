@@ -9,8 +9,7 @@
         ["setTerrain", {
           "source": "rgbterrain",
           "exaggeration": 0.0001
-        }],
-        ["wait"]
+        }]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}

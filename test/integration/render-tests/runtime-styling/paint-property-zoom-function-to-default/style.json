@@ -10,9 +10,6 @@
           "background",
           "background-color",
           null
-        ],
-        [
-          "wait"
         ]
       ]
     }

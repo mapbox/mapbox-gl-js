@@ -4,9 +4,6 @@
     "test": {
       "width": 256,
       "height": 256,
-      "operations": [
-        ["wait"]
-      ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4297"]
     }
   },

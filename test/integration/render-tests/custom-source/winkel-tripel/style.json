@@ -22,8 +22,7 @@
           }
         ],
         ["wait"],
-        ["setProjection", "winkelTripel"],
-        ["wait"]
+        ["setProjection", "winkelTripel"]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}

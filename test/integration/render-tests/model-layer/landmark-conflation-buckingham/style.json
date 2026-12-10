@@ -7,9 +7,6 @@
       "height": 1024,
       "pixelRatio": 0.5,
       "debug": true,
-      "operations": [
-        ["wait"]
-      ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0008}
       ]

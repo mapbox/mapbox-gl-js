@@ -10,8 +10,7 @@
         ["wait"],
         ["setProjection", "globe"],
         ["wait"],
-        ["setZoom", 5.5],
-        ["wait"]
+        ["setZoom", 5.5]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.001}

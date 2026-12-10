@@ -7,7 +7,6 @@
       "height": 700,
       "pixelRatio": 0.5,
       "operations" :[
-        ["wait"],
         ["wait"]
       ],
       "image-threshold": [

@@ -13,9 +13,6 @@
             "get",
             "rotate"
           ]
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

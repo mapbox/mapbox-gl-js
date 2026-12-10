@@ -14,9 +14,6 @@
             "type": "circle",
             "source": "geojson"
           }
-        ],
-        [
-          "wait"
         ]
       ]
     }

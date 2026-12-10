@@ -19,9 +19,6 @@
               "circle-radius": 5
             }
           }
-        ],
-        [
-          "wait"
         ]
       ]
     }

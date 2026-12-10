@@ -3,9 +3,6 @@
   "metadata": {
     "test": {
       "height": 512,
-      "operations": [
-        ["wait"]
-      ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-2117"],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "bug: model layer does not work with style imports - MAPSNAT-2117"}

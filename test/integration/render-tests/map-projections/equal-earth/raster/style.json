@@ -15,8 +15,7 @@
          0
         ],
         ["wait"],
-        ["setProjection", "equalEarth"],
-        ["wait"]
+        ["setProjection", "equalEarth"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.005}

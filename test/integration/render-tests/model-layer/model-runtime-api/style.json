@@ -32,8 +32,7 @@
                     0, "oak1", "oak2"]
                 ]
               }
-        }],
-        ["wait"]
+        }]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00025}

@@ -7,8 +7,7 @@
       "operations": [
         ["wait"],
         ["lookAtPoint", [-113.336142, 35.937623]],
-        ["setZoom", 13],
-        ["wait"]
+        ["setZoom", 13]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0007}

@@ -9,9 +9,6 @@
         [
           "setProjection",
           "albers"
-        ],
-        [
-          "wait"
         ]
       ]
     }

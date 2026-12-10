@@ -16,8 +16,7 @@
       ],
        "operations": [
         ["wait"],
-        ["addCustomLayer", "triangle-draped-emissive"],
-        ["wait"]
+        ["addCustomLayer", "triangle-draped-emissive"]
        ]
     }
   },

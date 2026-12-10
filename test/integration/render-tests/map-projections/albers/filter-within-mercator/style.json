@@ -4,12 +4,7 @@
   "metadata": {
     "test": {
       "width": 512,
-      "height": 512,
-      "operations": [
-        [
-          "wait"
-        ]
-      ]
+      "height": 512
     }
   },
   "zoom": 3,

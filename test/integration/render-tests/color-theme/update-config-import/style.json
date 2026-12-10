@@ -13,9 +13,6 @@
                 "basemap",
                 "colorTheme",
                 "bw"
-            ],
-            [
-            "wait"
             ]
         ]
       }

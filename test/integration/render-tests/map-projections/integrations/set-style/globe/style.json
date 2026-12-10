@@ -12,8 +12,7 @@
           ["wait"],
           ["setStyle", "local://mapbox-gl-styles/styles/basic-v9.json"],
           ["wait"],
-          ["setFog", {"star-intensity": 0}],
-          ["wait"]
+          ["setFog", {"star-intensity": 0}]
         ]
       }
     },

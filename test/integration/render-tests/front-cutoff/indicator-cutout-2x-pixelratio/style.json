@@ -7,7 +7,6 @@
       "pixelRatio": 1.1,
       "operations": [
         ["wait"],
-        ["wait"],
         ["wait"]
       ],
       "skip-test": [

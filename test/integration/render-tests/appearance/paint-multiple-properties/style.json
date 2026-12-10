@@ -8,8 +8,7 @@
       "width": 64,
       "operations": [
         ["wait"],
-        ["setFeatureState", {"source": "geojson", "id": 2}, {"hover": true}],
-        ["wait"]
+        ["setFeatureState", {"source": "geojson", "id": 2}, {"hover": true}]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.001}

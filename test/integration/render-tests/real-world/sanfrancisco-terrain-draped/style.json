@@ -18,8 +18,7 @@
           "maxzoom": 11,
           "tileSize": 256
         }],
-        ["setTerrain", {"source": "rgbterrain"}],
-        ["wait"]
+        ["setTerrain", {"source": "rgbterrain"}]
       ]
     }
   },

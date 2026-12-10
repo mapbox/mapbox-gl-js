@@ -13,9 +13,6 @@
           "fill",
           "fill-outline-color",
           null
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

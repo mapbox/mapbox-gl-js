@@ -8,8 +8,7 @@
         "operations": [
           ["setStyle", "local://mapbox-gl-styles/styles/basic-v9.json"],
           ["wait"],
-          ["setProjection", "albers"],
-          ["wait"]
+          ["setProjection", "albers"]
         ]
       }
     },

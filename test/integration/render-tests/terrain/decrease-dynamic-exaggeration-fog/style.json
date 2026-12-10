@@ -6,8 +6,7 @@
       "width": 256,
       "operations": [
         ["wait"],
-        ["setZoom", 15.4],
-        ["wait"]
+        ["setZoom", 15.4]
       ]
     }
   },

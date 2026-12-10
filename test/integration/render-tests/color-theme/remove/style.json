@@ -11,9 +11,6 @@
                 [
                 "setColorTheme",
                 null
-                ],
-                [
-                "wait"
                 ]
             ]
         }

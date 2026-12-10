@@ -10,8 +10,7 @@
           ["wait"],
           ["setProjection", "albers"],
           ["wait"],
-          ["setProjection", null],
-          ["wait"]
+          ["setProjection", null]
         ]
       }
     },

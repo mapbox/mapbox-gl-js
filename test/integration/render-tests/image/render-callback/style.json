@@ -9,9 +9,6 @@
           "addImage",
           "dot",
           "./image/dot.js"
-        ],
-        [
-          "wait"
         ]
       ],
       "skip-test": [

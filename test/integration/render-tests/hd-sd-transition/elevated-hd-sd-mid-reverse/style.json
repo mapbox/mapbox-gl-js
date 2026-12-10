@@ -33,9 +33,6 @@
                     "hd-roads-import",
                     "showHDRoads",
                     true
-                ],
-                [
-                    "wait"
                 ]
             ],
             "skip-test": [

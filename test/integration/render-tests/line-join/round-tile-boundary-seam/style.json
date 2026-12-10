@@ -4,11 +4,6 @@
   "metadata": {
     "test": {
       "mapMode": "static",
-      "operations": [
-        [
-          "wait"
-        ]
-      ],
       "width": 900,
       "height": 80
     }

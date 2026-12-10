@@ -16,9 +16,6 @@
           "sky",
           "sky-atmosphere-sun-intensity",
           30.0
-        ],
-        [
-          "wait"
         ]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3865"],

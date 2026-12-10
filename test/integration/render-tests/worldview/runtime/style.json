@@ -6,8 +6,7 @@
       "height": 50,
       "operations": [
         ["wait"],
-        ["setWorldview", "AD"],
-        ["wait"]
+        ["setWorldview", "AD"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "native", "threshold": 0.022}

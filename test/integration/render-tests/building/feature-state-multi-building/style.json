@@ -17,8 +17,7 @@
           "setFeatureState",
           { "source": "geojson", "id": 1 },
           { "hover": true }
-        ],
-        ["wait"]
+        ]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00339}

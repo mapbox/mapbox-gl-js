@@ -7,8 +7,7 @@
       "height": 64,
       "operations": [
         ["wait"],
-        ["setGlyphsUrl", "local://glyphs/{fontstack}AscenderDescender/{range}.pbf"],
-        ["wait"]
+        ["setGlyphsUrl", "local://glyphs/{fontstack}AscenderDescender/{range}.pbf"]
       ]
     }
   },

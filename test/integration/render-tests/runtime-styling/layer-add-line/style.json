@@ -12,9 +12,6 @@
             "type": "line",
             "source": "geojson"
           }
-        ],
-        [
-          "wait"
         ]
       ]
     }

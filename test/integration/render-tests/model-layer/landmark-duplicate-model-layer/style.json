@@ -4,9 +4,6 @@
     "test": {
       
       "height": 512,
-      "operations": [
-        ["wait"]
-      ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1872"],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "bug: assert fails in debug builds (multiple model layers with the same source) - MAPS3D-1872"}

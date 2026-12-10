@@ -9,8 +9,7 @@
         ["wait"],
         ["rotateTo", 180, {
           "duration": 0
-        }],
-        ["wait"]
+        }]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0005}

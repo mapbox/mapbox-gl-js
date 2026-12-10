@@ -14,8 +14,7 @@
          0
         ],
         ["wait"],
-        ["setProjection", "albers"],
-        ["wait"]
+        ["setProjection", "albers"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.005}

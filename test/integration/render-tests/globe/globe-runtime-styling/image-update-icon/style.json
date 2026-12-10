@@ -9,9 +9,6 @@
           "updateImage",
           "globe_blue",
           "./image/marker_18x18.png"
-        ],
-        [
-          "wait"
         ]
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-native-internal/issues/3348"],

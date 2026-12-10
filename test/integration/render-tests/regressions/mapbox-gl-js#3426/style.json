@@ -13,9 +13,6 @@
           "line",
           "line-width",
           10
-        ],
-        [
-          "wait"
         ]
       ]
     }

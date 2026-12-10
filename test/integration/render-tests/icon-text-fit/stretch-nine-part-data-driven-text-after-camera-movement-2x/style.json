@@ -8,8 +8,7 @@
       "pixelRatio": 2,
       "operations": [
         ["wait"],
-        ["setCameraPosition", [10, 10, 6]],
-        ["wait"]
+        ["setCameraPosition", [10, 10, 6]]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.002}

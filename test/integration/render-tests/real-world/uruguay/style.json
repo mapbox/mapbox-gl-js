@@ -8,8 +8,7 @@
       "operations": [
         ["setStyle", "local://styles/uruguay.json"],
         ["setZoom", 9 ],
-        ["setCenter", [-56.509552, -32.865788] ],
-        ["wait"]
+        ["setCenter", [-56.509552, -32.865788] ]
       ]
     }
   },

@@ -10,9 +10,6 @@
           "background",
           "visibility",
           "visible"
-        ],
-        [
-          "wait"
         ]
       ]
     }

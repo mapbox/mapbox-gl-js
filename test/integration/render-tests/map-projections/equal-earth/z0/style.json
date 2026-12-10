@@ -5,8 +5,7 @@
       "height": 512,
       "width": 512,
       "operations": [
-        ["setProjection", "equalEarth"],
-        ["wait"]
+        ["setProjection", "equalEarth"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "native", "threshold": 0.001}

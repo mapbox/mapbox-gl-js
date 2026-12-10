@@ -83,9 +83,6 @@
               "fill-extrusion-height": 10
             }
           }
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

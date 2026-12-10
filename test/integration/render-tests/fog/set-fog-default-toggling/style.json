@@ -13,8 +13,7 @@
             "space-color": "rgb(0, 0, 0)"
           }],
           ["wait"],
-          ["setFog", {}],
-          ["wait"]
+          ["setFog", {}]
         ],
         "skip-test": [
           {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}

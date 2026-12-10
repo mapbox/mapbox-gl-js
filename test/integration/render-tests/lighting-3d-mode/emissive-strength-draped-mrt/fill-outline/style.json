@@ -5,9 +5,6 @@
       "width": 64,
       "height": 64,
       "forceEmissiveFallback": true,
-      "operations": [
-        [ "wait" ]
-      ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00075}
       ]

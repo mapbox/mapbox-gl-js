@@ -13,9 +13,6 @@
           "symbol",
           "icon-size",
           2
-        ],
-        [
-          "wait"
         ]
       ],
       "spriteFormat": "raster"

@@ -4,12 +4,7 @@
     "test": {
       "width": 384,
       "height": 384,
-      "scaleFactor": 2,
-      "operations": [
-        [
-          "wait"
-        ]
-      ]
+      "scaleFactor": 2
     }
   },
   "zoom": 0.5,

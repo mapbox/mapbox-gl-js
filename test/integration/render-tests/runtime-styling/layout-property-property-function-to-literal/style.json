@@ -10,9 +10,6 @@
           "symbol",
           "icon-rotate",
           90
-        ],
-        [
-          "wait"
         ]
       ]
     }

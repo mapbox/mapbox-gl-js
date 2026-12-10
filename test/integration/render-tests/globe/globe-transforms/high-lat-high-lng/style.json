@@ -6,8 +6,7 @@
       "width": 512,
       "height": 512,
       "operations": [
-        ["setProjection", "globe"],
-        ["wait"]
+        ["setProjection", "globe"]
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-native-internal/issues/3425"],
       "image-threshold": [

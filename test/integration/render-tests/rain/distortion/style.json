@@ -6,9 +6,6 @@
       "width": 512,
       "height": 512,
       "pixelRatio": 2,
-      "operations": [
-        ["wait"]
-      ],
       "skip-test": [
         {"platform-tag-contains": "metal", "reason": "by-design: rain is covered by OpenGL and gl-js only"},
         {"platform-tag-contains": "vulkan", "reason": "by-design: rain is covered by OpenGL and gl-js only"}

@@ -27,9 +27,6 @@
             "sprite": "local://sprites/sprite",
             "layers": []
           }
-        ],
-        [
-          "wait"
         ]
       ]
     }

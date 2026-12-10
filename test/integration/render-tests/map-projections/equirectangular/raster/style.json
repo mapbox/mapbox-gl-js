@@ -14,8 +14,7 @@
          0
         ],
         ["wait"],
-        ["setProjection", "equirectangular"],
-        ["wait"]
+        ["setProjection", "equirectangular"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.005}

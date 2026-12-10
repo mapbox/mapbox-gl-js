@@ -10,9 +10,6 @@
             "symbol",
             "text-variable-anchor",
             ["bottom"]
-          ],
-          [
-            "wait"
           ]
         ]
       }

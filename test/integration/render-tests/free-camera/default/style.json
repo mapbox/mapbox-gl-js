@@ -9,8 +9,7 @@
         ["setStyle", "local://styles/chicago.json"],
         ["setZoom", 13 ],
         ["setCenter", [-87.6942445, 41.8703965]],
-        ["lookAtPoint", [-87.6942445, 41.8703965], [-1, -1, 0]],
-        ["wait"]
+        ["lookAtPoint", [-87.6942445, 41.8703965], [-1, -1, 0]]
       ]
     }
   },

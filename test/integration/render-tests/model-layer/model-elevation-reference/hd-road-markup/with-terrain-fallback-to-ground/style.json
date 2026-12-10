@@ -7,9 +7,6 @@
             "operations": [
                 [
                     "wait"
-                ],
-                [
-                    "wait"
                 ]
             ],
             "skip-test": [

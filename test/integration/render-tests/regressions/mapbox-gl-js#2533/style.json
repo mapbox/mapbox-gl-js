@@ -3,8 +3,7 @@
   "metadata": {
     "test": {
       "operations": [
-        ["setPaintProperty", "land", "fill-pattern", "zoo"],
-        ["wait"]
+        ["setPaintProperty", "land", "fill-pattern", "zoo"]
       ]
     }
   },

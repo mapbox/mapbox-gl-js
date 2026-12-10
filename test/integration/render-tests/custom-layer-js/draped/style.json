@@ -38,8 +38,7 @@
           ]
         }],
         ["wait"],
-        ["addCustomLayer", "triangle-draped"],
-        ["wait"]
+        ["addCustomLayer", "triangle-draped"]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "by-design: web-only"}

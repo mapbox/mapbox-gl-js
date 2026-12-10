@@ -5,8 +5,7 @@
       "width": 512,
       "height": 256,
       "operations": [
-        ["setProjection", "globe"],
-        ["wait"]
+        ["setProjection", "globe"]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-2397"],
       "skip-test": [

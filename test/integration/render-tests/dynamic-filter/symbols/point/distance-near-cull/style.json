@@ -5,7 +5,6 @@
         "collisionDebug": true,
         "height": 264,
         "width": 400,
-        "operations": [["wait"]],
         "image-threshold": [
           {"platform-tag-contains": "", "threshold": 0.006},
           {"platform-tag-contains": "native", "threshold": 0.02}

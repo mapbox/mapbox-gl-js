@@ -11,8 +11,7 @@
         ["removeModel", "tree-diffuse"],
         ["addModel", "tree-diffuse", "local://models/tree-no-material.glb"],
         ["wait"],
-        ["setPaintProperty", "tree-layer-combined", "model-opacity", 0.0],
-        ["wait"]
+        ["setPaintProperty", "tree-layer-combined", "model-opacity", 0.0]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00025}

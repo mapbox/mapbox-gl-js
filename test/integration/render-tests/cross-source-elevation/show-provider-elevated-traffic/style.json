@@ -22,7 +22,6 @@
                 ["setLayoutProperty", "solid-lines", "visibility", "visible"],
                 ["setLayoutProperty", "double-lines", "visibility", "visible"],
                 ["setLayoutProperty", "dashed-lines", "visibility", "visible"],
-                ["wait"],
                 ["wait"]
             ],
             "image-threshold": [

@@ -7,8 +7,7 @@
       "height": 480,
       "pixelRatio": 0.5,
       "operations": [
-        ["setStyle", "local://mapbox-gl-styles/styles/basic-v9.json"],
-        ["wait"]
+        ["setStyle", "local://mapbox-gl-styles/styles/basic-v9.json"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00022}

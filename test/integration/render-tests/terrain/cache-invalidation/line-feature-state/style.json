@@ -8,8 +8,7 @@
       "operations": [
         ["forceRenderCached", true],
         ["wait"],
-        ["setFeatureState", {"source": "geojson", "id": 1}, {"hover": true}],
-        ["wait"]
+        ["setFeatureState", {"source": "geojson", "id": 1}, {"hover": true}]
       ]
     }
   },

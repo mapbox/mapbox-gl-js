@@ -9,9 +9,6 @@
       ],
       "height": 256,
       "width": 256,
-      "operations": [
-        ["wait"]
-      ],
       "maxZoom": 11.5
     }
   },

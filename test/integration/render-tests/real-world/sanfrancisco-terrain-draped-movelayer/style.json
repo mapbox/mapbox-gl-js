@@ -21,8 +21,7 @@
         ["setTerrain", {"source": "rgbterrain"}],
         ["wait"],
         ["moveLayer", "road_major", "road_minor"],
-        ["moveLayer", "contour-line", "building"],
-        ["wait"]
+        ["moveLayer", "contour-line", "building"]
       ]
     }
   },

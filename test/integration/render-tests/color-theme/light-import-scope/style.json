@@ -10,8 +10,7 @@
         ["setTerrain", {
           "source": "rgbterrain",
           "exaggeration": 1.0
-        }],
-        ["wait"]
+        }]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00085},

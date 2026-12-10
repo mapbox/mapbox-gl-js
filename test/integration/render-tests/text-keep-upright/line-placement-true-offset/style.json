@@ -7,9 +7,6 @@
         [
           "setBearing",
           20
-        ],
-        [
-          "wait"
         ]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4310"],

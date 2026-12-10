@@ -21,8 +21,7 @@
                   "hood": [45.0, 0.0, 0.0],
                   "trunk": [-45.0, 0.0, 0.0]
               }
-          ],
-          ["wait"]
+          ]
         ],
         "image-threshold": [
           {"platform-tag-contains": "", "threshold": 0.0015}

@@ -4,8 +4,7 @@
     "test": {
       "height": 512,
       "operations": [
-        ["setPaintProperty", "tree-layer", "model-rotation", [0.0, 0, 90]],
-        ["wait"]
+        ["setPaintProperty", "tree-layer", "model-rotation", [0.0, 0, 90]]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0015}

@@ -9,9 +9,6 @@
           "setFilter",
           "symbol",
           null
-        ],
-        [
-          "wait"
         ]
       ]
     }

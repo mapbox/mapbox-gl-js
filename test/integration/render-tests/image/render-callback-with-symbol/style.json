@@ -14,9 +14,6 @@
           "addImage",
           "marker",
           "./image/marker.png"
-        ],
-        [
-          "wait"
         ]
       ],
       "skip-test": [

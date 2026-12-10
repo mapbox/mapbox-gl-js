@@ -8,7 +8,6 @@
       "collisionDebug": true,
       "operations": [
         ["setTimer", 300],
-        ["wait"],
         ["wait"]
       ],
       "image-threshold": [

@@ -28,9 +28,6 @@
         ],
         [
           "wait"
-        ],
-        [
-          "wait"
         ]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-2236"],

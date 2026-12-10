@@ -10,8 +10,7 @@
             ["wait"],
             ["setZoom", 12],
             ["wait"],
-            ["setZoom", 10],
-            ["wait"]
+            ["setZoom", 10]
         ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00074}

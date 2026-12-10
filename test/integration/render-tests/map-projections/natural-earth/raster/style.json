@@ -14,8 +14,7 @@
          0
         ],
         ["wait"],
-        ["setProjection", "naturalEarth"],
-        ["wait"]
+        ["setProjection", "naturalEarth"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.005}

@@ -10,8 +10,7 @@
           "name": "albers",
           "center": [-38, 0],
           "parallels": [90, 90]
-        }],
-        ["wait"]
+        }]
       ]
     }
   },

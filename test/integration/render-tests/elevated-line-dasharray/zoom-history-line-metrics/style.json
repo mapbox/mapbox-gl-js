@@ -11,9 +11,6 @@
         [
           "setZoom",
           1
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

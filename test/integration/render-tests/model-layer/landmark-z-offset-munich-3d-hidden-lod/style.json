@@ -6,7 +6,6 @@
       "width": 512,
       "height": 512,
       "operations": [
-        ["wait"],
         ["wait"]
       ],
       "image-threshold": [

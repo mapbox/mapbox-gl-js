@@ -43,9 +43,6 @@
               "line-pattern": "information"
             }
           }
-        ],
-        [
-          "wait"
         ]
       ]
     }

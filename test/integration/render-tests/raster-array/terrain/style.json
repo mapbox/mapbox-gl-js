@@ -11,8 +11,7 @@
           "precipitations",
           "raster-array-band",
           "1708362000"
-        ],
-        ["wait"]
+        ]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-1924"],
       "skip-test": [

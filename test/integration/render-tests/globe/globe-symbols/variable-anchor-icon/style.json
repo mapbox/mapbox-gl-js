@@ -5,8 +5,7 @@
       "height": 256,
       "width": 256,
       "operations": [
-        ["setProjection", "globe"],
-        ["wait"]
+        ["setProjection", "globe"]
       ]
     }
   },

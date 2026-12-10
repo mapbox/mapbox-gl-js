@@ -10,9 +10,6 @@
           "updateImage",
           "park",
           "./image/marker_20x20.png"
-        ],
-        [
-          "wait"
         ]
       ]
     }

@@ -9,8 +9,7 @@
         ["wait"],
         ["removeFeatureState", {"source": "geojson", "id": 0}],
         ["wait"],
-        ["setFeatureState", {"source": "geojson", "id": 0}, {"hover": true}],
-        ["wait"]
+        ["setFeatureState", {"source": "geojson", "id": 0}, {"hover": true}]
       ]
     }
   },

@@ -68,9 +68,6 @@
               "fill-pattern": "pattern"
             }
           }
-        ],
-        [
-          "wait"
         ]
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-native-internal/issues/3348"],

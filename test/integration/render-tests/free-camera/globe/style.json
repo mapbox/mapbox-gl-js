@@ -7,8 +7,7 @@
       "height": 256,
       "operations": [
         ["setCameraPosition", [0, 10, 8000000]],
-        ["lookAtPoint", [15, 40]],
-        ["wait"]
+        ["lookAtPoint", [15, 40]]
       ]
     }
   },

@@ -32,9 +32,6 @@
             "addImage",
             "marker",
           "./sprites/1x.png"
-        ],
-        [
-            "wait"
         ]
       ]
     }

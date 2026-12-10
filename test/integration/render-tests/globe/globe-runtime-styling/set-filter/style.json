@@ -9,8 +9,7 @@
           "setFilter",
           "places",
           ["==", "region", "Europe"]
-        ],
-        ["wait"]
+        ]
       ]
     }
   },

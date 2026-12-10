@@ -12,9 +12,6 @@
         [
           "setScaleFactor",
           2
-        ],
-        [
-          "wait"
         ]
       ]
     }

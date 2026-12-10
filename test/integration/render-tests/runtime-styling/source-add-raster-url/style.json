@@ -24,9 +24,6 @@
                 "raster-fade-duration": 0
             }
           }
-        ],
-        [
-          "wait"
         ]
       ]
     }

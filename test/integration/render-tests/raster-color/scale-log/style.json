@@ -22,11 +22,6 @@
           "platform-tag-contains": "native-android",
           "threshold": 0.07
         }
-      ],
-      "operations": [
-        [
-          "wait"
-        ]
       ]
     }
   },

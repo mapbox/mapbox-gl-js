@@ -8,8 +8,7 @@
       "width": 64,
       "operations": [
             ["wait"],
-            ["setPitch", 45],
-            ["wait"]
+            ["setPitch", 45]
         ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00037}

@@ -16,8 +16,7 @@
           "basemap",
           "lightPreset",
           "night"
-        ],
-        ["wait"]
+        ]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.005}

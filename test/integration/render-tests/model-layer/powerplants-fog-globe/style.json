@@ -7,8 +7,7 @@
       "operations": [
         ["setProjection", "globe"],
         ["wait"],
-        ["setZoom", 4.01],
-        ["wait"]
+        ["setZoom", 4.01]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00107}

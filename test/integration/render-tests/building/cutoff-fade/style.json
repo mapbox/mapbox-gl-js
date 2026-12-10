@@ -8,7 +8,6 @@
       "operations": [
         ["setPadding", {"top": 256, "left": 0, "bottom": 0, "right": 0}],
         ["wait"],
-        ["wait"],
         ["wait"]
       ],
       "image-threshold": [

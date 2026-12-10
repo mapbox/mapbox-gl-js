@@ -5,8 +5,7 @@
       "height": 256,
       "width": 256,
       "operations": [
-        ["setProjection", "albers"],
-        ["wait"]
+        ["setProjection", "albers"]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1494"]
     }

@@ -5,11 +5,6 @@
             "mapMode": "static",
             "width": 256,
             "height": 128,
-            "operations": [
-                [
-                    "wait"
-                ]
-            ],
             "spriteFormat": "raster",
             "image-threshold": [
                 {"platform-tag-contains": "", "threshold": 0.00035}

@@ -105,8 +105,7 @@
               "fill-color": "rgba(255, 0, 0, 0.1)"
             }
           }
-        ],
-        ["wait"]
+        ]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00154}

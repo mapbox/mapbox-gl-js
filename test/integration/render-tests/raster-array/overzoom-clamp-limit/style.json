@@ -4,8 +4,7 @@
   "metadata": {
     "test": {
       "width": 256,
-      "height": 256,
-      "operations": [["wait"]]
+      "height": 256
     }
   },
   "center": [135.0053045734985, 36.00653610439714],

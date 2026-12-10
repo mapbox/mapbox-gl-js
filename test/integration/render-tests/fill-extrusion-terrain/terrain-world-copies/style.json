@@ -9,8 +9,7 @@
         ["setTerrain", {
             "source": "rgbterrain",
             "exaggeration": 10
-        }],
-        ["wait"]
+        }]
       ]
     }
   },

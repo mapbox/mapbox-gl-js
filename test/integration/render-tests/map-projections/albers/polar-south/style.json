@@ -12,8 +12,7 @@
           "name": "albers",
           "center": [-40, 0],
           "parallels": [-90, -90]
-        }],
-        ["wait"]
+        }]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2150"]
     }

@@ -6,8 +6,7 @@
       "width": 64,
       "height": 32,
       "operations": [
-        ["addImage", "pattern", "./image/solid-8x8.png"],
-        ["wait"]
+        ["addImage", "pattern", "./image/solid-8x8.png"]
       ]
     }
   },

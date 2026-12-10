@@ -9,7 +9,6 @@
         ["setProjection", "globe"],
         ["setZoom", 6.01],
         ["setProjection", "mercator"],
-        ["wait"],
         ["wait"]
       ],
       "image-threshold": [

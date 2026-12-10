@@ -26,8 +26,7 @@
                     "updateImage",
                     "marker",
                     "./image/marker2_18x18.png"
-                ],
-                ["wait"]
+                ]
             ]
         }
     },

@@ -13,7 +13,6 @@
         }],
         ["setLayoutProperty", "poi-label", "symbol-z-elevate", true],
         ["wait"],
-        ["wait"],
         ["wait"]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4293"],

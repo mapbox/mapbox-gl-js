@@ -9,8 +9,7 @@
         ["wait"],
         ["setTerrain", {
           "exaggeration": 1
-        }],
-        ["wait"]
+        }]
       ]
     }
   },

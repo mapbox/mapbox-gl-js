@@ -8,10 +8,7 @@
         {"platform-tag-contains": "native", "reason": "missing-feature: raster-mask paint property - mapbox/mapbox-sdk#20008"}
       ],
       "height": 256,
-      "width": 256,
-      "operations": [
-        ["wait"]
-      ]
+      "width": 256
     }
   },
   "projection": {

@@ -22,9 +22,6 @@
           "layer",
           "visibility",
           "visible"
-        ],
-        [
-          "wait"
         ]
       ]
     }

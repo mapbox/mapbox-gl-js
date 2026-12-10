@@ -9,8 +9,7 @@
         ["setTerrain", {
           "source": "rgbterrain",
           "exaggeration": 0.03
-        }],
-        ["wait"]
+        }]
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-js/issues/10181"],
       "skip-test": [

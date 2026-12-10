@@ -24,9 +24,6 @@
             "source": "vector",
             "source-layer": "water"
           }
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

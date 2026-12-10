@@ -21,9 +21,6 @@
         [
           "setBearing",
           3
-        ],
-        [
-          "wait"
         ]
       ]
     }

@@ -22,9 +22,6 @@
             "padding": 20,
             "animate": false
           }
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

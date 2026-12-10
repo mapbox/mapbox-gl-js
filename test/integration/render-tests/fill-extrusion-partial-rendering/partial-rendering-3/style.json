@@ -12,8 +12,7 @@
           "3d-buildings",
           80801,
           "Expect reduced vertex count due to precise frustum culling. ~3/4 * 112399"
-        ],
-        ["wait"]
+        ]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0009}

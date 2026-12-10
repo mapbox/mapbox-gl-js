@@ -4,8 +4,7 @@
     "test": {
       "height": 256,
       "operations": [
-        ["setLight", {"intensity": 0.2}],
-        ["wait"]
+        ["setLight", {"intensity": 0.2}]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0008}

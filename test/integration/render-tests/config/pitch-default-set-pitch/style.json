@@ -7,8 +7,7 @@
       "height": 16,
       "operations": [
         ["wait"],
-        ["setPitch", 60],
-        ["wait"]
+        ["setPitch", 60]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4478"],
       "skip-test": [

@@ -24,9 +24,6 @@
                 [
                     "pinBooleanTransitionProgress",
                     0.5
-                ],
-                [
-                    "wait"
                 ]
             ],
             "skip-test": [

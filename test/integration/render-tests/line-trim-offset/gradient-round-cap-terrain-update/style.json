@@ -7,8 +7,7 @@
       "operations": [
         ["wait"],
         ["wait"],
-        ["setPaintProperty", "line", "line-trim-offset", [0.0, 0.2]],
-        ["wait"]
+        ["setPaintProperty", "line", "line-trim-offset", [0.0, 0.2]]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0004}

@@ -8,8 +8,7 @@
         ["wait"],
         ["wait"],
         ["wait"],
-        ["setPaintProperty", "line", "line-gradient", null],
-        ["wait"]
+        ["setPaintProperty", "line", "line-gradient", null]
       ]
     }
   },

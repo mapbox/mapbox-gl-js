@@ -26,8 +26,7 @@
             2.5,
             0
           ]
-        ],
-        ["wait"]
+        ]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0018}

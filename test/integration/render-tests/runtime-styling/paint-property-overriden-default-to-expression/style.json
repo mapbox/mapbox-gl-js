@@ -10,9 +10,6 @@
           "text",
           "text-color",
           ["get", "color"]
-        ],
-        [
-          "wait"
         ]
       ]
     }

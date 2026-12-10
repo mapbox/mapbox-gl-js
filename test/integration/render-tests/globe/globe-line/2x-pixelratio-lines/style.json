@@ -6,8 +6,7 @@
       "width": 128,
       "pixelRatio": 4,
       "operations": [
-        ["setProjection", "globe"],
-        ["wait"]
+        ["setProjection", "globe"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "native", "threshold": 0.0027},

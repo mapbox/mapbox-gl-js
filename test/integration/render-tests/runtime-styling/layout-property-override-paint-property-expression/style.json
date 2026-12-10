@@ -10,9 +10,6 @@
           "text",
           "text-field",
           ["format", ["get", "name_en"], {"text-color": "#5F4B8B"}]
-        ],
-        [
-          "wait"
         ]
       ]
     }

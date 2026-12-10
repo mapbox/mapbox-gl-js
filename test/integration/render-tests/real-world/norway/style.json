@@ -8,8 +8,7 @@
       "operations": [
         ["setStyle", "local://styles/norway.json"],
         ["setZoom", 12 ],
-        ["setCenter", [10.8181, 64.863174] ],
-        ["wait"]
+        ["setCenter", [10.8181, 64.863174] ]
       ]
     }
   },

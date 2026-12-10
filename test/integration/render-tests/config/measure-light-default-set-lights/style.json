@@ -13,8 +13,7 @@
             {"id": "environment", "type": "ambient", "properties": {"intensity": 1}},
             {"id": "sun", "type": "directional", "properties": {"intensity": 1}}
           ]
-        ],
-        ["wait"]
+        ]
       ]
     }
   },

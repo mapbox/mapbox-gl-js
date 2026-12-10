@@ -48,8 +48,7 @@
           ]
         }],
         ["wait"],
-        ["addCustomLayer", "unwrapped-tile-draped"],
-        ["wait"]
+        ["addCustomLayer", "unwrapped-tile-draped"]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "by-design: web-only"}

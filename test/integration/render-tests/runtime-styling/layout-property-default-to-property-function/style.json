@@ -13,9 +13,6 @@
             "type": "identity",
             "property": "rotate"
           }
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

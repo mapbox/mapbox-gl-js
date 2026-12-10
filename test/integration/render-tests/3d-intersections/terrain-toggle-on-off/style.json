@@ -20,9 +20,6 @@
                 [
                     "setTerrain",
                     null
-                ],
-                [
-                    "wait"
                 ]
             ],
             "spriteFormat": "raster",

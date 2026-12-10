@@ -9,8 +9,7 @@
         ["setStyle", "local://styles/chicago.json"],
         ["setCameraPosition", [-87.7942445, 41.7703965, 10000.0]],
         ["lookAtPoint", [-87.6942445, 41.8703965]],
-        ["setZoom", 13 ],
-        ["wait"]
+        ["setZoom", 13 ]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}

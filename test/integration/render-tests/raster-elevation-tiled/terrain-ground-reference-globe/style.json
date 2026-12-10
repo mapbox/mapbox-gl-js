@@ -4,11 +4,6 @@
     "test": {
       "height": 300,
       "width": 512,
-      "operations": [
-        [
-          "wait"
-        ]
-      ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0013},
         {"platform-tag-contains": "native", "threshold": 0.0072},

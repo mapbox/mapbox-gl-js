@@ -7,8 +7,7 @@
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4327"],
       "operations": [
         ["wait"],
-        ["setZoom", 3.0],
-        ["wait"]
+        ["setZoom", 3.0]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00065},

@@ -10,9 +10,6 @@
       "skip-test": [
         {"platform-tag-contains": "native-android-gl-mali", "reason": "flaky: the wireframe image differs between CI runs (checked nov-2026) - MAPSPERF-86"}
       ],
-      "operations": [
-        ["wait"]
-      ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0021}
       ]

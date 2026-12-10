@@ -11,9 +11,6 @@
             "id": "background",
             "type": "background"
           }
-        ],
-        [
-          "wait"
         ]
       ]
     }

@@ -13,9 +13,6 @@
           "circle",
           "circle-radius",
           ["get", "radius"]
-        ],
-        [
-          "wait"
         ]
       ]
     }

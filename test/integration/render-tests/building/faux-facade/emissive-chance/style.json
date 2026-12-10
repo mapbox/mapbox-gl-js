@@ -7,8 +7,7 @@
       "width": 256,
       "operations": [
         ["wait"],
-        ["setPaintProperty", "building", "building-facade-emissive-chance", 0.6],
-        ["wait"]
+        ["setPaintProperty", "building", "building-facade-emissive-chance", 0.6]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.000506},

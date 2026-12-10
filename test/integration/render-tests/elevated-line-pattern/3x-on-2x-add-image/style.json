@@ -57,9 +57,6 @@
               "line-pattern": "pattern"
             }
           }
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

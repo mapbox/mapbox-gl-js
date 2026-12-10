@@ -19,8 +19,7 @@
             "line-emissive-strength": 1,
             "line-occlusion-opacity": 1
           }
-        }],
-        ["wait"]
+        }]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0006}

@@ -35,8 +35,7 @@
             ]
           }],
           ["wait"],
-          ["setProjection", null],
-          ["wait"]
+          ["setProjection", null]
         ],
         "image-threshold": [
           {"platform-tag-contains": "", "threshold": 0.0004}

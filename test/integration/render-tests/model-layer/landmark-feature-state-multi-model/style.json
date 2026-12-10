@@ -17,8 +17,7 @@
           "setFeatureState",
           {"source": "landmark", "id": 14543549},
           {"selected": true}
-        ],
-        ["wait"]
+        ]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.001}

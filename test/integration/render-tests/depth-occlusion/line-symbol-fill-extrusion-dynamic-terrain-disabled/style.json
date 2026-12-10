@@ -9,8 +9,7 @@
       "operations": [
         ["wait"],
         ["wait"],
-        ["setZoom", 14.1],
-        ["wait"]
+        ["setZoom", 14.1]
       ]
     }
   },

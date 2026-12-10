@@ -14,9 +14,6 @@
             "bottom": 0,
             "right": 0
           }
-        ],
-        [
-          "wait"
         ]
       ],
       "skip-test": [

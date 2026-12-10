@@ -8,9 +8,6 @@
         [
           "removeLayer",
           "raster"
-        ],
-        [
-          "wait"
         ]
       ]
     }

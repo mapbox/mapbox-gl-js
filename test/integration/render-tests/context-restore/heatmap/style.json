@@ -6,8 +6,7 @@
       "width": 256,
       "operations": [
         ["wait"],
-        ["forceContextRestart"],
-        ["wait"]
+        ["forceContextRestart"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00675}

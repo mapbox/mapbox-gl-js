@@ -7,8 +7,7 @@
       "operations": [
         ["setCenter", [-113.231881, 35.99282]],
         ["wait"],
-        ["setZoom", 15.28],
-        ["wait"]
+        ["setZoom", 15.28]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2132", "https://mapbox.atlassian.net/browse/MAPSNAT-1642"],
       "skip-test": [

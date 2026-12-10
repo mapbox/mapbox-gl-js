@@ -6,8 +6,7 @@
       "width": 512,
       "operations": [
         ["wait"],
-        ["setZoom", 3.0],
-        ["wait"]
+        ["setZoom", 3.0]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0007}

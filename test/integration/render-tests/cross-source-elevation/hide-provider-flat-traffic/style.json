@@ -14,8 +14,7 @@
                 ["setLayoutProperty", "road-hatched-area", "visibility", "none"],
                 ["setLayoutProperty", "solid-lines", "visibility", "none"],
                 ["setLayoutProperty", "double-lines", "visibility", "none"],
-                ["setLayoutProperty", "dashed-lines", "visibility", "none"],
-                ["wait"]
+                ["setLayoutProperty", "dashed-lines", "visibility", "none"]
             ],
             "image-threshold": [
                 {"platform-tag-contains": "", "threshold": 0.00035}

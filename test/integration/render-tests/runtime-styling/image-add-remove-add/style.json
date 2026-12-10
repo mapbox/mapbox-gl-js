@@ -32,9 +32,6 @@
             "addImage",
             "marker",
             "./sprites/dark.png"
-        ],
-        [
-            "wait"
         ]
       ]
     }

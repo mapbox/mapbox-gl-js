@@ -67,9 +67,6 @@
               "fill-pattern": "pattern"
             }
           }
-        ],
-        [
-          "wait"
         ]
       ],
       "image-threshold": [

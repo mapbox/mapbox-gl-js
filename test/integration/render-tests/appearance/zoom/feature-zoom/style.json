@@ -8,8 +8,7 @@
       "width": 64,
       "operations": [
             ["wait"],
-            ["setZoom", 12],
-            ["wait"]
+            ["setZoom", 12]
         ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00074}

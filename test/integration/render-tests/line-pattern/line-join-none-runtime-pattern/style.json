@@ -7,8 +7,7 @@
       "height": 256,
       "operations": [
         ["wait"],
-        ["setPaintProperty", "line", "line-pattern", "border-dot-13"],
-        ["wait"]
+        ["setPaintProperty", "line", "line-pattern", "border-dot-13"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00228},

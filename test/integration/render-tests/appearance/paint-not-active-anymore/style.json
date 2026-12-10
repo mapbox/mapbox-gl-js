@@ -10,8 +10,7 @@
         ["wait"],
         ["setFeatureState", {"source": "geojson", "id": 1}, {"hover": true}],
         ["wait"],
-        ["setFeatureState", {"source": "geojson", "id": 1}, {"hover": false}],
-        ["wait"]
+        ["setFeatureState", {"source": "geojson", "id": 1}, {"hover": false}]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.001}

@@ -14,8 +14,7 @@
          0
         ],
         ["wait"],
-        ["setProjection", "lambertConformalConic"],
-        ["wait"]
+        ["setProjection", "lambertConformalConic"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.005}

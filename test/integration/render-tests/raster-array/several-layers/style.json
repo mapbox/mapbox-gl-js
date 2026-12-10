@@ -11,8 +11,7 @@
           "precipitations-2",
           "raster-array-band",
           "1708329600"
-        ],
-        ["wait"]
+        ]
       ],
       "image-threshold": [
         {"platform-tag-contains": "native-android", "threshold": 0.00045}

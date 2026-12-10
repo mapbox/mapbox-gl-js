@@ -16,9 +16,6 @@
           "setZoom",
           13,
           null
-        ],
-        [
-          "wait"
         ]
       ]
     }

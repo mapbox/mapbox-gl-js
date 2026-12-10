@@ -6,8 +6,7 @@
       "operations": [
         ["addModel", "tree", "local://models/tree.glb"],
         ["wait"],
-        ["addModel", "tree", "local://models/nested-cubes.glb"],
-        ["wait"]
+        ["addModel", "tree", "local://models/nested-cubes.glb"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00035}

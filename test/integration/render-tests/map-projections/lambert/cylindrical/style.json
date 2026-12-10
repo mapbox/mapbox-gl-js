@@ -8,8 +8,7 @@
         "operations": [
           ["setStyle", "local://mapbox-gl-styles/styles/basic-v9.json"],
           ["wait"],
-          ["setProjection", {"name": "lambertConformalConic", "parallels": [30, -30]}],
-          ["wait"]
+          ["setProjection", {"name": "lambertConformalConic", "parallels": [30, -30]}]
         ]
       }
     },

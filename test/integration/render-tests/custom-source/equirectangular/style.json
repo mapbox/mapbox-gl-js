@@ -22,8 +22,7 @@
           }
         ],
         ["wait"],
-        ["setProjection", "equirectangular"],
-        ["wait"]
+        ["setProjection", "equirectangular"]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}

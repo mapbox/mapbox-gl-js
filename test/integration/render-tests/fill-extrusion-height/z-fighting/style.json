@@ -7,8 +7,7 @@
       "operations": [
         ["wait"],
         ["setPaintProperty", "extrusion", "fill-extrusion-ambient-occlusion-intensity", 0.001],
-        ["setPaintProperty", "extrusion-pattern", "fill-extrusion-ambient-occlusion-intensity", 0.001],
-        ["wait"]
+        ["setPaintProperty", "extrusion-pattern", "fill-extrusion-ambient-occlusion-intensity", 0.001]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.008}

@@ -11,8 +11,7 @@
           "left": 0.0,
           "bottom": 0.0,
           "right": 450.0
-        }],
-        ["wait"]
+        }]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3865"],
       "skip-test": [

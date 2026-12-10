@@ -77,8 +77,7 @@
           ]
         }],
         ["wait"],
-        ["setProjection", "winkelTripel"],
-        ["wait"]
+        ["setProjection", "winkelTripel"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0005},

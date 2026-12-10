@@ -7,8 +7,7 @@
       "height": 676,
       "pixelRatio": 0.125,
       "operations": [
-        ["setProjection", "globe"],
-        ["wait"]
+        ["setProjection", "globe"]
       ]
     }
   },

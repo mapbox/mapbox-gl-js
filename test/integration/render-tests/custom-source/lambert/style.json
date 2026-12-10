@@ -23,8 +23,7 @@
           }
         ],
         ["wait"],
-        ["setProjection", "lambertConformalConic"],
-        ["wait"]
+        ["setProjection", "lambertConformalConic"]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}

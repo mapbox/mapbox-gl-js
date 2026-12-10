@@ -7,8 +7,7 @@
       "height": 16,
       "operations": [
         ["wait"],
-        ["setZoom", 2],
-        ["wait"]
+        ["setZoom", 2]
       ]
     }
   },

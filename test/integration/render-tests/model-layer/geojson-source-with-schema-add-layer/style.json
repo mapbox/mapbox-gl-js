@@ -23,8 +23,7 @@
             }
             }
         ],
-        ["addModel", "tree-diffuse", "local://models/tree-no-material.glb"],
-        ["wait"]
+        ["addModel", "tree-diffuse", "local://models/tree-no-material.glb"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0015}
