@@ -10,3 +10,4 @@
  - [ ] Tag `@mapbox/gl-native` if this PR includes shader changes or needs a native port.
  - [ ] Tag `@mapbox/gl-native` if this PR disables any test because it also needs to be disabled on their side.
  - [ ] Create a ticket for `gl-native` to groom in the [MAPSNAT JIRA queue](https://mapbox.atlassian.net/jira/software/c/projects/MAPSNAT/list) if this PR includes shader changes or features not present in the native side or if it disables a test that's not disabled there.
+ - [ ] I guarantee that this contribution was not authored in Russia, Belarus, or China. See [Restricted locations](https://github.com/mapbox/mapbox-gl-js/blob/main/CONTRIBUTING.md#restricted-locations).
