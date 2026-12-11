@@ -159,12 +159,10 @@ export async function renderMap(style, options, currentTestName) {
         mapRef.current._spriteFormat = options.spriteFormat;
     }
 
+    const staticMapMode = (options.mapMode || 'static') === 'static';
+
     if (mapRef.current) {
-        // Static mode for the global placement algorithm only:
-        // defer placement until every source has finished loading, so the captured frame
-        // cannot be biased by the order tile responses happened to arrive in.
-        const usesGlobalPlacement = options.globalPlacement || options.placementAlgorithm === 'global';
-        mapRef.current._staticMode = Boolean(usesGlobalPlacement && options.staticMode !== false);
+        mapRef.current._staticMode = staticMapMode;
     }
 
     if (options.forceEmissiveFallback && mapRef.current) {

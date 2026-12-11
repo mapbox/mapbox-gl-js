@@ -551,8 +551,10 @@ export class Map extends Camera {
     _shouldCheckAccess!: boolean;
     _fadeDuration: number;
     _placementAlgorithm: PlacementAlgorithmName;
-    // Test-only. While any source still has incomplete tiles, no placement runs at all,
-    // so the first (and only) placement pass sees the full tile set and cannot be biased by tile arrival order.
+    // Test-only. Symbols don't fade. With the global placement algorithm, no placement runs at all while any source
+    // still has incomplete tiles, so the first placement pass sees the full tile set and cannot be biased by tile
+    // arrival order. The default placement can't defer: a symbol bucket creates its opacity buffer on upload from
+    // the opacities that the placement writes, so a bucket uploaded before any placement gets an empty buffer.
     // Set by the render-test harness (test/integration/render-tests/utils.ts).
     _staticMode: boolean;
     _crossSourceCollisions: boolean;
@@ -4707,7 +4709,7 @@ export class Map extends Camera {
 
         this._updateProjectionTransition();
 
-        const fadeDuration = this._isInitialLoad ? 0 : this._fadeDuration;
+        const fadeDuration = this._isInitialLoad || this._staticMode ? 0 : this._fadeDuration;
 
         // If the style has changed, the map is being zoomed, or a transition or fade is in progress:
         //  - Apply style changes (in a batch)
@@ -4757,7 +4759,7 @@ export class Map extends Camera {
         }
 
         if (this.style) {
-            const placementDirtyUnconditionally = this._staticMode && !this.style.loaded();
+            const placementDirtyUnconditionally = this._staticMode && this._placementAlgorithm === 'global' && !this.style.loaded();
             // Run no placement at all while any
             // source has incomplete tiles, so the first pass sees the full tile set
             // and cannot be biased by tile arrival order.

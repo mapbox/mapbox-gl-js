@@ -3,6 +3,7 @@
   "version": 8,
   "metadata": {
     "test": {
+      "mapMode": "continuous",
       "fadeDuration": 1000,
       "width": 64,
       "height": 64,
@@ -21,9 +22,9 @@
         ["setTimer", 1500],
         ["wait"]
       ],
-      "tickets": ["https://github.com/mapbox/mapbox-gl-native/issues/10619"],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4565"],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "runner-limitation: the native runner does not support transition tests - mapbox/mapbox-gl-native#10619"}
+        {"platform-tag-contains": "native", "reason": "bug: GL Native ignores raster-fade-duration and doesn't retain tiles for cross-fading - MAPSNAT-4565"}
       ]
     }
   },

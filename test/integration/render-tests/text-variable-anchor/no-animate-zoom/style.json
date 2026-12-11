@@ -3,6 +3,7 @@
   "version": 8,
   "metadata": {
     "test": {
+      "mapMode": "continuous",
       "height": 256,
       "width": 256,
       "fadeDuration": 100,

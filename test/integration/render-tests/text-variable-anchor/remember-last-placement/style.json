@@ -5,30 +5,14 @@
     "test": {
       "height": 256,
       "width": 256,
-      "fadeDuration": 100,
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4329"],
       "operations": [
-        ["setTimer", 100],
-        ["wait"],
-        ["setTimer", 200],
         ["wait"],
         ["setZoom", 0.6],
         ["wait"],
-        ["setTimer", 300],
-        ["wait"],
-        ["setTimer", 400],
-        ["wait"],
         ["setZoom", 0],
         ["wait"],
-        ["setTimer", 500],
-        ["wait"],
-        ["setTimer", 600],
-        ["wait"],
         ["setZoom", 1.7],
-        ["wait"],
-        ["setTimer", 700],
-        ["wait"],
-        ["setTimer", 800],
         ["wait"]
       ]
     }
