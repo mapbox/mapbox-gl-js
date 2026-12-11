@@ -1,6 +1,6 @@
 {
   "name": "@mapbox/mapbox-gl-style-spec",
-  "version": "14.38.0-SNAPSHOT-12-10--01-31.git-2b5ca69",
+  "version": "14.38.0-SNAPSHOT-12-11--01-30.git-6546994",
   "description": "a specification for mapbox gl styles",
   "author": "Mapbox",
   "license": "SEE LICENSE IN LICENSE.txt",
