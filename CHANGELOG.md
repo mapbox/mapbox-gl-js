@@ -13,6 +13,8 @@
 - Fix globe symbol size during the globe-to-Mercator transition.
 - Fix an uncaught error when the map is removed or the style is replaced while a `color-theme` is still loading.
 - Add `DragPanHandler#getInertiaOptions` and `DragPanHandler#setInertiaOptions` to read and set the drag-pan inertia options without enabling the handler.
+- Fix data-driven paint properties that read GeoJSON array or object properties falling back to their default value after runtime map updates.
+- Breaking: `queryRenderedFeatures` and `querySourceFeatures` now return GeoJSON array and object property values as arrays and objects instead of JSON strings.
 
 ## 3.37.0
 

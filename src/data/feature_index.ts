@@ -9,6 +9,7 @@ import {PbfReader} from 'pbf';
 import Feature from '../util/vectortile_to_geojson';
 import {arraysIntersect, mapObject, warnOnce} from '../util/util';
 import {register} from '../util/web_worker_transfer';
+import {restoreJsonValues} from '../source/vector_tile_to_pbf';
 import {polygonIntersectsBox} from '../util/intersection_tests';
 import {PossiblyEvaluated} from '../style/properties';
 import {FeatureIndexArray} from './array_types';
@@ -120,6 +121,7 @@ class FeatureIndex {
     loadVTLayers(): Record<string, VectorTileLayer> {
         if (!this.vtLayers) {
             this.vtLayers = new VectorTile(new PbfReader(this.rawTileData)).layers;
+            restoreJsonValues(this.vtLayers, this.rawTileData);
             this.sourceLayerCoder = new DictionaryCoder(this.vtLayers ? Object.keys(this.vtLayers).sort() : ['_geojsonTileLayer']);
             this.vtFeatures = {};
             for (const layer in this.vtLayers) {

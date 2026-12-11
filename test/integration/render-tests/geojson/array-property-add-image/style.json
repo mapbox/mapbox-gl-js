@@ -1,0 +1,67 @@
+{
+  "description": "Adding an image re-evaluates an icon color that depends on it and reads an item of a GeoJSON array property; the icon turns from blue to red.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 32,
+      "height": 32,
+      "operations": [
+        [
+          "addImage",
+          "line.sdf",
+          "./image/line.sdf.png",
+          {
+            "sdf": true
+          }
+        ],
+        [
+          "addLayer",
+          {
+            "id": "symbol",
+            "type": "symbol",
+            "source": "geojson",
+            "layout": {
+              "icon-image": "line.sdf"
+            },
+            "paint": {
+              "icon-color": [
+                "match",
+                ["to-string", ["coalesce", ["image", "marker"], ["image", "line.sdf"]]],
+                "marker",
+                ["to-color", ["at", 1, ["get", "values"]]],
+                "blue"
+              ]
+            }
+          }
+        ],
+        [
+          "wait"
+        ],
+        [
+          "addImage",
+          "marker",
+          "./image/marker.png"
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "geometry": {
+          "type": "Point",
+          "coordinates": [0, 0]
+        },
+        "properties": {
+          "values": [0, "red"]
+        }
+      }
+    }
+  },
+  "layers": []
+}

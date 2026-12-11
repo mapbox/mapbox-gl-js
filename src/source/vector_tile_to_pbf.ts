@@ -1,7 +1,12 @@
 import EXTENT from '../style-spec/data/extent';
-import {PbfWriter} from 'pbf';
+import {PbfReader, PbfWriter} from 'pbf';
 
 import type {Feature} from './geojson_wrapper';
+import type {VectorTileLayer} from '@mapbox/vector-tile';
+
+// Layer extension field (MVT reserves 16 and up) listing the indices of values that are
+// JSON-stringified arrays or objects, since the vector tile format only stores scalars.
+const JSON_VALUES_FIELD = 16;
 
 /**
  * Encodes a set of GeoJSON-like features as vector tiles.
@@ -20,27 +25,36 @@ function writeLayer({name, features}: {name: string, features: readonly Feature[
     pbf.writeStringField(1, name);
     pbf.writeVarintField(5, EXTENT);
 
-    const keys = new Map<string, number>();
-    const values = new Map<unknown, number>();
-
     const context: FeatureContext = {
-        keys,
-        values,
+        keys: new Map(),
+        values: new Map(),
+        jsonValues: new Map(),
+        valueList: [],
         feature: null
     };
     for (const feature of features) {
         context.feature = feature;
         pbf.writeMessage(2, writeFeature, context);
     }
-    for (const key of keys.keys()) {
+    for (const key of context.keys.keys()) {
         pbf.writeStringField(3, key);
     }
-    for (const value of values.keys()) {
+    for (const value of context.valueList) {
         pbf.writeMessage(4, writeValue, value);
+    }
+    if (context.jsonValues.size) {
+        pbf.writePackedVarint(JSON_VALUES_FIELD, [...context.jsonValues.values()]);
     }
 }
 
-type FeatureContext = {keys: Map<string, number>, values: Map<unknown, number>, feature: Feature | null};
+type FeatureContext = {
+    keys: Map<string, number>;
+    values: Map<string | number | boolean, number>;
+    // Arrays and objects, JSON-stringified; kept apart so they never share an index with a plain string.
+    jsonValues: Map<string, number>;
+    valueList: Array<string | number | boolean>;
+    feature: Feature | null;
+};
 
 function writeFeature(context: FeatureContext, pbf: PbfWriter) {
     const feature = context.feature!;
@@ -57,10 +71,10 @@ function writeFeature(context: FeatureContext, pbf: PbfWriter) {
     pbf.writeMessage(4, writeGeometry, feature);
 }
 
-function writeProperties({keys, values, feature}: FeatureContext, pbf: PbfWriter) {
+function writeProperties({keys, values, jsonValues, valueList, feature}: FeatureContext, pbf: PbfWriter) {
     const tags = feature!.tags!;
     for (const key of Object.keys(tags)) {
-        let value = tags[key];
+        const value = tags[key];
         if (value === null) continue; // don't encode null value properties
 
         let keyIndex = keys.get(key);
@@ -72,18 +86,51 @@ function writeProperties({keys, values, feature}: FeatureContext, pbf: PbfWriter
         pbf.writeVarint(keyIndex);
 
         const type = typeof value;
-        if (type !== 'string' && type !== 'boolean' && type !== 'number') {
-            value = JSON.stringify(value);
-        }
-
-        let valueIndex = values.get(value);
-
-        if (valueIndex === undefined) {
-            valueIndex = values.size;
-            values.set(value, valueIndex);
-        }
+        const valueIndex = type === 'string' || type === 'boolean' || type === 'number' ?
+            indexValue(values, valueList, value as string | number | boolean) :
+            indexValue(jsonValues, valueList, JSON.stringify(value));
         pbf.writeVarint(valueIndex);
     }
+}
+
+function indexValue<T extends string | number | boolean>(indices: Map<T, number>, valueList: Array<string | number | boolean>, value: T): number {
+    let index = indices.get(value);
+    if (index === undefined) {
+        index = valueList.length;
+        indices.set(value, index);
+        valueList.push(value);
+    }
+    return index;
+}
+
+/**
+ * Parses the JSON-stringified array and object values of the decoded layers back in place,
+ * so features read on the main thread have the property values the source data had.
+ * Call it before reading any feature from the layers.
+ * @private
+ */
+export function restoreJsonValues(layers: Record<string, VectorTileLayer>, rawTileData: ArrayBuffer) {
+    const jsonIndices: Record<string, number[]> = {};
+    new PbfReader(rawTileData).readFields((field, result, pbf) => {
+        if (field !== 3) return;
+        const layer = pbf.readMessage(readLayerJsonIndices, {name: '', indices: [] as number[]});
+        if (layer.indices.length) result[layer.name] = layer.indices;
+    }, jsonIndices);
+
+    for (const name of Object.keys(jsonIndices)) {
+        const layer = layers[name];
+        if (!layer) continue;
+        // `_values` is private to VectorTileLayer, but it is what layer.feature() reads properties from.
+        const values = (layer as unknown as LayerValues)._values;
+        for (const i of jsonIndices[name]!) values[i] = JSON.parse(values[i] as string);
+    }
+}
+
+type LayerValues = {_values: unknown[]};
+
+function readLayerJsonIndices(field: number, layer: {name: string, indices: number[]}, pbf: PbfReader) {
+    if (field === 1) layer.name = pbf.readString();
+    else if (field === JSON_VALUES_FIELD) pbf.readPackedVarint(layer.indices);
 }
 
 function command(cmd: number, length: number): number {

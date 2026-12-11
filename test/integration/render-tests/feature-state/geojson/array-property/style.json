@@ -1,0 +1,57 @@
+{
+  "description": "Setting a feature state re-evaluates a circle color that reads an item of a GeoJSON array property; the circle turns from blue to red.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 32,
+      "height": 32,
+      "operations": [
+        [
+          "setFeatureState",
+          {
+            "source": "geojson",
+            "id": 1
+          },
+          {
+            "hover": true
+          }
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "id": 1,
+        "geometry": {
+          "type": "Point",
+          "coordinates": [0, 0]
+        },
+        "properties": {
+          "values": [0, "red"]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "circle",
+      "type": "circle",
+      "source": "geojson",
+      "paint": {
+        "circle-radius": 10,
+        "circle-color": [
+          "case",
+          ["boolean", ["feature-state", "hover"], false],
+          ["to-color", ["at", 1, ["get", "values"]]],
+          "blue"
+        ]
+      }
+    }
+  ]
+}

@@ -62,6 +62,22 @@ describe('querySourceFeatures', () => {
         expect(result.length).toEqual(1);
     });
 
+    test('geojson tile with array and object properties', () => {
+        const tile = new Tile(new OverscaledTileID(3, 0, 2, 1, 2), 512, 22);
+        const tags = {list: [1, 'a'], object: {a: 1}, json: '[1,"a"]'};
+        tile.loadVectorData(
+            createVectorData({rawTileData: writePbf({_geojsonTileLayer: [{id: 1, type: 4, x: 0, y: 0, tags}]}) as unknown as ArrayBuffer}),
+            createPainter()
+        );
+
+        const all: GeoJSONFeature[] = [];
+        tile.querySourceFeatures(all, {});
+        const filtered: GeoJSONFeature[] = [];
+        tile.querySourceFeatures(filtered, {filter: ['==', ['at', 1, ['get', 'list']], 'a']});
+
+        expect({properties: all.map(f => f.properties), filtered: filtered.length}).toEqual({properties: [tags], filtered: 1});
+    });
+
     test('empty geojson tile', () => {
         const tile = new Tile(new OverscaledTileID(1, 0, 1, 1, 1), 512, 22);
         let result: GeoJSONFeature[] = [];
