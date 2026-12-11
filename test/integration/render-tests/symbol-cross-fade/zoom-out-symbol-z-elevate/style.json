@@ -9,7 +9,6 @@
       "mapMode": "continuous",
       "operations": [
         ["setSourceProperty", "point", "enable-symbols-fade-out", true],
-        ["setTimer", 0],
         ["wait"],
         ["setTimer", 300],
         ["wait"],

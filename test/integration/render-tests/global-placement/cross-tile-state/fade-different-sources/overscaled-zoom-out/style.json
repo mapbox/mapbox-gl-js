@@ -13,7 +13,6 @@
         ["setSourceProperty", "both", "enable-symbols-fade-out", true],
         ["setSourceProperty", "fine", "enable-symbols-fade-out", true],
         ["setSourceProperty", "coarse", "enable-symbols-fade-out", true],
-        ["setTimer", 0],
         ["wait"],
         ["setTimer", 60],
         ["wait"],

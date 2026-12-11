@@ -317,9 +317,24 @@ function checkNoWaitArguments(testMetadata: Record<string, unknown>): string | u
     return `Operation ${index} is 'wait' with arguments. 'wait' takes no arguments: to advance the time, use ["setTimer", <absolute time in ms>] before ["wait"].`;
 }
 
+function checkTimers(testMetadata: Record<string, unknown>): string | undefined {
+    const operations = testMetadata.operations;
+    if (!Array.isArray(operations)) return undefined;
+    let time = 0;
+    for (const operation of operations) {
+        if (!Array.isArray(operation) || operation[0] !== 'setTimer') continue;
+        const newTime = operation[1] as number;
+        if (operation.length !== 2 || !Number.isInteger(newTime) || newTime < 0) return `'setTimer' takes one argument: a non-negative integer time in ms.`;
+        if (newTime <= time) return `'setTimer' sets the time to ${newTime} after ${time}. The time must go forward.`;
+        time = newTime;
+    }
+    return undefined;
+}
+
 /**
  * Checks the platform-independent conventions of a test file (`style.json` / `test.json`): no `comment` /
  * `_comment` keys, no `description` key in `metadata` or `metadata.test`, `wait` operations have no arguments,
+ * `setTimer` moves the time forward to an integer time,
  * `metadata.test.tickets` holds ticket URLs, and every ticket mentioned in a `skip-test` or `ignore-metrics` reason
  * is listed in `tickets`. Returns an error message, or undefined if the file is valid.
  */
@@ -338,6 +353,8 @@ export function validateTestFile(file: unknown): string | undefined {
     if (testError2) return testError2;
     const waitError = checkNoWaitArguments(testMetadata);
     if (waitError) return waitError;
+    const timerError = checkTimers(testMetadata);
+    if (timerError) return timerError;
     const {tickets = [], validationError} = parseTickets(testMetadata.tickets);
     if (validationError) return validationError;
     return checkRuleReasons(testMetadata, 'skip-test', tickets) || checkRuleReasons(testMetadata, 'ignore-metrics', tickets);

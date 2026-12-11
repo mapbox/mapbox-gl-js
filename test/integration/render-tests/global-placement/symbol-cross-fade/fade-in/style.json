@@ -10,7 +10,6 @@
       "collisionDebug": true,
       "mapMode": "continuous",
       "operations": [
-        ["setTimer", 0],
         ["wait"],
         ["setTimer", 50],
         ["wait"]

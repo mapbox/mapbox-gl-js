@@ -16,7 +16,6 @@
           "enable-symbols-fade-out",
           true
         ],
-        ["setTimer", 0],
         ["wait"],
         ["setTimer", 100],
         ["wait"],

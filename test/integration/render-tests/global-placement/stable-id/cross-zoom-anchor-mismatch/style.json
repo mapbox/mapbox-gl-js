@@ -9,7 +9,6 @@
       "fadeDuration": 100,
       "globalPlacement": true,
       "operations": [
-        ["setTimer", 0],
         ["wait"],
         ["setTimer", 50],
         ["wait"],

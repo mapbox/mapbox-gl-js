@@ -10,7 +10,6 @@
       "operations": [
         ["setSourceProperty", "poly", "enable-symbols-fade-out", true],
         ["setSourceProperty", "point", "enable-symbols-fade-out", true],
-        ["setTimer", 0],
         ["wait"],
         ["setTimer", 300],
         ["wait"],

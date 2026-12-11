@@ -8,7 +8,6 @@
         "width": 512,
         "height": 512,
         "operations": [
-          ["setTimer", 0],
           ["wait"],
           ["setTimer", 300],
           ["wait"],

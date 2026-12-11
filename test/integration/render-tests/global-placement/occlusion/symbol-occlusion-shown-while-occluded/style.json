@@ -17,7 +17,7 @@
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2184"],
       "operations": [
-        ["setTimer", 0], ["wait"],
+        ["wait"],
         ["waitFrameReady"],
         ["setTimer", 100], ["wait"],
         ["setZoom", 16],

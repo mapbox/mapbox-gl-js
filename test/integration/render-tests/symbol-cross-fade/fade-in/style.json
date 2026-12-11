@@ -1,5 +1,5 @@
 {
-  "description": "A single label fades in over 300ms. 'setTimer 0' + 'wait' lets the tile load; 'setTimer 300' + 'wait' triggers the placement that starts the fade at zero opacity; and 'setTimer 450' + 'wait' stops halfway through it, so the text renders at half opacity.",
+  "description": "A single label fades in over 300ms. The first 'wait' lets the tile load; 'setTimer 300' + 'wait' triggers the placement that starts the fade at zero opacity; and 'setTimer 450' + 'wait' stops halfway through it, so the text renders at half opacity.",
   "version": 8,
   "metadata": {
     "test": {
@@ -8,10 +8,6 @@
       "width": 64,
       "height": 64,
       "operations": [
-        [
-          "setTimer",
-          0
-        ],
         [
           "wait"
         ],

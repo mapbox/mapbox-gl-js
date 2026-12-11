@@ -10,7 +10,6 @@
       "globalPlacement": true,
       "collisionDebug": true,
       "operations": [
-        ["setTimer", 0],
         ["wait"],
         ["setZoom", 15.69],
         ["wait"],
