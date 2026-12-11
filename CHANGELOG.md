@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Fix `setFreeCameraOptions` not placing the camera where requested on the globe, for example when jumping from a zoomed-out globe to a camera zoomed in enough to switch to mercator, or near the poles.
 - Fix `model-scale` with an x or y scale other than 1 moving 3D landmarks away from their center.
 - Fix `queryRenderedFeatures` reporting wrong positions for 3D landmarks, and missing landmarks that use `model-translation`.
 - Fix `queryRenderedFeatures` and tap interactions returning 3D landmarks for points in empty space near a building, and in the wrong order when landmarks overlap.
