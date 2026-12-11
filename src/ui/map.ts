@@ -4615,6 +4615,12 @@ export class Map extends Camera {
         return this.loaded() && !this._placementDirty;
     }
 
+    // Test-only. Whether the last rendered frame is final for the current time point:
+    // unlike frameReady(), ongoing fades don't count, as they only progress with the time.
+    _isFrameFinal(): boolean {
+        return this.loaded() && !this.style!._placementPending;
+    }
+
     /**
      * Update this map's style and sources, and re-render the map.
      *

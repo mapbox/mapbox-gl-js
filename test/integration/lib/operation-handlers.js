@@ -25,7 +25,7 @@ function setTimer(ms) {
 
 export const operationHandlers = {
     wait(map, params, doneCb) {
-        waitForRender(map, () => map.loaded(), doneCb);
+        waitForRender(map, () => map._isFrameFinal(), doneCb);
     },
     setTimer(map, params, doneCb) {
         setTimer(params[0]);

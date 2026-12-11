@@ -410,6 +410,9 @@ class Style extends Evented<MapEvents> {
     crossTileSymbolIndex: CrossTileSymbolIndex;
     pauseablePlacement!: PauseablePlacement;
     placement!: Placement;
+    // Whether the next placement run would change the placement even without the time advancing.
+    // With fades, a stale placement is redone only once the previous one isn't recent anymore.
+    _placementPending: boolean;
     globalPlacement: GlobalPlacement | null;
     // Cache of _driveGlobalPlacement's groupOrders, valid as long as _mergedOrderVersion
     // matches _groupOrdersVersion (i.e. _mergedOrder hasn't been rebuilt since).
@@ -443,6 +446,7 @@ class Style extends Evented<MapEvents> {
 
         this._buildingIndex = new BuildingIndex(this);
         this.crossTileSymbolIndex = new CrossTileSymbolIndex();
+        this._placementPending = false;
         this.globalPlacement = null;
         this._groupOrders = null;
         this._groupOrdersVersion = -1;
@@ -4836,6 +4840,8 @@ class Style extends Evented<MapEvents> {
                 this.placement.updateLayerOpacities(styleLayer, layerTiles[makeFQID(styleLayer.source, styleLayer.scope)]!, this._clipLayerPresent ? replacementSource : null, showCollisionBoxes, clipIndex, clips);
             }
         }
+
+        this._placementPending = !this.pauseablePlacement.isDone() || (this.pauseablePlacement.isStale() && fadeDuration === 0);
 
         // needsRender is false when we have just finished a placement that didn't change the visibility of any symbols
         return !this.pauseablePlacement.isDone() || this.placement.isStale() || this.placement.hasTransitions(browser.now()) || globalPlacementHasActiveFade;
