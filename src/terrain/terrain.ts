@@ -1469,7 +1469,7 @@ export class Terrain extends Elevation {
         }
         // Refs for a layer clipped per pixel (`raster-mask`, clip layers) must stay below the clip bit; see `STENCIL_MASK_BIT`.
         const clippedPerPixel = (layer.type === 'raster' && !!layer.paint.get('raster-mask')) ||
-            ((layer.type === 'raster' || layer.type === 'custom') && !!this.painter.clipIndex.getClipsFor(this._style, layer));
+            ((layer.type === 'raster' || layer.type === 'custom') && !!this.painter.getClipsFor(layer));
         const maxRef = clippedPerPixel ? STENCIL_MASK_BIT - 1 : 255;
         if (this._stencilRef + stencilRange > maxRef) {
             context.clear({stencil: 0});

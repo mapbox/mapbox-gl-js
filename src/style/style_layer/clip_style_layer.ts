@@ -102,9 +102,9 @@ class ClipStyleLayer extends StyleLayer {
         return types.includes('raster') || types.includes('custom');
     }
 
-    // Stencil clipping lives in the raster-array module. The style checks layers listed in clip-layer-layers.
+    // Clip layers live in the raster utils module
     override mayUse(type: RuntimeModuleType): boolean {
-        return type === 'RasterArray' && !!this.layout && this.clipsWithStencil();
+        return type === 'RasterUtils';
     }
 
     override createBucket(parameters: BucketParameters<this>): ClipBucket {

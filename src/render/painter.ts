@@ -1,5 +1,4 @@
 import browser from '../util/browser';
-import {makeFQID} from '../util/fqid';
 import {mat4} from 'gl-matrix';
 import SourceCache from '../source/source_cache';
 import EXTENT from '../style-spec/data/extent';
@@ -47,11 +46,10 @@ import {
 import {Debug} from '../util/debug';
 import Tile from '../source/tile';
 import {RGBAImage} from '../util/image';
-import {LayerTypeMask} from '../../3d-style/util/conflation';
 import {ReplacementSource, ReplacementOrderLandmark, ReplacementOrderBuilding} from '../../3d-style/source/replacement_source';
-import {ClipIndex} from '../../3d-style/source/clip_index';
 import {Standard, prepareStandard} from '../../modules/standard_main';
 import {Lite} from '../../modules/lite_main';
+import {RasterUtils} from '../../modules/raster_utils_main';
 import {lightsUniformValues} from '../../3d-style/render/lights';
 import {WireframeDebugCache} from './wireframe_cache';
 import {FOG_OPACITY_THRESHOLD} from '../style/fog_helpers';
@@ -94,20 +92,12 @@ import type {CrossTileID, VariableOffset} from '../symbol/placement';
 import type {TypedStyleLayer, CoreStyleLayer, HDStyleLayer, StandardStyleLayer} from '../style/style_layer/typed_style_layer';
 import type {IDevTools} from '../ui/control/devtools';
 import type {ShadowCullCache} from './draw_fill_extrusion';
-import type {ClipDescription} from '../../3d-style/source/clip_index';
+import type {ActiveClip, ClipDescription, ClipIndex} from '../../3d-style/source/clip_index';
 
 export type RenderPass = 'offscreen' | 'opaque' | 'translucent' | 'sky' | 'shadow' | 'light-beam';
 export type DepthPrePass = 'initialize' | 'reset' | 'geometry';
 export type EmissiveMode = 'constant' | 'dual-source-blending' | 'mrt-fallback' | 'mrt-full-rgba';
 export type EmissiveColorPrecision = 'approximate' | 'exact';
-
-// The layers each clip-layer-types value selects
-const clipLayerTypeMasks: Record<'model' | 'symbol' | 'raster' | 'custom', number> = {
-    model: LayerTypeMask.Model,
-    symbol: LayerTypeMask.Symbol,
-    raster: LayerTypeMask.Raster,
-    custom: LayerTypeMask.Custom
-};
 
 export type CreateProgramParams = {
     config?: ProgramConfiguration | null;
@@ -313,7 +303,7 @@ class Painter {
     _rain?: InstanceType<NonNullable<typeof HD.Rain>>;
     _snow?: InstanceType<NonNullable<typeof HD.Snow>>;
     replacementSource: ReplacementSource;
-    clipIndex: ClipIndex;
+    clipIndex: ClipIndex | null;
     _clipIndexUpdateTime: number;
     _hadStencilClipsLastFrame: boolean;
     conflationActive: boolean;
@@ -484,7 +474,7 @@ class Painter {
 
         this.conflationActive = false;
         this.replacementSource = new ReplacementSource();
-        this.clipIndex = new ClipIndex();
+        this.clipIndex = null;
         this._clipIndexUpdateTime = 0;
         this._hadStencilClipsLastFrame = false;
         this.longestCutoffRange = 0.0;
@@ -1187,27 +1177,10 @@ class Painter {
                         // is active for this frame.
                         if (layer.isHidden(this.transform.zoom) || !layer.layout) continue;
 
-                        // Without polygon sources (e.g. an import still loading), the clip data is unknown
-                        const sources = this.style.getClipLayerSources(layer, this.transform.zoom);
-                        if (!layer.clipLayerGeometry && (sources.length === 0 || !sources[0]!.cache.used)) continue;
-
-                        let clipMask = LayerTypeMask.None;
-                        for (const type of layer.layout.get('clip-layer-types')) {
-                            clipMask |= clipLayerTypeMasks[type];
-                        }
-                        const clipScope: string[] = [];
-                        for (const scope of layer.layout.get('clip-layer-scope')) {
-                            clipScope.push(makeFQID(scope, layer.scope));
-                        }
-                        clipDescriptions.push({
-                            layer,
-                            sources,
-                            clipMask,
-                            clipScope,
-                            targets: this.style.getClipLayerTargets(layer),
-                            mode: layer.layout.get('clip-layer-mode'),
-                            fallback: layer.getClipFallback()
-                        });
+                        // Clip layers are resolved by the raster utils module, which the style loads for them
+                        const description = RasterUtils.getClipDescription ? RasterUtils.getClipDescription(this.style, layer, this.transform.zoom) : null;
+                        if (!description) continue;
+                        clipDescriptions.push(description);
                         clippingActiveThisFrame = true;
                         continue;
                     }
@@ -1221,9 +1194,10 @@ class Painter {
                     conflationSources.push({layer, cache: sourceCache, order: layer.type === 'building' ? ReplacementOrderBuilding : ReplacementOrderLandmark});
                 }
 
-                this.clipIndex.setClips(this.style, clipDescriptions);
+                if (!this.clipIndex && clipDescriptions.length !== 0 && RasterUtils.ClipIndex) this.clipIndex = new RasterUtils.ClipIndex();
+                if (this.clipIndex) this.clipIndex.setClips(this.style, clipDescriptions);
                 this.replacementSource.setSources(conflationSources.map(({layer, cache, order}) => {
-                    const clips = layer.type === 'model' ? this.clipIndex.getClipsFor(this.style, layer) : null;
+                    const clips = layer.type === 'model' ? this.getClipsFor(layer) : null;
                     return {layer: layer.fqid, cache, order, clips};
                 }), this.clipIndex);
                 conflationActiveThisFrame = true;
@@ -1233,15 +1207,17 @@ class Painter {
 
         if (!conflationActiveThisFrame) {
             this.replacementSource.clear();
-            this.clipIndex.clear();
+            if (this.clipIndex) this.clipIndex.clear();
         }
 
         // Cached draped layers aren't redrawn when only their stencil clips change
-        if (this.terrain && this.clipIndex.updateTime !== this._clipIndexUpdateTime && (this.clipIndex.hasStencilClips || this._hadStencilClipsLastFrame)) {
-            this.terrain.invalidateRenderCache = true;
+        if (this.clipIndex) {
+            if (this.terrain && this.clipIndex.updateTime !== this._clipIndexUpdateTime && (this.clipIndex.hasStencilClips || this._hadStencilClipsLastFrame)) {
+                this.terrain.invalidateRenderCache = true;
+            }
+            this._clipIndexUpdateTime = this.clipIndex.updateTime;
+            this._hadStencilClipsLastFrame = this.clipIndex.hasStencilClips;
         }
-        this._clipIndexUpdateTime = this.clipIndex.updateTime;
-        this._hadStencilClipsLastFrame = this.clipIndex.hasStencilClips;
 
         // Mark conflation as active for one frame after the deactivation to give
         // consumers of the feature an opportunity to clean up
@@ -2126,6 +2102,10 @@ class Painter {
 
     clearBackgroundTiles() {
         this._backgroundTiles = {};
+    }
+
+    getClipsFor(layer: TypedStyleLayer): ReadonlyArray<ActiveClip> | null {
+        return this.clipIndex ? this.clipIndex.getClipsFor(this.style, layer) : null;
     }
 
     /*

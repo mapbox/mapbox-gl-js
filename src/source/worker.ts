@@ -4,7 +4,7 @@ import VectorTileWorkerSource from './vector_tile_worker_source';
 import RasterDEMTileWorkerSource from './raster_dem_tile_worker_source';
 import GeoJSONWorkerSource from './geojson_worker_source';
 import * as Standard from '../../modules/standard_worker';
-import * as RasterArrayWorker from '../../modules/raster_array_worker';
+import * as RasterUtilsWorker from '../../modules/raster_utils_worker';
 import assert from '../style-spec/util/assert';
 import {enforceCacheSizeLimit} from '../util/tile_request_cache';
 // `LRUCache` is used eagerly on the main thread but only lazily on the worker (via the MRT
@@ -228,11 +228,11 @@ export default class MapWorker {
     // concurrently — `import()` is module-cached.
     async ensureRasterArrayWorkerSource(): Promise<void> {
         if (this.workerSourceTypes['raster-array']) return;
-        await RasterArrayWorker.prepareRasterArray();
-        if (!RasterArrayWorker.RasterArrayTileWorkerSource) {
+        await RasterUtilsWorker.prepareRasterUtils();
+        if (!RasterUtilsWorker.RasterArrayTileWorkerSource) {
             throw new Error('Could not load raster-array module for "raster-array" source.');
         }
-        this.workerSourceTypes['raster-array'] = RasterArrayWorker.RasterArrayTileWorkerSource;
+        this.workerSourceTypes['raster-array'] = RasterUtilsWorker.RasterArrayTileWorkerSource;
     }
 
     async decodeRasterArray(mapId: number, params: WorkerInbox['decodeRasterArray']['params']): Promise<WorkerInbox['decodeRasterArray']['result']> {

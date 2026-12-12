@@ -10,6 +10,7 @@ import EXTENT from '../../../src/style-spec/data/extent';
 import Point from '@mapbox/point-geometry';
 import {LayerTypeMask} from '../../../3d-style/util/conflation';
 import {makeFQID} from '../../../src/util/fqid';
+import {getClipLayerSources, getClipLayerTargets} from '../../../src/style/clip_layer_resolution';
 
 const empty = {type: 'geojson', data: {type: 'FeatureCollection', features: []}};
 
@@ -39,7 +40,7 @@ function describeClips(style, clipIds) {
             clipMask |= {model: LayerTypeMask.Model, symbol: LayerTypeMask.Symbol, raster: LayerTypeMask.Raster, custom: LayerTypeMask.Custom}[type];
         }
         const clipScope = layer.layout.get('clip-layer-scope').map(scope => makeFQID(scope, layer.scope));
-        return {layer, sources: style.getClipLayerSources(layer, 0), clipMask, clipScope, targets: style.getClipLayerTargets(layer), mode: layer.layout.get('clip-layer-mode'), fallback: layer.getClipFallback()};
+        return {layer, sources: getClipLayerSources(style, layer, 0), clipMask, clipScope, targets: getClipLayerTargets(style, layer), mode: layer.layout.get('clip-layer-mode'), fallback: layer.getClipFallback()};
     });
 }
 
@@ -194,7 +195,7 @@ describe('ClipIndex#getClipsFor', () => {
         clipIndex.getClipsFor(style, style.getOwnLayer('zones'));
         style.setLayoutProperty('eraser', 'clip-layer-layers', ['other']);
         const layer = style.getOwnLayer('eraser');
-        clipIndex.setClips(style, [{layer, sources: style.getClipLayerSources(layer, 0), clipMask: LayerTypeMask.None, clipScope: [], targets: style.getClipLayerTargets(layer), mode: 'exclude', fallback: 'hide'}]);
+        clipIndex.setClips(style, [{layer, sources: getClipLayerSources(style, layer, 0), clipMask: LayerTypeMask.None, clipScope: [], targets: getClipLayerTargets(style, layer), mode: 'exclude', fallback: 'hide'}]);
 
         expect(getClipIdsFor(style, clipIndex, 'zones')).toBe(null);
     });

@@ -7,7 +7,7 @@ import {globeToMercatorTransition, cameraPositionInECEF} from './../geo/projecti
 import {GLOBE_RADIUS} from '../geo/projection/globe_constants';
 import {vec3} from 'gl-matrix';
 import assert from '../style-spec/util/assert';
-import {RasterArray} from '../../modules/raster_array_main';
+import {RasterUtils} from '../../modules/raster_utils_main';
 
 import type Painter from './painter';
 import type {EmissiveMode} from './painter';
@@ -61,17 +61,17 @@ function getCustomLayerRenderParameters(painter: Painter): CustomLayerRenderPara
 }
 
 function resolveClips(painter: Painter, layer: CustomStyleLayer): Array<StencilClip> | 'unavailable' | null {
-    const clipLayers = painter.clipIndex.getClipsFor(painter.style, layer);
+    const clipLayers = painter.getClipsFor(layer);
     if (!clipLayers) return null;
 
     // Skip the layer until the lazily-loaded module has loaded rather than drawing it unclipped
-    if (!RasterArray.addClipLayers) return 'unavailable';
+    if (!RasterUtils.addClipLayers) return 'unavailable';
 
     // The clip is drawn flat, so it doesn't match a curved or elevated surface rendered with render()
     const draped = !!painter.terrain && painter.terrain.renderingToTexture;
     const surfaceNotFlat = painter.transform.projection.name === 'globe' || (!!painter.terrain && painter.terrain.exaggeration() > 0);
     const unsupported = !draped && surfaceNotFlat ? 'which is rendered with render() on globe or terrain, where clipping requires renderToTile' : null;
-    return RasterArray.addClipLayers(layer.id, [], clipLayers, unsupported);
+    return RasterUtils.addClipLayers(layer.id, [], clipLayers, unsupported);
 }
 
 function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomStyleLayer, coords: Array<OverscaledTileID>) {
@@ -129,11 +129,11 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
                     z: c.z
                 };
 
-                if (clips) RasterArray.renderStencilClips!(painter, clips);
+                if (clips) RasterUtils.renderStencilClips!(painter, clips);
                 const framebuffer = context.bindFramebuffer.get();
 
                 context.setDepthMode(DepthMode.disabled);
-                context.setStencilMode(clips ? RasterArray.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled);
+                context.setStencilMode(clips ? RasterUtils.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled);
                 context.setColorMode(painter.colorModeForRenderPass());
                 painter.setCustomLayerDefaults();
 
@@ -161,20 +161,20 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
                 if (clips) {
                     // The layer may have unbound the framebuffer
                     context.bindFramebuffer.set(framebuffer);
-                    RasterArray.clearStencilClip!(painter);
+                    RasterUtils.clearStencilClip!(painter);
                 }
                 painter.setBaseState();
             }
             return;
         }
 
-        if (clips) RasterArray.renderStencilClips!(painter, clips);
+        if (clips) RasterUtils.renderStencilClips!(painter, clips);
         const framebuffer = context.bindFramebuffer.get();
 
         painter.setCustomLayerDefaults();
 
         context.setColorMode(painter.colorModeForRenderPass());
-        context.setStencilMode(clips ? RasterArray.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled);
+        context.setStencilMode(clips ? RasterUtils.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled);
 
         const depthMode = implementation.renderingMode === '3d' ?
             new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D) :
@@ -193,7 +193,7 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
         if (clips) {
             // The layer may have unbound the framebuffer
             context.bindFramebuffer.set(framebuffer);
-            RasterArray.clearStencilClip!(painter);
+            RasterUtils.clearStencilClip!(painter);
         }
         painter.setBaseState();
         context.bindFramebuffer.set(null);

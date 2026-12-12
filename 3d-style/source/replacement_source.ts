@@ -100,7 +100,7 @@ class ReplacementSource {
         cache: SourceCache;
         order: number;
         clips: ReadonlyArray<ActiveClip> | null;
-    }>, clipIndex: ClipIndex) {
+    }>, clipIndex: ClipIndex | null) {
         this._setSources(sources.map(source => {
             return {
                 getSourceId: () => {
@@ -160,7 +160,7 @@ class ReplacementSource {
         this._sourceIds.push(source.getSourceId());
     }
 
-    _computeReplacement(clipIndex: ClipIndex) {
+    _computeReplacement(clipIndex: ClipIndex | null) {
         this._activeRegions.sort((a, b) => {
             return a.priority - b.priority || comparePoint(a.min, b.min) || comparePoint(a.max, b.max) || a.order - b.order;
         });
@@ -182,8 +182,9 @@ class ReplacementSource {
         }
 
         // Landmarks are also hidden where clip layers above them have polygons
-        const clipsChanged = clipIndex.updateTime !== this._clipIndexUpdateTime;
-        this._clipIndexUpdateTime = clipIndex.updateTime;
+        const clipIndexUpdateTime = clipIndex ? clipIndex.updateTime : 0;
+        const clipsChanged = clipIndexUpdateTime !== this._clipIndexUpdateTime;
+        this._clipIndexUpdateTime = clipIndexUpdateTime;
 
         if (!regionsChanged && !clipsChanged) {
             return;
@@ -221,7 +222,7 @@ class ReplacementSource {
                 // Go through each footprint in the current priority level
                 // and check whether they've been occluded by any other regions
                 // with higher priority
-                active.hiddenByOverlap = active.order === ReplacementOrderLandmark &&
+                active.hiddenByOverlap = active.order === ReplacementOrderLandmark && !!clipIndex &&
                     clipIndex.isFootprintClipped(active.clips, active.footprint, active.tileId, active);
 
                 for (let prevIdx = 0; !active.hiddenByOverlap && prevIdx < prevRangeEnd; prevIdx++) {
@@ -252,7 +253,7 @@ class ReplacementSource {
         }
     }
 
-    _setSources(sources: Array<FootprintSource>, clipIndex: ClipIndex) {
+    _setSources(sources: Array<FootprintSource>, clipIndex: ClipIndex | null) {
         [this._prevRegions, this._activeRegions] = [this._activeRegions, []];
         this._sourceIds = [];
 

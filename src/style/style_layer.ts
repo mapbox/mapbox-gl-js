@@ -41,7 +41,7 @@ import type {LayerClipping} from '../../3d-style/source/clip_index';
 
 const TRANSITION_SUFFIX = '-transition';
 
-export type RuntimeModuleType = 'HD' | 'Standard' | 'RasterArray';
+export type RuntimeModuleType = 'HD' | 'Standard' | 'RasterUtils';
 
 type LayerRenderingStats = {
     numRenderedVerticesInTransparentPass: number;

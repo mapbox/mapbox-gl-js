@@ -22,7 +22,7 @@ import {mat4} from "gl-matrix";
 import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 import {COLOR_MIX_FACTOR} from '../style/style_layer/raster_style_layer';
 import ColorMode from '../gl/color_mode';
-import {RasterArray} from '../../modules/raster_array_main';
+import {RasterUtils} from '../../modules/raster_utils_main';
 
 import type Transform from '../geo/transform';
 import type {OverscaledTileID} from '../source/tile_id';
@@ -119,11 +119,11 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
     if (!tileIDs.length) {
         return;
     }
-    // `raster-mask` and clip layers clip this layer to polygons, in the lazily-loaded raster-array module:
-    // skip the layer until it has loaded via `Style#_startRasterArrayLoad` rather than drawing unclipped.
-    const clipLayers = painter.clipIndex.getClipsFor(painter.style, layer);
-    if ((layer.paint.get('raster-mask') || clipLayers) && !RasterArray.resolveRasterClips) return;
-    const rasterClips = RasterArray.resolveRasterClips ? RasterArray.resolveRasterClips(painter, layer, clipLayers) : null;
+    // `raster-mask` and clip layers clip this layer to polygons, in the lazily-loaded raster utils module:
+    // skip the layer until it has loaded via `Style#_startRasterUtilsLoad` rather than drawing unclipped.
+    const clipLayers = painter.getClipsFor(layer);
+    if ((layer.paint.get('raster-mask') || clipLayers) && !RasterUtils.resolveRasterClips) return;
+    const rasterClips = RasterUtils.resolveRasterClips ? RasterUtils.resolveRasterClips(painter, layer, clipLayers) : null;
     // A clip can't be applied (e.g. the mask layer is missing or still loading), so draw nothing.
     if (rasterClips === 'unavailable') return;
     let rasterClipActive = false;
@@ -185,7 +185,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 clipToTileBounds ? painter.stencilModeForClipping(coord) : stencilModes[coord.overscaledZ];
 
             if (rasterClipActive) {
-                stencilMode = RasterArray.stencilModeWithClip!(painter, stencilMode);
+                stencilMode = RasterUtils.stencilModeWithClip!(painter, stencilMode);
             }
 
             const rasterFadeDuration = isInitialLoad ? 0 : layer.paint.get('raster-fade-duration');
@@ -297,7 +297,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
 
             if (source instanceof ImageSource) {
                 // Image sources don't take part in tile overlap stenciling, so only the clip applies.
-                const imageStencilMode = rasterClipActive ? RasterArray.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled;
+                const imageStencilMode = rasterClipActive ? RasterUtils.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled;
                 const elevatedGlobeVertexBuffer = source.elevatedGlobeVertexBuffer;
                 const elevatedGlobeIndexBuffer = source.elevatedGlobeIndexBuffer;
                 if (renderingToTexture || !isGlobeProjection) {
@@ -392,14 +392,14 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
         // Write the clip into the reserved stencil bit last, so that nothing between here and
         // the draw can reallocate or clear the stencil buffer.
         if (rasterClips) {
-            RasterArray.renderStencilClips!(painter, rasterClips);
+            RasterUtils.renderStencilClips!(painter, rasterClips);
             rasterClipActive = true;
         }
 
         drawTiles(coords, CullFaceMode.disabled, undefined);
 
         if (rasterClipActive) {
-            RasterArray.clearStencilClip!(painter);
+            RasterUtils.clearStencilClip!(painter);
             rasterClipActive = false;
         }
     }

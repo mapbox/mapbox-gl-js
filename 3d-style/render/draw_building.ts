@@ -297,11 +297,11 @@ function draw(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, 
 
     // Update building layer conflation and ensure single drawing of features crossing tile borders
     const replaceLayer = painter.conflationActive && painter.style.isLayerConflated(layer, source.getSource());
-    const clips = painter.clipIndex.getClipsFor(painter.style, layer);
+    const clips = painter.getClipsFor(layer);
     // Whether buildings may be hidden, by replacement or by clipping
     const conflateLayer = replaceLayer || !!clips;
 
-    updateBuildingReplacementsAndTileBorderVisibility(painter, source, layer, replaceLayer, clips ? {clipIndex: painter.clipIndex, clips} : null, coords);
+    updateBuildingReplacementsAndTileBorderVisibility(painter, source, layer, replaceLayer, clips ? {clipIndex: painter.clipIndex!, clips} : null, coords);
 
     evaluateBucket(painter, source, layer, coords);
 

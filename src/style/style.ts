@@ -33,7 +33,7 @@ import {prepareStandard as prepareStandardMain} from '../../modules/standard_mai
 import {Lite, prepareLite as prepareLiteMain} from '../../modules/lite_main';
 import {HD_ROAD_COVERAGE_SOURCE_LAYER} from '../source/frc_coverage_snapshot';
 import {DebugModule, prepareDebug} from '../../modules/debug';
-import {prepareRasterArray as prepareRasterArrayMain} from '../../modules/raster_array_main';
+import {RasterUtils, prepareRasterUtils as prepareRasterUtilsMain} from '../../modules/raster_utils_main';
 import {
     validateStyle,
     validateLayoutProperty,
@@ -89,11 +89,9 @@ import type GeoJSONSource from '../source/geojson_source';
 import type {ReplacementSource} from "../../3d-style/source/replacement_source";
 import type {ClipIndex} from "../../3d-style/source/clip_index";
 import type SymbolStyleLayer from '../style/style_layer/symbol_style_layer';
-import type ClipStyleLayer from '../style/style_layer/clip_style_layer';
 import type {
     ColorThemeSpecification,
     ClipLayerTargetSpecification,
-    ClipLayerFeaturesetTargetSpecification,
     LayerSpecification,
     LayoutSpecification,
     PaintSpecification,
@@ -388,7 +386,7 @@ class Style extends Evented<MapEvents> {
     };
     _loaded: boolean;
     _drapingLoaded?: boolean;
-    _rasterArrayLoaded?: boolean;
+    _rasterUtilsLoaded?: boolean;
     _initialBroadcastDone: boolean;
     _removed: boolean;
     _programPrecompiler: ProgramPrecompiler | null;
@@ -549,7 +547,7 @@ class Style extends Evented<MapEvents> {
         this._crossSourceElevationActive = false;
         this._loaded = false;
         this._drapingLoaded = undefined;
-        this._rasterArrayLoaded = undefined;
+        this._rasterUtilsLoaded = undefined;
         this._initialBroadcastDone = false;
         this._removed = false;
         this._programPrecompiler = this.map._precompilePrograms && this.isRootStyle() ?
@@ -1800,7 +1798,7 @@ class Style extends Evented<MapEvents> {
         if ((this.rain || this.snow) && !HD.loaded)
             return false;
 
-        if (this._rasterArrayLoaded === false)
+        if (this._rasterUtilsLoaded === false)
             return false;
 
         for (const {style} of this.fragments) {
@@ -2017,7 +2015,8 @@ class Style extends Evented<MapEvents> {
             this.directionalLight.recalculate(parameters);
         }
 
-        this._updateClipGeometryFlags();
+        // Only the raster utils module marks fill layers as clip geometry, so there's nothing to unmark before it loads
+        if (RasterUtils.updateClipGeometryFlags) RasterUtils.updateClipGeometryFlags(this);
 
         const brightness = this.calculateLightsBrightness();
         parameters.brightness = brightness || 0.0;
@@ -2135,14 +2134,15 @@ class Style extends Evented<MapEvents> {
                 }
 
                 if (layer.type === 'clip') {
-                    layer.needsStencilGeometry = !!layer.layout && (layer.clipsWithStencil() || this._clipLayerTargetsUseStencil(layer));
+                    layer.needsStencilGeometry = !!layer.layout && (layer.clipsWithStencil() ||
+                        (!!RasterUtils.clipLayerTargetsUseStencil && RasterUtils.clipLayerTargetsUseStencil(this, layer)));
                 }
 
-                if (layer.mayUse('RasterArray') || (layer.type === 'clip' && this._clipLayerTargetsUseStencil(layer))) {
+                if (layer.mayUse('RasterUtils')) {
                     // Main-thread only, like Lite: `raster-mask` on a raster layer of any source
-                    // type. Until the module loads, `drawRaster` skips the masked layer rather
-                    // than drawing it unmasked.
-                    this._startRasterArrayLoad();
+                    // type, and clip layers. Until the module loads, `drawRaster` skips the masked
+                    // layer rather than drawing it unmasked, and the style isn't `loaded()`.
+                    this._startRasterUtilsLoad();
                 }
 
                 const sourceCache = this.getLayerSourceCache(layer);
@@ -4155,15 +4155,16 @@ class Style extends Evented<MapEvents> {
         return undefined;
     }
 
-    _startRasterArrayLoad() {
-        if (this._rasterArrayLoaded !== undefined) return;
-        this._rasterArrayLoaded = false;
+    _startRasterUtilsLoad() {
+        if (this._rasterUtilsLoaded !== undefined) return;
+        this._rasterUtilsLoaded = false;
         // eslint-disable-next-line @typescript-eslint/no-floating-promises
-        prepareRasterArrayMain().then(() => {
-            this._rasterArrayLoaded = true;
+        prepareRasterUtilsMain().then(() => {
+            this._rasterUtilsLoaded = true;
             // Draped layers skipped while the module loaded (e.g. clipped custom layers) may be cached empty
             if (this.map.painter && this.map.painter.terrain) this.map.painter.terrain.invalidateRenderCache = true;
-            if (!this.map._removed) this.map.triggerRepaint();
+            // Updates the style, so clip layers work out which of their targets need stencil geometry
+            if (!this.map._removed) this.map._update(true);
         });
     }
 
@@ -5253,140 +5254,6 @@ class Style extends Evented<MapEvents> {
 
     has3DLayers(): boolean {
         return this._has3DLayers;
-    }
-
-    _clipLayerTargetsUseStencil(layer: ClipStyleLayer): boolean {
-        const targets = this.getClipLayerTargets(layer);
-        if (!targets) return false;
-        for (const fqid of targets) {
-            const target = this._mergedLayers[fqid];
-            if (target && (target.type === 'raster' || target.type === 'custom')) return true;
-        }
-        return false;
-    }
-
-    // Returns the fqids of the layers explicitly targeted by a clip layer through clip-layer-layers, or null
-    // when the clip layer targets implicitly. String entries name layers in the clip layer's own style; layers of
-    // imported styles can only be targeted through featureset entries
-    getClipLayerTargets(layer: ClipStyleLayer): ReadonlySet<string> | null {
-        const entries = layer.clipLayerTargets;
-        if (!entries) return null;
-
-        const cached = this._clipLayerTargets.get(layer.fqid);
-        if (cached && cached.entries === entries) return cached.targets;
-
-        const targets = new Set<string>();
-        for (const entry of entries) {
-            if (typeof entry === 'string') {
-                targets.add(makeFQID(entry, layer.scope));
-            } else {
-                for (const fqid of this._resolveClipLayerFeatureset(layer, entry)) targets.add(fqid);
-            }
-        }
-
-        this._clipLayerTargets.set(layer.fqid, {entries, targets});
-        return targets;
-    }
-
-    // The layers whose polygons a clip layer clips with: the clip layer itself, or the fill layers of its
-    // clip-layer-geometry. Empty when they aren't available, e.g. while an import is loading.
-    getClipLayerSources(layer: ClipStyleLayer, zoom: number): Array<{cache: SourceCache; layer: TypedStyleLayer}> {
-        if (!layer.clipLayerGeometry) {
-            const cache = this.getLayerSourceCache(layer);
-            return cache ? [{cache, layer}] : [];
-        }
-
-        const terrainEnabled = !!this.terrain;
-        const sources: Array<{cache: SourceCache; layer: TypedStyleLayer}> = [];
-        for (const fillLayer of this._getClipGeometryLayers(layer)) {
-            // Hidden layers have no polygons: their buckets aren't built, and their source may not be loaded
-            if (fillLayer.isHidden(zoom)) {
-                warnOnce(`clip-layer-geometry of "${layer.id}": layer "${fillLayer.id}" is hidden at the current zoom or by its visibility, so its polygons aren't used. Use "fill-opacity": 0 to keep it invisible.`);
-                continue;
-            }
-            // Elevated fills keep their polygons in another buffer layout
-            if (fillLayer.is3D(terrainEnabled)) {
-                warnOnce(`clip-layer-geometry of "${layer.id}": elevated fill layer "${fillLayer.id}" isn't supported.`);
-                continue;
-            }
-            const cache = this.getLayerSourceCache(fillLayer);
-            if (cache) sources.push({cache, layer: fillLayer});
-        }
-        return sources;
-    }
-
-    _getClipGeometryLayers(layer: ClipStyleLayer): Array<FillStyleLayer> {
-        const geometry = layer.clipLayerGeometry;
-        if (!geometry) return [];
-        const cached = this._clipLayerGeometry.get(layer.fqid);
-        if (cached && cached.geometry === geometry) return cached.layers;
-
-        const fqids = typeof geometry === 'string' ? [makeFQID(geometry, layer.scope)] : this._resolveClipLayerFeatureset(layer, geometry);
-        const layers: Array<FillStyleLayer> = [];
-        for (const fqid of fqids) {
-            const fillLayer = this._mergedLayers[fqid];
-            if (!fillLayer) {
-                warnOnce(`clip-layer-geometry of "${layer.id}" references the layer "${getNameFromFQID(fqid)}", which doesn't exist.`);
-            } else if (fillLayer.type !== 'fill') {
-                // Only polygons cover an area; a featureset may also select lines, symbols and so on
-                warnOnce(`clip-layer-geometry of "${layer.id}": layer "${fillLayer.id}" is of type "${fillLayer.type}"; only "fill" layers are used.`);
-            } else {
-                layers.push(fillLayer);
-                if (!fillLayer.isClipGeometry) {
-                    // Buckets only keep their polygons once the layer is marked, so loaded tiles are built again
-                    fillLayer.isClipGeometry = true;
-                    const cache = this.getLayerSourceCache(fillLayer);
-                    if (cache) cache.reload();
-                }
-            }
-        }
-
-        this._clipLayerGeometry.set(layer.fqid, {geometry, layers});
-        return layers;
-    }
-
-    // Unmarks the fill layers no clip layer uses as clip-layer-geometry anymore, so their buckets stop keeping
-    // polygons. Hidden clip layers count, so that zooming in and out doesn't reload the fill layers' sources.
-    _updateClipGeometryFlags() {
-        if (!this._clipGeometryFlagsStale) return;
-        this._clipGeometryFlagsStale = false;
-
-        const used = new Set<FillStyleLayer>();
-        for (const layer of Object.values(this._mergedLayers)) {
-            if (layer.type === 'clip') {
-                for (const fillLayer of this._getClipGeometryLayers(layer)) used.add(fillLayer);
-            }
-        }
-        for (const layer of Object.values(this._mergedLayers)) {
-            if (layer.type === 'fill' && layer.isClipGeometry && !used.has(layer)) layer.isClipGeometry = false;
-        }
-    }
-
-    // Returns the fqids of the layers of a featureset referenced by a clip layer. importId is relative to the
-    // clip layer's own style
-    _resolveClipLayerFeatureset(layer: ClipStyleLayer, {featuresetId, importId}: ClipLayerFeaturesetTargetSpecification): Array<string> {
-        const owner = this.getFragmentStyle(layer.scope);
-        if (!owner) return [];
-
-        let style = owner;
-        if (importId) {
-            const fragment = owner.fragments.find(({id}) => id === importId);
-            if (!fragment) {
-                warnOnce(`clip-layer-layers of "${layer.id}" references the import "${importId}", which doesn't exist.`);
-                return [];
-            }
-            style = fragment.style;
-        }
-
-        // An import that is still loading has no stylesheet yet
-        if (!style.stylesheet) return [];
-
-        if (!style.stylesheet.featuresets || !style.stylesheet.featuresets[featuresetId]) {
-            warnOnce(`clip-layer-layers of "${layer.id}" references the featureset "${featuresetId}", which doesn't exist.`);
-            return [];
-        }
-
-        return style.getFeaturesetLayers(featuresetId).map(l => l.fqid);
     }
 
     // Whether a layer takes part in replacement, i.e. its features are hidden where landmarks or procedural

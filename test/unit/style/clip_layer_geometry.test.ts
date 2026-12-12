@@ -1,8 +1,9 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-nocheck
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument */
 import {describe, test, expect} from '../../util/vitest';
 import {newStubStyle} from './utils';
+import {getClipLayerSources} from '../../../src/style/clip_layer_resolution';
 
 const empty = {type: 'geojson', data: {type: 'FeatureCollection', features: []}};
 
@@ -19,7 +20,7 @@ const clip = (geometry, properties = {}) => ({id: 'eraser', type: 'clip', layout
 
 // Resolves the clip layer's geometry, as the painter does every frame
 function useClipGeometry(style) {
-    style.getClipLayerSources(style.getOwnLayer('eraser'), 0);
+    getClipLayerSources(style, style.getOwnLayer('eraser'), 0);
 }
 
 describe('FillStyleLayer#isClipGeometry', () => {

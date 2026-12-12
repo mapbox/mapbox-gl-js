@@ -68,10 +68,10 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
 
     // Update replacement used with model layer conflation
     const replaceLayer = painter.conflationActive && painter.style.isLayerConflated(layer, source.getSource());
-    const clips = painter.clipIndex.getClipsFor(painter.style, layer);
+    const clips = painter.getClipsFor(layer);
     // Whether features may be hidden, by replacement or by clipping
     const conflateLayer = replaceLayer || !!clips;
-    updateReplacement(painter, source, layer, coords, replaceLayer, clips ? {clipIndex: painter.clipIndex, clips} : null);
+    updateReplacement(painter, source, layer, coords, replaceLayer, clips ? {clipIndex: painter.clipIndex!, clips} : null);
 
     if (terrain || conflateLayer) {
         for (const coord of coords) {

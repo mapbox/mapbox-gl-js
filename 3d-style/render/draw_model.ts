@@ -860,8 +860,8 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
 
     const evaluationParameters = {...layer.layout.get("model-id").parameters} as EvaluationParameters;
 
-    const clips = painter.clipIndex.getClipsFor(painter.style, layer);
-    const clipping = clips ? {clipIndex: painter.clipIndex, clips} : null;
+    const clips = painter.getClipsFor(layer);
+    const clipping = clips ? {clipIndex: painter.clipIndex!, clips} : null;
 
     const layerOpacity = layer.paint.get('model-opacity').constantOr(1.0);
     const layerValues = modelLayerUniformValues(painter, layer);

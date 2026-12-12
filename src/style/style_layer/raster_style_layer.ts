@@ -49,10 +49,10 @@ class RasterStyleLayer extends StyleLayer {
         return !!this.getPaintPropertyValue('raster-color')!.value;
     }
 
-    // `raster-mask` is implemented in the raster-array module, which is otherwise only loaded
+    // `raster-mask` is implemented in the raster utils module, which is otherwise only loaded
     // for `raster-array` sources.
     override mayUse(type: RuntimeModuleType): boolean {
-        return type === 'RasterArray' && !!this.paint.get('raster-mask');
+        return type === 'RasterUtils' && !!this.paint.get('raster-mask');
     }
 
     override tileCoverLift(): number {

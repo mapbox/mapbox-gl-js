@@ -4,6 +4,7 @@ import {describe, test, expect} from '../../util/vitest';
 import {newStubStyle} from './utils';
 import {makeFQID} from '../../../src/util/fqid';
 import {mockFetch} from '../../util/network';
+import {getClipLayerSources, getClipLayerTargets} from '../../../src/style/clip_layer_resolution';
 
 import type Style from '../../../src/style/style';
 import type ClipStyleLayer from '../../../src/style/style_layer/clip_style_layer';
@@ -48,10 +49,10 @@ async function getTargetsAfterLoad(styleJSON) {
     style.loadJSON(styleJSON);
     await new Promise((resolve) => { style.on('style.load', resolve); });
     style.update({});
-    return style.getClipLayerTargets(style.getOwnLayer('eraser'));
+    return getClipLayerTargets(style, style.getOwnLayer('eraser'));
 }
 
-describe('Style#getClipLayerTargets', () => {
+describe('getClipLayerTargets', () => {
     test('is null for a clip layer without clip-layer-layers', async () => {
         const targets = await getTargetsAfterLoad(createStyleJSON({
             sources: {eraser: eraserSource},
@@ -148,10 +149,10 @@ describe('Style#getClipLayerTargets', () => {
         }));
         await new Promise((resolve) => { style.on('style.load', resolve); });
         style.update({});
-        style.getClipLayerTargets(style.getOwnLayer('eraser'));
+        getClipLayerTargets(style, style.getOwnLayer('eraser'));
         style.setLayoutProperty('eraser', 'clip-layer-layers', ['extrusion-b']);
 
-        expect(style.getClipLayerTargets(style.getOwnLayer('eraser'))).toEqual(new Set(['extrusion-b']));
+        expect(getClipLayerTargets(style, style.getOwnLayer('eraser'))).toEqual(new Set(['extrusion-b']));
     });
 
     test('resolves no layers from an import that is still loading', async () => {
@@ -174,12 +175,12 @@ describe('Style#getClipLayerTargets', () => {
         style.addImport({id: 'basemap', url: '/basemap.json'});
         await importRequested;
 
-        expect(style.getClipLayerTargets(style.getOwnLayer('eraser'))).toEqual(new Set());
+        expect(getClipLayerTargets(style, style.getOwnLayer('eraser'))).toEqual(new Set());
     });
 });
 
-describe('Style#getClipLayerSources', () => {
-    const fills = (style: Style, layer: string) => style.getClipLayerSources(style.getOwnLayer<ClipStyleLayer>(layer), 0).map(({layer}) => layer.fqid);
+describe('getClipLayerSources', () => {
+    const fills = (style: Style, layer: string) => getClipLayerSources(style, style.getOwnLayer<ClipStyleLayer>(layer), 0).map(({layer}) => layer.fqid);
 
     test('returns the clip layer for a clip layer with a source', async () => {
         const style = await getStyleAfterLoad(createStyleJSON({
@@ -228,7 +229,7 @@ describe('Style#getClipLayerSources', () => {
             sources: {eraser: eraserSource},
             layers: [{id: 'water', type: 'fill', source: 'eraser'}, {id: 'eraser', type: 'clip', layout: {'clip-layer-geometry': 'water'}}]
         }));
-        style.getClipLayerSources(style.getOwnLayer('eraser'), 0);
+        getClipLayerSources(style, style.getOwnLayer('eraser'), 0);
 
         expect(style.getOwnLayer('water').isClipGeometry).toBe(true);
     });
