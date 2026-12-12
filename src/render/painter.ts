@@ -1187,9 +1187,9 @@ class Painter {
                         // is active for this frame.
                         if (layer.isHidden(this.transform.zoom) || !layer.layout) continue;
 
-                        const cache = this.style.getLayerSourceCache(layer);
-                        if (!cache || !cache.used) continue;
-                        const sources = [{cache, layer}];
+                        // Without polygon sources (e.g. an import still loading), the clip data is unknown
+                        const sources = this.style.getClipLayerSources(layer, this.transform.zoom);
+                        if (!layer.clipLayerGeometry && (sources.length === 0 || !sources[0]!.cache.used)) continue;
 
                         let clipMask = LayerTypeMask.None;
                         for (const type of layer.layout.get('clip-layer-types')) {

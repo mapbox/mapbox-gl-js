@@ -5,6 +5,9 @@ import {newStubStyle} from './utils';
 import {makeFQID} from '../../../src/util/fqid';
 import {mockFetch} from '../../util/network';
 
+import type Style from '../../../src/style/style';
+import type ClipStyleLayer from '../../../src/style/style_layer/clip_style_layer';
+
 function createStyleJSON(properties) {
     return {version: 8, sources: {}, layers: [], ...properties};
 }
@@ -29,6 +32,15 @@ function createEraser(clipLayerLayers: unknown[]) {
 }
 
 const eraserSource = {type: 'geojson', data: {type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]]}};
+
+async function getStyleAfterLoad(styleJSON) {
+    const {style} = newStubStyle();
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+    style.loadJSON(styleJSON);
+    await new Promise((resolve) => { style.on('style.load', resolve); });
+    style.update({});
+    return style;
+}
 
 async function getTargetsAfterLoad(styleJSON) {
     const {style} = newStubStyle();
@@ -163,5 +175,61 @@ describe('Style#getClipLayerTargets', () => {
         await importRequested;
 
         expect(style.getClipLayerTargets(style.getOwnLayer('eraser'))).toEqual(new Set());
+    });
+});
+
+describe('Style#getClipLayerSources', () => {
+    const fills = (style: Style, layer: string) => style.getClipLayerSources(style.getOwnLayer<ClipStyleLayer>(layer), 0).map(({layer}) => layer.fqid);
+
+    test('returns the clip layer for a clip layer with a source', async () => {
+        const style = await getStyleAfterLoad(createStyleJSON({
+            sources: {eraser: eraserSource},
+            layers: [{id: 'eraser', type: 'clip', source: 'eraser'}]
+        }));
+
+        expect(fills(style, 'eraser')).toEqual(['eraser']);
+    });
+
+    test('returns a fill layer named by clip-layer-geometry', async () => {
+        const style = await getStyleAfterLoad(createStyleJSON({
+            sources: {eraser: eraserSource},
+            layers: [{id: 'water', type: 'fill', source: 'eraser'}, {id: 'eraser', type: 'clip', layout: {'clip-layer-geometry': 'water'}}]
+        }));
+
+        expect(fills(style, 'eraser')).toEqual(['water']);
+    });
+
+    test('returns the fill layers of a featureset in an import', async () => {
+        const style = await getStyleAfterLoad(createStyleJSON({
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            imports: [{id: 'basemap', url: '', data: createStyleJSON({
+                sources: {water: eraserSource},
+                featuresets: {water: {selectors: [{layer: 'water-fill'}, {layer: 'water-line'}]}},
+                layers: [{id: 'water-fill', type: 'fill', source: 'water'}, {id: 'water-line', type: 'line', source: 'water'}]
+            })}],
+            layers: [{id: 'eraser', type: 'clip', layout: {'clip-layer-geometry': {featuresetId: 'water', importId: 'basemap'}}}]
+        }));
+
+        expect(fills(style, 'eraser')).toEqual([makeFQID('water-fill', 'basemap')]);
+    });
+
+    test('returns no layers for a missing featureset', async () => {
+        const style = await getStyleAfterLoad(createStyleJSON({
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            imports: [{id: 'basemap', url: '', data: createBasemapJSON()}],
+            layers: [{id: 'eraser', type: 'clip', layout: {'clip-layer-geometry': {featuresetId: 'missing', importId: 'basemap'}}}]
+        }));
+
+        expect(fills(style, 'eraser')).toEqual([]);
+    });
+
+    test('marks the fill layers so their buckets keep their polygons', async () => {
+        const style = await getStyleAfterLoad(createStyleJSON({
+            sources: {eraser: eraserSource},
+            layers: [{id: 'water', type: 'fill', source: 'eraser'}, {id: 'eraser', type: 'clip', layout: {'clip-layer-geometry': 'water'}}]
+        }));
+        style.getClipLayerSources(style.getOwnLayer('eraser'), 0);
+
+        expect(style.getOwnLayer('water').isClipGeometry).toBe(true);
     });
 });

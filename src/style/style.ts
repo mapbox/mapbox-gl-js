@@ -146,6 +146,7 @@ import type {CustomSourceInterface} from '../source/custom_source';
 import type {CanvasSourceSpecification} from '../source/canvas_source';
 import type {StyleModelMap} from './style_mode';
 import type {TypedStyleLayer} from './style_layer/typed_style_layer';
+import type FillStyleLayer from './style_layer/fill_style_layer';
 import type {LngLatLike} from '../geo/lng_lat';
 import type {RasterQueryParameters, RasterQueryResult} from '../source/raster_array_tile_source';
 import type {StyleBOM} from './style_bom_utils';
@@ -359,6 +360,10 @@ class Style extends Evented<MapEvents> {
     _clipLayerPresent: boolean;
     // Resolved clip-layer-layers targets per clip layer fqid, cleared whenever layers are merged
     _clipLayerTargets: Map<string, {entries: ReadonlyArray<ClipLayerTargetSpecification>; targets: ReadonlySet<string>}>;
+    // Resolved clip-layer-geometry fill layers per clip layer fqid, cleared whenever layers are merged
+    _clipLayerGeometry: Map<string, {geometry: ClipLayerTargetSpecification; layers: Array<FillStyleLayer>}>;
+    // Whether fill layers may be marked isClipGeometry without a clip layer using them anymore
+    _clipGeometryFlagsStale: boolean;
 
     _featuresetSelectors!: Record<string, Array<FeaturesetSelector>>;
 
@@ -465,6 +470,8 @@ class Style extends Evented<MapEvents> {
         this._crossSourceElevationActive = false;
         this._clipLayerPresent = false;
         this._clipLayerTargets = new Map();
+        this._clipLayerGeometry = new Map();
+        this._clipGeometryFlagsStale = false;
         this._hasAppearances = false;
 
         this._has3DLayers = false;
@@ -1510,6 +1517,8 @@ class Style extends Evented<MapEvents> {
         this._mergedLayers = mergedLayers;
         this._mergedOrderVersion++;
         this._clipLayerTargets.clear();
+        this._clipLayerGeometry.clear();
+        this._clipGeometryFlagsStale = true;
         this.updateDrapeFirstLayers();
         this._buildingIndex.processLayersChanged();
         this._updateDataDrivenEmissiveStrength();
@@ -2007,6 +2016,8 @@ class Style extends Evented<MapEvents> {
         if (this.directionalLight) {
             this.directionalLight.recalculate(parameters);
         }
+
+        this._updateClipGeometryFlags();
 
         const brightness = this.calculateLightsBrightness();
         parameters.brightness = brightness || 0.0;
@@ -3411,6 +3422,13 @@ class Style extends Evented<MapEvents> {
 
         if (deepEqual(layer.getLayoutProperty(name), value)) return;
 
+        // A clip layer uses either its own source or clip-layer-geometry, so switching between them at runtime
+        // would leave a layer that can't be serialized into a valid style
+        if (layer.type === 'clip' && name === 'clip-layer-geometry' && (value !== null && value !== undefined) === !!layer.source) {
+            this.fire(new ErrorEvent(new Error(`layers.${layerId}.layout.clip-layer-geometry: can't be added to a clip layer with a source, or removed from one without. Add the layer again instead.`)));
+            return;
+        }
+
         if (value !== null && value !== undefined && !(options && options.validate === false)) {
             const key = `layers.${layerId}.layout.${name}`;
             const errors = emitValidationErrors(layer, validateLayoutProperty.call(validateStyle, {
@@ -3428,6 +3446,8 @@ class Style extends Evented<MapEvents> {
         }
 
         layer.setLayoutProperty(name, value);
+        // The previous geometry's fill layers may no longer be used
+        if (name === 'clip-layer-geometry') this._clipGeometryFlagsStale = true;
         this._updateLayer(layer);
     }
 
@@ -5266,6 +5286,80 @@ class Style extends Evented<MapEvents> {
 
         this._clipLayerTargets.set(layer.fqid, {entries, targets});
         return targets;
+    }
+
+    // The layers whose polygons a clip layer clips with: the clip layer itself, or the fill layers of its
+    // clip-layer-geometry. Empty when they aren't available, e.g. while an import is loading.
+    getClipLayerSources(layer: ClipStyleLayer, zoom: number): Array<{cache: SourceCache; layer: TypedStyleLayer}> {
+        if (!layer.clipLayerGeometry) {
+            const cache = this.getLayerSourceCache(layer);
+            return cache ? [{cache, layer}] : [];
+        }
+
+        const terrainEnabled = !!this.terrain;
+        const sources: Array<{cache: SourceCache; layer: TypedStyleLayer}> = [];
+        for (const fillLayer of this._getClipGeometryLayers(layer)) {
+            // Hidden layers have no polygons: their buckets aren't built, and their source may not be loaded
+            if (fillLayer.isHidden(zoom)) {
+                warnOnce(`clip-layer-geometry of "${layer.id}": layer "${fillLayer.id}" is hidden at the current zoom or by its visibility, so its polygons aren't used. Use "fill-opacity": 0 to keep it invisible.`);
+                continue;
+            }
+            // Elevated fills keep their polygons in another buffer layout
+            if (fillLayer.is3D(terrainEnabled)) {
+                warnOnce(`clip-layer-geometry of "${layer.id}": elevated fill layer "${fillLayer.id}" isn't supported.`);
+                continue;
+            }
+            const cache = this.getLayerSourceCache(fillLayer);
+            if (cache) sources.push({cache, layer: fillLayer});
+        }
+        return sources;
+    }
+
+    _getClipGeometryLayers(layer: ClipStyleLayer): Array<FillStyleLayer> {
+        const geometry = layer.clipLayerGeometry;
+        if (!geometry) return [];
+        const cached = this._clipLayerGeometry.get(layer.fqid);
+        if (cached && cached.geometry === geometry) return cached.layers;
+
+        const fqids = typeof geometry === 'string' ? [makeFQID(geometry, layer.scope)] : this._resolveClipLayerFeatureset(layer, geometry);
+        const layers: Array<FillStyleLayer> = [];
+        for (const fqid of fqids) {
+            const fillLayer = this._mergedLayers[fqid];
+            if (!fillLayer) {
+                warnOnce(`clip-layer-geometry of "${layer.id}" references the layer "${getNameFromFQID(fqid)}", which doesn't exist.`);
+            } else if (fillLayer.type !== 'fill') {
+                // Only polygons cover an area; a featureset may also select lines, symbols and so on
+                warnOnce(`clip-layer-geometry of "${layer.id}": layer "${fillLayer.id}" is of type "${fillLayer.type}"; only "fill" layers are used.`);
+            } else {
+                layers.push(fillLayer);
+                if (!fillLayer.isClipGeometry) {
+                    // Buckets only keep their polygons once the layer is marked, so loaded tiles are built again
+                    fillLayer.isClipGeometry = true;
+                    const cache = this.getLayerSourceCache(fillLayer);
+                    if (cache) cache.reload();
+                }
+            }
+        }
+
+        this._clipLayerGeometry.set(layer.fqid, {geometry, layers});
+        return layers;
+    }
+
+    // Unmarks the fill layers no clip layer uses as clip-layer-geometry anymore, so their buckets stop keeping
+    // polygons. Hidden clip layers count, so that zooming in and out doesn't reload the fill layers' sources.
+    _updateClipGeometryFlags() {
+        if (!this._clipGeometryFlagsStale) return;
+        this._clipGeometryFlagsStale = false;
+
+        const used = new Set<FillStyleLayer>();
+        for (const layer of Object.values(this._mergedLayers)) {
+            if (layer.type === 'clip') {
+                for (const fillLayer of this._getClipGeometryLayers(layer)) used.add(fillLayer);
+            }
+        }
+        for (const layer of Object.values(this._mergedLayers)) {
+            if (layer.type === 'fill' && layer.isClipGeometry && !used.has(layer)) layer.isClipGeometry = false;
+        }
     }
 
     // Returns the fqids of the layers of a featureset referenced by a clip layer. importId is relative to the

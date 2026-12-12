@@ -21,6 +21,8 @@ class ClipStyleLayer extends StyleLayer {
     // clip-layer-layers entries can be objects, which aren't valid expressions, so they're kept outside the
     // property system. null means implicit targeting. Only replaced when set, so the style can cache its targets.
     clipLayerTargets: ReadonlyArray<ClipLayerTargetSpecification> | null;
+    // clip-layer-geometry, kept here for the same reason. null when the layer uses its own source.
+    clipLayerGeometry: ClipLayerTargetSpecification | null;
     // Set by the style
     needsStencilGeometry: boolean;
 
@@ -32,24 +34,35 @@ class ClipStyleLayer extends StyleLayer {
         super(layer, properties, scope, lut, options);
         // The base constructor sets layout properties before this class's fields are initialized
         this.clipLayerTargets = null;
+        this.clipLayerGeometry = null;
         this.needsStencilGeometry = false;
         const layout = (layer as ClipLayerSpecification).layout;
         if (layout) {
             this._setClipLayerTargets(layout['clip-layer-layers']);
+            this._setClipLayerGeometry(layout['clip-layer-geometry']);
         }
     }
 
     override getLayoutProperty<T extends keyof LayoutSpecification>(name: T): LayoutSpecification[T] | undefined {
+        let value: ClipLayout['clip-layer-layers'] | ClipLayout['clip-layer-geometry'];
         if (name === 'clip-layer-layers') {
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- comparing name doesn't narrow T, and without the cast the return type is too complex to represent (TS2590)
-            return (this.clipLayerTargets ? this.clipLayerTargets.slice() : undefined) as LayoutSpecification[T];
+            value = this.clipLayerTargets ? this.clipLayerTargets.slice() : undefined;
+        } else if (name === 'clip-layer-geometry') {
+            value = this.clipLayerGeometry ? clone(this.clipLayerGeometry) : undefined;
+        } else {
+            return super.getLayoutProperty(name);
         }
-        return super.getLayoutProperty(name);
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- comparing name doesn't narrow T, and without the cast the return type is too complex to represent (TS2590)
+        return value as LayoutSpecification[T];
     }
 
     override setLayoutProperty<T extends keyof LayoutSpecification>(name: string, value: LayoutSpecification[T]): void {
         if (name === 'clip-layer-layers') {
             this._setClipLayerTargets(value as ClipLayout['clip-layer-layers']);
+            return;
+        }
+        if (name === 'clip-layer-geometry') {
+            this._setClipLayerGeometry(value as ClipLayout['clip-layer-geometry']);
             return;
         }
         super.setLayoutProperty(name, value);
@@ -59,10 +72,17 @@ class ClipStyleLayer extends StyleLayer {
         this.clipLayerTargets = entries && entries.length > 0 ? clone(entries) : null;
     }
 
+    _setClipLayerGeometry(geometry?: ClipLayerTargetSpecification | null) {
+        this.clipLayerGeometry = geometry ? clone(geometry) : null;
+    }
+
     override serialize(): LayerSpecification {
         const output = super.serialize() as ClipLayerSpecification;
         if (this.clipLayerTargets) {
             output.layout = {...output.layout, 'clip-layer-layers': clone(this.clipLayerTargets) as Array<ClipLayerTargetSpecification>};
+        }
+        if (this.clipLayerGeometry) {
+            output.layout = {...output.layout, 'clip-layer-geometry': clone(this.clipLayerGeometry)};
         }
         return output;
     }
@@ -72,7 +92,7 @@ class ClipStyleLayer extends StyleLayer {
         if (this.getLayoutProperty('clip-layer-fallback') !== undefined) {
             return this.layout.get('clip-layer-fallback');
         }
-        const usesNewProperties = !!this.clipLayerTargets ||
+        const usesNewProperties = !!this.clipLayerTargets || !!this.clipLayerGeometry ||
             this.getLayoutProperty('clip-layer-mode') !== undefined || this.clipsWithStencil();
         return usesNewProperties ? 'hide' : 'show';
     }

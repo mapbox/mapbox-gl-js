@@ -1,0 +1,65 @@
+{
+  "version": 8,
+  "imports": [
+    {"id": "basemap", "url": "mapbox://styles/mapbox/standard"}
+  ],
+  "sources": {
+    "eraser": {
+      "type": "geojson",
+      "data": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}
+    }
+  },
+  "layers": [
+    {
+      "id": "water-fill",
+      "type": "fill",
+      "source": "eraser"
+    },
+    {
+      "id": "water-line",
+      "type": "line",
+      "source": "eraser"
+    },
+    {
+      "id": "valid-layer",
+      "type": "clip",
+      "layout": {"clip-layer-geometry": "water-fill"}
+    },
+    {
+      "id": "valid-featureset",
+      "type": "clip",
+      "layout": {"clip-layer-geometry": {"featuresetId": "water", "importId": "basemap"}}
+    },
+    {
+      "id": "missing-layer",
+      "type": "clip",
+      "layout": {"clip-layer-geometry": "missing"}
+    },
+    {
+      "id": "not-a-fill",
+      "type": "clip",
+      "layout": {"clip-layer-geometry": "water-line"}
+    },
+    {
+      "id": "missing-import",
+      "type": "clip",
+      "layout": {"clip-layer-geometry": {"featuresetId": "water", "importId": "missing"}}
+    },
+    {
+      "id": "source-and-geometry",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {"clip-layer-geometry": "water-fill"}
+    },
+    {
+      "id": "neither",
+      "type": "clip"
+    },
+    {
+      "id": "source-and-null-geometry",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {"clip-layer-geometry": null}
+    }
+  ]
+}

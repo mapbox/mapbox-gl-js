@@ -32,6 +32,8 @@ import type {ImageId} from '../../style-spec/expression/types/image_id';
 import type {GlobalProperties} from '../../style-spec/expression';
 import type {ClipGeometry} from '../../render/stencil_clip';
 
+const EARCUT_MAX_RINGS = 500;
+
 class ClipBucket implements Bucket {
     index: number;
     zoom: number;
@@ -170,7 +172,7 @@ class ClipBucket implements Bucket {
     }
 
     addFeature(feature: BucketFeature, geometry: Array<Array<Point>>, index: number, canonical: CanonicalTileID, imagePositions: SpritePositions, _availableImages: ImageId[] = [], _brightness?: number | null) {
-        for (const polygon of classifyRings(geometry, 2)) {
+        for (const polygon of classifyRings(geometry, EARCUT_MAX_RINGS)) {
             const points: Array<Point> = [];
             const flattened = [];
             const holeIndices = [];

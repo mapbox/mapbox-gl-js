@@ -39,7 +39,7 @@ function describeClips(style, clipIds) {
             clipMask |= {model: LayerTypeMask.Model, symbol: LayerTypeMask.Symbol, raster: LayerTypeMask.Raster, custom: LayerTypeMask.Custom}[type];
         }
         const clipScope = layer.layout.get('clip-layer-scope').map(scope => makeFQID(scope, layer.scope));
-        return {layer, sources: [{cache: style.getLayerSourceCache(layer), layer}], clipMask, clipScope, targets: style.getClipLayerTargets(layer), mode: layer.layout.get('clip-layer-mode'), fallback: layer.getClipFallback()};
+        return {layer, sources: style.getClipLayerSources(layer, 0), clipMask, clipScope, targets: style.getClipLayerTargets(layer), mode: layer.layout.get('clip-layer-mode'), fallback: layer.getClipFallback()};
     });
 }
 
@@ -194,7 +194,7 @@ describe('ClipIndex#getClipsFor', () => {
         clipIndex.getClipsFor(style, style.getOwnLayer('zones'));
         style.setLayoutProperty('eraser', 'clip-layer-layers', ['other']);
         const layer = style.getOwnLayer('eraser');
-        clipIndex.setClips(style, [{layer, sources: [{cache: style.getLayerSourceCache(layer), layer}], clipMask: LayerTypeMask.None, clipScope: [], targets: style.getClipLayerTargets(layer), mode: 'exclude', fallback: 'hide'}]);
+        clipIndex.setClips(style, [{layer, sources: style.getClipLayerSources(layer, 0), clipMask: LayerTypeMask.None, clipScope: [], targets: style.getClipLayerTargets(layer), mode: 'exclude', fallback: 'hide'}]);
 
         expect(getClipIdsFor(style, clipIndex, 'zones')).toBe(null);
     });
@@ -393,6 +393,29 @@ describe('ClipIndex#setClips', () => {
         update();
 
         expect(clipIndex.clips[0].renderableRects.length).toBe(1);
+    });
+
+    test('doesn\'t count a reloading tile whose bucket hasn\'t kept its polygons as covered', async () => {
+        const clipIndex = new ClipIndex();
+        const tile = createTile(1, 0, 0, null);
+        tile.state = 'reloading';
+        const update = await setClips(clipIndex, createSource([tile]), 'intersect');
+        update();
+
+        expect(clipIndex.clips[0].renderableRects.length).toBe(0);
+    });
+
+    test('reads the polygons once a reloading tile\'s rebuilt bucket arrives', async () => {
+        const clipIndex = new ClipIndex();
+        const tile = createTile(1, 0, 0, null);
+        tile.state = 'reloading';
+        const update = await setClips(clipIndex, createSource([tile]), 'intersect');
+        update();
+        tile.state = 'loaded';
+        tile.bucket.footprints = [createFootprint()];
+        update();
+
+        expect([clipIndex.clips[0].regions.length, clipIndex.clips[0].renderableRects.length]).toEqual([1, 1]);
     });
 
     test('counts a loaded tile without a bucket as covered', async () => {

@@ -2013,6 +2013,18 @@
       "experimental": true,
       "property-type": "data-constant"
     },
+    "clip-layer-geometry": {
+      "type": "clipLayerTarget",
+      "doc": "Polygons of other layers to clip with, instead of the clip layer's own `source`: the id of a `fill` layer in the same style as the clip layer, or a featureset referenced by `featuresetId`, optionally in the import named by `importId`, whose `fill` layers are used. A clip layer with `clip-layer-geometry` doesn't set `source`. Where the polygons aren't available, because the import or featureset is missing or still loading, `clip-layer-fallback` applies.",
+      "example": {"featuresetId": "water", "importId": "basemap"},
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "property-type": "data-constant"
+    },
     "clip-layer-mode": {
       "type": "enum",
       "values": {

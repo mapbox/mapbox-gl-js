@@ -26,12 +26,16 @@ class FillStyleLayer extends StyleLayer {
     override layout!: PossiblyEvaluated<LayoutProps>;
     override paint!: PossiblyEvaluated<PaintProps>;
 
+    // Whether a clip layer uses this layer's polygons (clip-layer-geometry), so its buckets keep them
+    isClipGeometry: boolean;
+
     constructor(layer: LayerSpecification, scope: string, lut: LUT | null, options?: ConfigOptions | null) {
         const properties = {
             layout: getLayoutProperties(),
             paint: getPaintProperties()
         };
         super(layer, properties, scope, lut, options);
+        this.isClipGeometry = false;
     }
 
     override getProgramIds(): ProgramName[] {

@@ -15,6 +15,7 @@ import type IndexBuffer from '../gl/index_buffer';
 import type SegmentVector from '../data/segment';
 import type {ActiveClip, ClipFallback, ClipMode} from '../../3d-style/source/clip_index';
 import type ClipBucket from '../data/bucket/clip_bucket';
+import type FillBucket from '../data/bucket/fill_bucket';
 
 /**
  * Clips layers per pixel (raster and custom layers, by clip layers and `raster-mask`) with polygons drawn
@@ -132,14 +133,20 @@ export function isAdditiveClip(clip: StencilClip): boolean {
     return clip.mode === 'exclude' && clip.fallback === 'show';
 }
 
+// A clip layer drawn in the stencil buffer, with the polygons of its clip buckets, or of the fill buckets of its
+// clip-layer-geometry
 export function stencilClipForClipLayer(clip: ActiveClip): StencilClip {
     return {
         sources: clip.sources.map(({cache, layer}) => ({
             sourceCache: cache,
             isTileKnown: tile => isClipTileKnown(tile, layer),
             getGeometry: tile => {
-                const bucket = tile.getBucket(layer) as ClipBucket | null | undefined;
-                return bucket ? bucket.clipGeometry : null;
+                const bucket = tile.getBucket(layer);
+                if (!bucket) return null;
+                if (layer.type === 'clip') return (bucket as ClipBucket).clipGeometry;
+                const {bufferData} = bucket as FillBucket;
+                if (!bufferData.layoutVertexBuffer || !bufferData.indexBuffer) return null;
+                return {layoutVertexBuffer: bufferData.layoutVertexBuffer, indexBuffer: bufferData.indexBuffer, segments: bufferData.triangleSegments};
             }
         })),
         mode: clip.mode,

@@ -108,3 +108,24 @@ describe('ClipStyleLayer#mayUse', () => {
         expect(layer.mayUse('RasterArray')).toBe(false);
     });
 });
+
+describe('ClipStyleLayer#clipLayerGeometry', () => {
+    test('keeps a featureset reference', () => {
+        const layer = createStyleLayer({id: 'clip', type: 'clip', layout: {'clip-layer-geometry': {featuresetId: 'water', importId: 'basemap'}}}, '') as ClipStyleLayer;
+
+        expect(layer.getLayoutProperty('clip-layer-geometry')).toEqual({featuresetId: 'water', importId: 'basemap'});
+    });
+
+    test('serializes the reference', () => {
+        const layer = createStyleLayer({id: 'clip', type: 'clip', layout: {'clip-layer-geometry': 'water-fill'}}, '') as ClipStyleLayer;
+
+        expect(layer.serialize().layout).toEqual({'clip-layer-geometry': 'water-fill'});
+    });
+
+    test('defaults clip-layer-fallback to hide', () => {
+        const layer = createStyleLayer({id: 'clip', type: 'clip', layout: {'clip-layer-geometry': 'water-fill'}}, '') as ClipStyleLayer;
+        layer.recalculate({zoom: 0} as never, []);
+
+        expect(layer.getClipFallback()).toBe('hide');
+    });
+});

@@ -1587,6 +1587,10 @@ export type ClipLayerSpecification = {
         /**
          * @experimental This property is experimental and subject to change in future versions.
          */
+        "clip-layer-geometry"?: ClipLayerTargetSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
         "clip-layer-mode"?: "exclude" | "intersect" | ExpressionSpecification,
         /**
          * @experimental This property is experimental and subject to change in future versions.

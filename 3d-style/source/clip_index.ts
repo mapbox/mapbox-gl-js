@@ -36,7 +36,7 @@ type Rect = {
 // The inputs of a clip source's regions and coverage, much cheaper to compare than to recompute them
 type SourceSignature = {
     tileKeys: Array<number>;
-    footprints: Array<Array<Footprint> | null>;
+    footprints: Array<Array<Footprint>>;
     idealKeys: Array<number> | null;
 };
 
@@ -49,7 +49,7 @@ export type LayerClipping = {
     clips: ReadonlyArray<ActiveClip>;
 };
 
-// A layer whose polygons a clip layer clips with
+// A layer whose polygons a clip layer clips with: the clip layer itself, or a fill layer of its clip-layer-geometry
 export type ClipSource = {
     cache: SourceCache;
     layer: TypedStyleLayer;
@@ -342,10 +342,10 @@ export class ClipIndex {
                 const tile = cache.getTile(id);
                 // Tiles whose polygons aren't known yet don't count as covered
                 if (!isClipTileKnown(tile, layer)) continue;
-
-                renderableTiles.push(id);
                 const footprints = getTileFootprints(tile, layer);
                 if (!footprints) continue;
+
+                renderableTiles.push(id);
 
                 const tileId = id.toUnwrapped();
                 for (const footprint of footprints) {
@@ -464,21 +464,28 @@ export function isClipTileKnown(tile: Tile, layer: TypedStyleLayer): boolean {
     return tile.hasData() && (tile.state !== 'reloading' || !!tile.getBucket(layer));
 }
 
-type FootprintBucket = {getClipFootprints?: () => Array<Footprint>} | null | undefined;
+type FootprintBucket = {getClipFootprints?: () => Array<Footprint> | null} | null | undefined;
 
+// Shared so that tiles without polygons compare equal by identity (see sameSignatures)
+const NO_FOOTPRINTS: Array<Footprint> = [];
+
+// A tile's clip polygons, or null when its bucket hasn't kept them yet. A tile without a bucket has none.
 function getTileFootprints(tile: Tile, layer: TypedStyleLayer): Array<Footprint> | null {
     const bucket = tile.getBucket(layer) as FootprintBucket;
-    return bucket && bucket.getClipFootprints ? bucket.getClipFootprints() : null;
+    if (!bucket || !bucket.getClipFootprints) return NO_FOOTPRINTS;
+    return bucket.getClipFootprints();
 }
 
 function getSourceSignature(cache: SourceCache, layer: TypedStyleLayer): SourceSignature {
     const tileKeys: Array<number> = [];
-    const footprints: Array<Array<Footprint> | null> = [];
+    const footprints: Array<Array<Footprint>> = [];
     for (const key of cache.getRenderableIds()) {
         const tile = cache.getTileByID(key);
         if (!isClipTileKnown(tile, layer)) continue;
+        const tileFootprints = getTileFootprints(tile, layer);
+        if (!tileFootprints) continue;
         tileKeys.push(key);
-        footprints.push(getTileFootprints(tile, layer));
+        footprints.push(tileFootprints);
     }
     const idealTiles = getIdealTiles(cache);
     return {tileKeys, footprints, idealKeys: idealTiles ? idealTiles.map(id => id.key) : null};

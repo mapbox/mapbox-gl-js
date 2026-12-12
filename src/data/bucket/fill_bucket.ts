@@ -8,8 +8,9 @@ import {loadRenderGeometry} from '../load_geometry';
 import toEvaluationFeature from '../evaluation_feature';
 import EvaluationParameters from '../../style/evaluation_parameters';
 import FillBufferData from './fill_buffer_data';
+import TriangleGridIndex from '../../util/triangle_grid_index';
+import Point from '@mapbox/point-geometry';
 
-import type Point from '@mapbox/point-geometry';
 import type {CanonicalTileID, UnwrappedTileID} from '../../source/tile_id';
 import type {
     Bucket,
@@ -25,7 +26,7 @@ import type {SpritePositions} from '../../util/image';
 import type {ProjectionSpecification} from '../../style-spec/types';
 import type {TileTransform} from '../../geo/projection/tile_transform';
 import type {VectorTileLayer} from '@mapbox/vector-tile';
-import type {TileFootprint} from '../../../3d-style/util/conflation';
+import type {Footprint, TileFootprint} from '../../../3d-style/util/conflation';
 import type {TypedStyleLayer} from '../../style/style_layer/typed_style_layer';
 import type {ImageId} from '../../style-spec/expression/types/image_id';
 import type {GlobalProperties} from "../../style-spec/expression";
@@ -64,11 +65,21 @@ class FillBucket implements Bucket {
     // state (elevation buffer data, elevated structures, portal graph).
     hdExt: FillHDExtension | undefined;
 
+    // The polygons, kept when a clip layer uses this bucket's layer (clip-layer-geometry), since the vertex and
+    // index arrays are released once uploaded
+    clipFootprints: Array<Footprint> | null;
+
+    // null until the bucket keeps its polygons, e.g. the old bucket of a tile reloading after the layer was marked
+    getClipFootprints(): Array<Footprint> | null {
+        return this.clipFootprints;
+    }
+
     constructor(options: BucketParameters<FillStyleLayer>) {
         this.zoom = options.zoom;
         this.pixelRatio = options.pixelRatio;
         this.overscaling = options.overscaling;
         this.layers = options.layers;
+        this.clipFootprints = null;
         this.layerIds = this.layers.map(layer => layer.fqid);
         this.index = options.index;
         this.hasPattern = false;
@@ -192,6 +203,9 @@ class FillBucket implements Bucket {
     }
 
     upload(context: Context) {
+        if (!this.bufferData.uploaded && !this.clipFootprints && this.layers.some(layer => layer.isClipGeometry)) {
+            this.clipFootprints = createFootprints(this.bufferData);
+        }
         this.bufferData.upload(context);
         if (this.hdExt) {
             this.hdExt.upload(context);
@@ -358,6 +372,34 @@ class FillBucket implements Bucket {
     }
 }
 
-register(FillBucket, 'FillBucket', {omit: ['layers', 'patternFeatures']});
+// One footprint per triangle segment, whose indices are relative to the segment's first vertex
+function createFootprints({layoutVertexArray, indexArray, triangleSegments}: FillBufferData): Array<Footprint> {
+    const footprints: Array<Footprint> = [];
+    for (const segment of triangleSegments.get()) {
+        if (segment.primitiveLength === 0) continue;
+
+        const vertices = new Float64Array(segment.vertexLength * 2);
+        const points: Array<Point> = [];
+        const min = new Point(Infinity, Infinity);
+        const max = new Point(-Infinity, -Infinity);
+        for (let i = 0; i < segment.vertexLength; i++) {
+            const x = layoutVertexArray.int16[(segment.vertexOffset + i) * 2]!;
+            const y = layoutVertexArray.int16[(segment.vertexOffset + i) * 2 + 1]!;
+            vertices[i * 2] = x;
+            vertices[i * 2 + 1] = y;
+            points.push(new Point(x, y));
+            min.x = Math.min(min.x, x);
+            min.y = Math.min(min.y, y);
+            max.x = Math.max(max.x, x);
+            max.y = Math.max(max.y, y);
+        }
+
+        const indices = indexArray.uint16.slice(segment.primitiveOffset * 3, (segment.primitiveOffset + segment.primitiveLength) * 3);
+        footprints.push({vertices, indices: Uint32Array.from(indices), grid: new TriangleGridIndex(points, indices, 8, 256), min, max});
+    }
+    return footprints;
+}
+
+register(FillBucket, 'FillBucket', {omit: ['layers', 'patternFeatures', 'clipFootprints']});
 
 export default FillBucket;
