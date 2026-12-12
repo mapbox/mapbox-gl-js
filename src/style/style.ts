@@ -87,6 +87,7 @@ import type Tile from '../source/tile';
 import type SymbolBucket from '../data/bucket/symbol_bucket';
 import type GeoJSONSource from '../source/geojson_source';
 import type {ReplacementSource} from "../../3d-style/source/replacement_source";
+import type {ClipIndex} from "../../3d-style/source/clip_index";
 import type SymbolStyleLayer from '../style/style_layer/symbol_style_layer';
 import type {
     ColorThemeSpecification,
@@ -4699,6 +4700,7 @@ class Style extends Evented<MapEvents> {
         crossSourceCollisions: boolean,
         replacementSource: ReplacementSource,
         placementAlgorithmName?: PlacementAlgorithmName,
+        clipIndex?: ClipIndex | null,
     ): boolean {
         if (!this.pauseablePlacement) {
             this.pauseablePlacement = new PauseablePlacement();
@@ -4715,7 +4717,7 @@ class Style extends Evented<MapEvents> {
 
         let globalPlacementHasActiveFade = false;
         if (useGlobalPlacement) {
-            globalPlacementHasActiveFade = this._driveGlobalPlacement(transform, replacementSource, fadeDuration, showCollisionBoxes);
+            globalPlacementHasActiveFade = this._driveGlobalPlacement(transform, clipIndex, fadeDuration, showCollisionBoxes);
         }
 
         for (const layerId of layerOrder) {
@@ -4743,7 +4745,9 @@ class Style extends Evented<MapEvents> {
         const transformChanged = Boolean(this.placement && !transform.equals(this.placement.transform));
         const replacementSourceChanged = Boolean(this.placement && ((this.placement.lastReplacementSourceUpdateTime !== 0 && !replacementSource) || this.placement.lastReplacementSourceUpdateTime !== replacementSource.updateTime));
 
-        const isDonePlacementConsideredStale = transformChanged || replacementSourceChanged || symbolBucketsChanged;
+        const clipIndexChanged = Boolean(this.placement && clipIndex && this.placement.lastClipIndexUpdateTime !== clipIndex.updateTime);
+
+        const isDonePlacementConsideredStale = transformChanged || replacementSourceChanged || clipIndexChanged || symbolBucketsChanged;
         // Force full placement when fadeDuration === 0 to ensure that newly loaded
         // tiles will fully display symbols in their first frame.
         // Make sure to not do this for the static camera, otherwise
@@ -4787,13 +4791,12 @@ class Style extends Evented<MapEvents> {
 
         if (placementCommitted || symbolBucketsChanged) {
             this._buildingIndex.onNewFrame(transform.zoom);
-            for (let i = 0; i < layerOrder.length; i++) {
-                const layerId = layerOrder[i];
-                const styleLayer = this._mergedLayers[layerId!];
-                if (styleLayer!.type !== 'symbol') continue;
+            for (const layerId of layerOrder) {
+                const styleLayer = this._mergedLayers[layerId];
+                if (!styleLayer || styleLayer.type !== 'symbol') continue;
                 if (styleLayer.visibility === 'none') continue;
-                const isLayerClipped = this.isLayerClipped(styleLayer);
-                this.placement.updateLayerOpacities(styleLayer, layerTiles[makeFQID(styleLayer.source, styleLayer.scope)]!, i, isLayerClipped ? replacementSource : null, showCollisionBoxes);
+                const clips = clipIndex ? clipIndex.getClipsFor(this, styleLayer) : null;
+                this.placement.updateLayerOpacities(styleLayer, layerTiles[makeFQID(styleLayer.source, styleLayer.scope)]!, this._clipLayerPresent ? replacementSource : null, showCollisionBoxes, clipIndex, clips);
             }
         }
 
@@ -4803,7 +4806,7 @@ class Style extends Evented<MapEvents> {
 
     // Runs one global placement pass per frame, driving each symbol layer's placeSymbols() hook.
     // Returns whether any symbol touched this run is still mid-fade
-    _driveGlobalPlacement(transform: Transform, replacementSource: ReplacementSource, fadeDuration: number, collectDebugData: boolean): boolean {
+    _driveGlobalPlacement(transform: Transform, clipIndex: ClipIndex | null | undefined, fadeDuration: number, collectDebugData: boolean): boolean {
         if (transform.width === 0 || transform.height === 0) return false;
 
         if (!this.globalPlacement) {
@@ -4841,7 +4844,6 @@ class Style extends Evented<MapEvents> {
             buildingIndex: this._buildingIndex,
             fogState,
             groupOrders,
-            replacementSource,
             mercatorCenter,
             fadeDuration
         };
@@ -4861,12 +4863,8 @@ class Style extends Evented<MapEvents> {
                 tiles = sourceTiles[sourceId] = sourceCache.getRenderableIds(true).map((id) => sourceCache.getTileByID(id));
             }
 
-            // region.order (baked into replacementSource ahead of this pass) is only comparable
-            // to this position when both share the same layer ordering -- true unless terrain
-            // draping reorders layers relative to _mergedOrder, a pre-existing quirk legacy
-            // placement is equally exposed to.
-            const checkAgainstClipLayer = this.isLayerClipped(styleLayer);
-            styleLayer.placeSymbols(placementParameters, tiles, position, sourceCache, checkAgainstClipLayer);
+            const clips = clipIndex ? clipIndex.getClipsFor(this, styleLayer) : null;
+            styleLayer.placeSymbols(placementParameters, tiles, position, sourceCache, clipIndex && clips ? {clipIndex, clips} : null);
 
             for (const tile of tiles) {
                 const bucket = tile.getBucket(styleLayer) as SymbolBucket | undefined;
@@ -5224,22 +5222,11 @@ class Style extends Evented<MapEvents> {
         return this._has3DLayers;
     }
 
-    isLayerClipped(layer: TypedStyleLayer, source?: Source | null): boolean {
-        // fill-extrusions can be conflated by landmarks.
-        if (!this._clipLayerPresent && layer.type !== 'fill-extrusion' && layer.type !== 'building') return false;
-
+    // Whether a layer takes part in replacement, i.e. its features are hidden where landmarks or procedural
+    // buildings replace them: building fill-extrusions, buildings and landmarks
+    isLayerConflated(layer: TypedStyleLayer, source?: Source | null): boolean {
         const isFillExtrusion = layer.type === 'fill-extrusion' && (layer.sourceLayer === 'building' || layer.sourceLayer === 'procedural_buildings');
-        const isBuilding = layer.type === 'building';
-        if (layer.is3D(!!this.terrain)) {
-            if (isFillExtrusion || isBuilding || (!!source && source.type === 'batched-model')) return true;
-            if (layer.type === 'model') {
-                return true;
-            }
-        } else if (layer.type === 'symbol') {
-            return true;
-        }
-
-        return false;
+        return isFillExtrusion || layer.type === 'building' || (!!source && source.type === 'batched-model');
     }
 
     _clearWorkerCaches() {

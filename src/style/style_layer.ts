@@ -37,6 +37,7 @@ import type {LUT} from '../util/lut';
 import type {ImageId} from '../style-spec/expression/types/image_id';
 import type {ProgramName} from '../render/program';
 import type {QueryResult} from '../source/query_features';
+import type {LayerClipping} from '../../3d-style/source/clip_index';
 
 const TRANSITION_SUFFIX = '-transition';
 
@@ -167,7 +168,7 @@ class StyleLayer extends Evented {
 
     // Feeds this layer's placeable symbols into the given global placement run. No-op for
     // non-symbol layers; overridden by SymbolStyleLayer.
-    placeSymbols(_parameters: SymbolPlacementParameters, _tiles: Array<Tile>, _styleLayerOrder: number, _sourceCache: SourceCache, _checkAgainstClipLayer: boolean): void {}
+    placeSymbols(_parameters: SymbolPlacementParameters, _tiles: Array<Tile>, _styleLayerOrder: number, _sourceCache: SourceCache, _clipping: LayerClipping | null): void {}
 
     isDraped(_sourceCache?: SourceCache): boolean {
         return !this.is3D(true) && drapedLayers.has(this.type);

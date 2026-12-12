@@ -10,15 +10,13 @@ import {warnOnce} from '../../../src/util/util';
 import {rotationScaleYZFlipMatrix} from '../../util/model_util';
 import {tileToMeter} from '../../../src/geo/mercator_coordinate';
 import {instanceAttributes} from '../model_attributes';
-import {regionsEquals, transformPointToTile, pointInFootprint, skipClipping} from '../../../3d-style/source/replacement_source';
-import {LayerTypeMask} from '../../../3d-style/util/conflation';
 import {type FeatureState, type GlobalProperties} from '../../../src/style-spec/expression/index';
 import Point from '@mapbox/point-geometry';
 import {getElevationFeature} from '../../elevation/get_elevation_feature';
 
 import type {ElevationFeature} from '../../elevation/elevation_feature';
 import type ModelStyleLayer from '../../style/style_layer/model_style_layer';
-import type {ReplacementSource, Region} from '../../../3d-style/source/replacement_source';
+import type {ActiveClip, LayerClipping} from '../../../3d-style/source/clip_index';
 import type {EvaluationFeature} from '../../../src/data/evaluation_feature';
 import type {mat4} from 'gl-matrix';
 import type {CanonicalTileID, OverscaledTileID, UnwrappedTileID} from '../../../src/source/tile_id';
@@ -169,8 +167,8 @@ class ModelBucket implements Bucket {
     modelUris: Array<string>;
     modelsRequested: boolean;
 
-    activeReplacements: Array<Region>;
-    replacementUpdateTime: number;
+    activeClips: ReadonlyArray<ActiveClip> | null;
+    clipVersion: number;
     styleDefinedModelURLs: StyleModelMap;
     hasAppearances: boolean | null;
 
@@ -206,8 +204,8 @@ class ModelBucket implements Bucket {
         this.validForDEMTile = {id: null, timestamp: 0};
         this.modelUris = [];
         this.modelsRequested = false;
-        this.activeReplacements = [];
-        this.replacementUpdateTime = 0;
+        this.activeClips = null;
+        this.clipVersion = 0;
         this.styleDefinedModelURLs = options.styleDefinedModelURLs;
         this.hasAppearances = null;
     }
@@ -339,20 +337,19 @@ class ModelBucket implements Bucket {
         return reuploadNeeded;
     }
 
-    updateReplacement(coord: OverscaledTileID, source: ReplacementSource, layerIndex: number, scope: string): boolean {
-        // Replacement has to be re-checked if the source has been updated since last time
-        if (source.updateTime === this.replacementUpdateTime) {
+    // Hides instances whose anchor is clipped by the clips affecting this layer. Returns whether instances
+    // were hidden or revealed.
+    updateClipping(coord: OverscaledTileID, clipping: LayerClipping | null): boolean {
+        const clips = clipping ? clipping.clips : null;
+        const version = clipping ? clipping.clipIndex.getVersion(clips) : 0;
+        // Clipping only has to be re-checked when the clips, their polygons or their coverage changed
+        if (clips === this.activeClips && version === this.clipVersion) {
             return false;
         }
-        this.replacementUpdateTime = source.updateTime;
+        this.activeClips = clips;
+        this.clipVersion = version;
 
-        // Check if replacements have changed
-        const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped(), true);
-        if (regionsEquals(this.activeReplacements, newReplacements)) {
-            return false;
-        }
-
-        this.activeReplacements = newReplacements;
+        const tileClipping = clipping ? clipping.clipIndex.getTileClipping(clips, coord.toUnwrapped()) : null;
 
         let reuploadNeeded = false;
         for (const modelId in this.instancesPerModel) {
@@ -372,19 +369,7 @@ class ModelBucket implements Bucket {
                     const x = Math.floor(x_);
                     const y = Math.floor(va.float32[i16 + 1]!);
 
-                    let hidden = false;
-                    for (const region of this.activeReplacements) {
-                        if (skipClipping(region, layerIndex, LayerTypeMask.Model, scope)) continue;
-
-                        if (region.min.x > x || x > region.max.x || region.min.y > y || y > region.max.y) {
-                            continue;
-                        }
-
-                        const p = transformPointToTile(x, y, coord.canonical, region.footprintTileId.canonical);
-                        hidden = pointInFootprint(p, region.footprint);
-
-                        if (hidden) break;
-                    }
+                    const hidden = !!tileClipping && tileClipping.isPointClipped(x, y);
 
                     va.float32[i16] = hidden ? x_ + EXTENT : x_;
                     reuploadNeeded = reuploadNeeded || (hidden !== wasHidden);

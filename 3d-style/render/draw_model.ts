@@ -860,7 +860,8 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
 
     const evaluationParameters = {...layer.layout.get("model-id").parameters} as EvaluationParameters;
 
-    const layerIndex = painter.style.order.indexOf(layer.fqid);
+    const clips = painter.clipIndex.getClipsFor(painter.style, layer);
+    const clipping = clips ? {clipIndex: painter.clipIndex, clips} : null;
 
     const layerOpacity = layer.paint.get('model-opacity').constantOr(1.0);
     const layerValues = modelLayerUniformValues(painter, layer);
@@ -906,9 +907,9 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
             mercCameraPos.z * tiles * EXTENT
         ];
 
-        const clippable = painter.conflationActive && Object.keys(bucket.instancesPerModel).length > 0 && painter.style.isLayerClipped(layer, source.getSource());
-        if (clippable) {
-            if (bucket.updateReplacement(coord, painter.replacementSource, layerIndex, layer.scope)) {
+        // Instances hidden by clips that no longer apply have to be revealed again
+        if ((clipping || bucket.activeClips) && Object.keys(bucket.instancesPerModel).length > 0) {
+            if (bucket.updateClipping(coord, clipping)) {
                 bucket.uploaded = false;
                 bucket.upload(painter.context);
             }

@@ -11,7 +11,8 @@ import {OverscaledTileID, CanonicalTileID, UnwrappedTileID} from '../../../src/s
 import Tile from '../../../src/source/tile';
 import Point from '@mapbox/point-geometry';
 import TriangleGridIndex from '../../../src/util/triangle_grid_index';
-import {ReplacementSource} from '../../../3d-style/source/replacement_source';
+import {transformAabbToMerc} from '../../../3d-style/source/replacement_source';
+import {ActiveClip, ClipIndex} from '../../../3d-style/source/clip_index';
 import {LayerTypeMask} from '../../../3d-style/util/conflation';
 import CrossTileSymbolIndex from '../../../src/symbol/cross_tile_symbol_index';
 import FeatureIndex from '../../../src/data/feature_index';
@@ -241,11 +242,8 @@ test('SymbolBucket#updateZOffset does not throw for a symbol with no vertices', 
 const PLACE_LABEL_SOURCE_LAYER_INDEX = 3;
 const PLACE_LABEL_FEATURE_INDEX = 10;
 
-// Builds a mock FootprintSource whose single footprint is a rectangle covering the whole tile,
-// mirroring the createFootprint/createMockSource helpers in replacement_source.test.ts. `order`
-// must be less than ReplacementOrderLandmark (and >= the checked styleLayerOrder) for
-// skipClipping to not skip it.
-function createFullTileFootprintSource(tileId: UnwrappedTileID, order: number) {
+// Clipping state with a single clip whose polygon covers the whole tile
+function createFullTileClipping(tileId: UnwrappedTileID) {
     const min = new Point(0, 0);
     const max = new Point(EXTENT, EXTENT);
     const vertices = [
@@ -258,13 +256,14 @@ function createFullTileFootprintSource(tileId: UnwrappedTileID, order: number) {
     const grid = new TriangleGridIndex(vertices, indices, 6);
     const footprint = {vertices: new Float64Array(vertices.flatMap(p => [p.x, p.y])), indices, grid, min, max};
 
-    return {
-        getSourceId: () => 'test-clip-source',
-        getFootprints: () => [{footprint, id: tileId}],
-        getOrder: () => order,
-        getClipMask: () => LayerTypeMask.Symbol,
-        getClipScope: () => []
-    };
+    const clip = new ActiveClip({layer: {fqid: 'clip'}, sources: [], clipMask: LayerTypeMask.Symbol, clipScope: [], targets: null, mode: 'exclude', fallback: 'show'}, 0);
+    const bounds = transformAabbToMerc(min, max, tileId);
+    clip.regions = [{min: bounds.min, max: bounds.max, footprint, tileId}];
+    clip.min = bounds.min;
+    clip.max = bounds.max;
+    clip.version = 1;
+
+    return {clipIndex: new ClipIndex(), clips: [clip]};
 }
 
 test('SymbolBucket#addToPlacement wraps a fade reference time past the 32-bit range', () => {
@@ -305,7 +304,7 @@ test('SymbolBucket#addToPlacement wraps a fade reference time past the 32-bit ra
     expect(bucket.text.fade.refTime[0]).toEqual(epochNow);
 });
 
-test('SymbolBucket#addToPlacement hides a symbol clipped by a 3D-object/clip-layer footprint', () => {
+test('SymbolBucket#addToPlacement hides a symbol clipped by a clip layer polygon', () => {
     const bucket = bucketSetup();
     const projection = getProjection({name: 'mercator'});
     const options = {iconDependencies: {}, glyphDependencies: {}};
@@ -324,15 +323,14 @@ test('SymbolBucket#addToPlacement hides a symbol clipped by a 3D-object/clip-lay
     const textPixelRatio = 512 / EXTENT;
     const tile = {tileID, collisionBoxArray, latestFeatureIndex: null, holdingForFade: () => false};
 
-    const replacementSource = new ReplacementSource();
-    replacementSource._setSources([createFullTileFootprintSource(new UnwrappedTileID(0, new CanonicalTileID(0, 0, 0)), 5)]);
+    const clipping = createFullTileClipping(new UnwrappedTileID(0, new CanonicalTileID(0, 0, 0)));
 
     const globalPlacement = new GlobalPlacement();
     const showSymbolVariantSpy = vi.spyOn(bucket, 'showSymbolVariant');
 
     globalPlacement.startPlacement(0, 100, 100);
     globalPlacement.startSymbolSourceProcessing(bucket);
-    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, {}, replacementSource, INSTANT_FADE_DURATION);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, {}, clipping, INSTANT_FADE_DURATION);
     globalPlacement.finishSourceProcessing();
     globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
 

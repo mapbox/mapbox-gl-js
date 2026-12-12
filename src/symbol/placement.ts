@@ -1,8 +1,6 @@
 import Point from '@mapbox/point-geometry';
 import assert from '../style-spec/util/assert';
 import {mat4, vec4} from 'gl-matrix';
-import {isClippedByReplacement} from '../../3d-style/source/replacement_source';
-import {LayerTypeMask} from '../../3d-style/util/conflation';
 import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 import {getSymbolPlacementTileProjectionMatrix} from '../geo/projection/projection_util';
 import EXTENT from '../style-spec/data/extent';
@@ -17,6 +15,7 @@ import {Elevation} from '../terrain/elevation';
 import toEvaluationFeature from '../data/evaluation_feature';
 
 import type {ReplacementSource} from '../../3d-style/source/replacement_source';
+import type {ActiveClip, ClipIndex, LayerClipping} from '../../3d-style/source/clip_index';
 import type {CollisionBoxArray, CollisionVertexArray, SymbolInstance} from '../data/array_types';
 import type SymbolBucket from '../data/bucket/symbol_bucket';
 import type {SymbolBuffers, SingleCollisionBox} from '../data/bucket/symbol_bucket';
@@ -297,6 +296,7 @@ export class Placement {
     collisionGroups: CollisionGroups;
     prevPlacement: Placement | null | undefined;
     lastReplacementSourceUpdateTime: number;
+    lastClipIndexUpdateTime: number;
     zoomAtLastRecencyCheck!: number;
     collisionCircleArrays: Partial<Record<number, CollisionCircleArray>>;
     buildingIndex: BuildingIndex | null | undefined;
@@ -332,6 +332,7 @@ export class Placement {
 
         this.placedOrientations = {};
         this.lastReplacementSourceUpdateTime = 0;
+        this.lastClipIndexUpdateTime = 0;
     }
 
     getBucketParts(results: Array<BucketPart>, styleLayer: TypedStyleLayer, tile: Tile, sortAcrossTiles: boolean) {
@@ -1062,16 +1063,20 @@ export class Placement {
         }
     }
 
-    updateLayerOpacities(styleLayer: TypedStyleLayer, tiles: Array<Tile>, layerIndex: number, replacementSource?: ReplacementSource | null, showCollisionBoxes: boolean = false) {
+    updateLayerOpacities(styleLayer: TypedStyleLayer, tiles: Array<Tile>, replacementSource?: ReplacementSource | null, showCollisionBoxes: boolean = false, clipIndex?: ClipIndex | null, clips?: ReadonlyArray<ActiveClip> | null) {
         if (replacementSource) {
             this.lastReplacementSourceUpdateTime = replacementSource.updateTime;
         }
+        if (clipIndex) {
+            this.lastClipIndexUpdateTime = clipIndex.updateTime;
+        }
+        const clipping = clipIndex && clips ? {clipIndex, clips} : null;
 
         const seenCrossTileIDs = new Set<number>();
         for (const tile of tiles) {
             const symbolBucket = tile.getBucket(styleLayer) as SymbolBucket;
             if (symbolBucket && tile.latestFeatureIndex && styleLayer.fqid === symbolBucket.layerIds[0]) {
-                this.updateBucketOpacities(symbolBucket, seenCrossTileIDs, tile, tile.collisionBoxArray, layerIndex, replacementSource, tile.tileID, styleLayer.scope);
+                this.updateBucketOpacities(symbolBucket, seenCrossTileIDs, tile, tile.collisionBoxArray, clipping, tile.tileID);
                 if (symbolBucket.elevationType === 'offset' && this.buildingIndex) {
                     this.buildingIndex.updateZOffset(symbolBucket, tile.tileID);
                 }
@@ -1090,7 +1095,7 @@ export class Placement {
         }
     }
 
-    updateBucketOpacities(bucket: SymbolBucket, seenCrossTileIDs: Set<number>, tile: Tile, collisionBoxArray: CollisionBoxArray | null | undefined, layerIndex: number, replacementSource: ReplacementSource | null | undefined, coord: OverscaledTileID, scope: string) {
+    updateBucketOpacities(bucket: SymbolBucket, seenCrossTileIDs: Set<number>, tile: Tile, collisionBoxArray: CollisionBoxArray | null | undefined, clipping: LayerClipping | null, coord: OverscaledTileID) {
         if (bucket.hasTextData()) bucket.text.opacityVertexArray.clear();
         if (bucket.hasIconData()) bucket.icon.opacityVertexArray.clear();
         if (bucket.hasIconCollisionBoxData()) bucket.iconCollisionBox.collisionVertexArray.clear();
@@ -1117,9 +1122,7 @@ export class Placement {
 
         let visibleInstanceCount = 0;
 
-        if (replacementSource) {
-            bucket.updateReplacement(coord, replacementSource);
-        }
+        bucket.updateClipping(coord, clipping);
 
         // Reset clipped state for this bucket so stale entries from a previous frame are cleared.
         this.collisionIndex.clearClippedSymbolsForBucket(bucket.bucketInstanceId);
@@ -1156,8 +1159,7 @@ export class Placement {
             const verticalHidden = placedOrientation === WritingMode.horizontal || placedOrientation === WritingMode.horizontalOnly;
             if ((hasText || hasIcon) && !opacityState.isHidden()) visibleInstanceCount++;
 
-            const clippedSymbol = (hasText || hasIcon) && !!replacementSource &&
-                isClippedByReplacement(bucket.activeReplacements, tileAnchorX, tileAnchorY, coord.canonical, layerIndex, LayerTypeMask.Symbol, scope);
+            const clippedSymbol = (hasText || hasIcon) && !!bucket.activeTileClipping && bucket.activeTileClipping.isPointClipped(tileAnchorX, tileAnchorY);
             if (clippedSymbol) {
                 this.collisionIndex.markSymbolAsClipped(bucket.bucketInstanceId, symbolInstance.featureIndex);
             }

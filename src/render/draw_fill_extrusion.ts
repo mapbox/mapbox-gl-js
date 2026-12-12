@@ -49,6 +49,7 @@ import type {
 } from './program/fill_extrusion_program';
 import type {ProjectionSpecification} from '../style-spec/types';
 import type {Bucket} from '../data/bucket';
+import type {LayerClipping} from '../../3d-style/source/clip_index';
 
 export default draw;
 
@@ -66,11 +67,11 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
     const mrt = painter.isEmissiveMrtActive();
 
     // Update replacement used with model layer conflation
-    const conflateLayer = painter.conflationActive && painter.style.isLayerClipped(layer, source.getSource());
-    const layerIdx = painter.style.order.indexOf(layer.fqid);
-    if (conflateLayer) {
-        updateReplacement(painter, source, layer, coords, layerIdx);
-    }
+    const replaceLayer = painter.conflationActive && painter.style.isLayerConflated(layer, source.getSource());
+    const clips = painter.clipIndex.getClipsFor(painter.style, layer);
+    // Whether features may be hidden, by replacement or by clipping
+    const conflateLayer = replaceLayer || !!clips;
+    updateReplacement(painter, source, layer, coords, replaceLayer, clips ? {clipIndex: painter.clipIndex, clips} : null);
 
     if (terrain || conflateLayer) {
         for (const coord of coords) {
@@ -529,14 +530,15 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
     if (painter.shadowRenderer) painter.shadowRenderer.useNormalOffset = false;
 }
 
-function updateReplacement(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLayer, coords: Array<OverscaledTileID>, layerIndex: number) {
+function updateReplacement(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLayer, coords: Array<OverscaledTileID>, replaceLayer: boolean, clipping: LayerClipping | null) {
     for (const coord of coords) {
         const tile = source.getTile(coord);
         const bucket = tile.getBucket(layer) as FillExtrusionBucket;
-        if (!bucket) {
+        // Features hidden by clips that no longer apply have to be revealed again
+        if (!bucket || (!replaceLayer && !clipping && !bucket.activeClips)) {
             continue;
         }
-        bucket.updateReplacement(coord, painter.replacementSource, layerIndex);
+        bucket.updateReplacement(coord, replaceLayer ? painter.replacementSource : null, clipping);
         bucket.uploadCentroid(painter.context);
     }
 }

@@ -29,7 +29,6 @@ import {number as interpolate} from '../../style-spec/util/interpolate';
 import {lngFromMercatorX, latFromMercatorY, mercatorYfromLat, tileToMeter} from '../../geo/mercator_coordinate';
 import {gridSubdivision} from '../../util/polygon_clipping';
 import {regionsEquals, footprintTrianglesIntersect} from '../../../3d-style/source/replacement_source';
-import {LayerTypeMask} from '../../../3d-style/util/conflation';
 import {clamp, warnOnce} from '../../util/util';
 import {earthRadius} from '../../geo/lng_lat';
 import {Aabb} from '../../util/primitives';
@@ -40,6 +39,7 @@ import type {Elevation} from '../../terrain/elevation';
 import type {FillExtrusionGroundRadiusLayoutArray} from '../array_types';
 import type {Frustum} from '../../util/primitives';
 import type {Region, ReplacementSource} from '../../../3d-style/source/replacement_source';
+import type {ActiveClip, LayerClipping, TileClipping} from '../../../3d-style/source/clip_index';
 import type {Feature, GlobalProperties} from "../../style-spec/expression";
 import type {ClippedPolygon} from '../../util/polygon_clipping';
 import type {vec3} from 'gl-matrix';
@@ -60,7 +60,7 @@ import type {SpritePositions} from '../../util/image';
 import type {ProjectionSpecification} from '../../style-spec/types';
 import type {TileTransform} from '../../geo/projection/tile_transform';
 import type {VectorTileLayer} from '@mapbox/vector-tile';
-import type {TileFootprint} from '../../../3d-style/util/conflation';
+import type {Footprint, TileFootprint} from '../../../3d-style/util/conflation';
 import type {WallGeometry} from '../../geo/line_geometry';
 import type {TypedStyleLayer} from '../../style/style_layer/typed_style_layer';
 import type {ImageId} from '../../style-spec/expression/types/image_id';
@@ -909,6 +909,9 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
     projection: ProjectionSpecification;
     activeReplacements: Array<Region>;
     replacementUpdateTime: number;
+    activeTileClipping: TileClipping | null;
+    activeClips: ReadonlyArray<ActiveClip> | null;
+    clipVersion: number;
 
     groundEffect: GroundEffect;
     // filled on the main thread by getHeightAtTileCoord, so it's created there and never transferred
@@ -934,6 +937,9 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         this.projection = options.projection;
         this.activeReplacements = [];
         this.replacementUpdateTime = 0;
+        this.activeTileClipping = null;
+        this.activeClips = null;
+        this.clipVersion = 0;
         this.centroidData = new PartDataArray();
         this.footprintIndices = new TriangleIndexArray();
         this.footprintVertices = new PosArray();
@@ -1863,21 +1869,37 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         }
     }
 
-    updateReplacement(coord: OverscaledTileID, source: ReplacementSource, layerIndex: number) {
+    // Hides features replaced by landmarks or procedural buildings (when a replacement source is given), and
+    // features touching polygons of the clips affecting this layer
+    updateReplacement(coord: OverscaledTileID, source: ReplacementSource | null, clipping: LayerClipping | null) {
         const perfStartTime = PerformanceUtils.now();
+        let changed = false;
+
         // Replacement has to be re-checked if the source has been updated since last time
-        if (source.updateTime === this.replacementUpdateTime) {
+        if (source && source.updateTime !== this.replacementUpdateTime) {
+            this.replacementUpdateTime = source.updateTime;
+
+            // Check if replacements have changed
+            const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped());
+            if (!regionsEquals(this.activeReplacements, newReplacements)) {
+                this.activeReplacements = newReplacements;
+                changed = true;
+            }
+        }
+
+        // Clipping has to be re-checked when the clips, their polygons or their coverage changed
+        const clips = clipping ? clipping.clips : null;
+        const clipVersion = clipping ? clipping.clipIndex.getVersion(clips) : 0;
+        if (clips !== this.activeClips || clipVersion !== this.clipVersion) {
+            this.activeClips = clips;
+            this.clipVersion = clipVersion;
+            this.activeTileClipping = clipping ? clipping.clipIndex.getTileClipping(clips, coord.toUnwrapped()) : null;
+            changed = true;
+        }
+
+        if (!changed) {
             return;
         }
-        this.replacementUpdateTime = source.updateTime;
-
-        // Check if replacements have changed
-        const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped());
-        if (regionsEquals(this.activeReplacements, newReplacements)) {
-            return;
-        }
-
-        this.activeReplacements = newReplacements;
 
         if (this.centroidVertexArray.length === 0) {
             this.createCentroidsBuffer();
@@ -1889,80 +1911,17 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
 
         const transformedVertices: Array<Point> = [];
 
-        // Hide all centroids that are overlapping with footprints from the replacement source
-        for (const region of this.activeReplacements) {
-            if ((region.order < layerIndex)) continue; // fill-extrusions always get removed. This will be separated (similar to symbol and model) in future.
-
-            // Apply slight padding to fill extrusion footprints. This reduces false positives where two adjacent lines
-            // would be reported overlapping due to limited precision (16 bit) of tile units.
-            const padding = Math.max(1.0, Math.pow(2.0, region.footprintTileId.canonical.z - coord.canonical.z));
-
-            if (region.footprint.buildingIds) {
-                for (const centroid of this.centroidData) {
-                    if (centroid.flags & HIDDEN_BY_REPLACEMENT) {
-                        continue;
-                    }
-                    if (region.min.x > centroid.max.x || centroid.min.x > region.max.x) {
-                        continue;
-                    } else if (region.min.y > centroid.max.y || centroid.min.y > region.max.y) {
-                        continue;
-                    }
-                    if (region.footprint.buildingIds.has(centroid.buildingId)) {
-                        if (region.clipMask !== LayerTypeMask.None) {
-                            centroid.flags |= HIDDEN_BY_CLIP | HIDDEN_BY_REPLACEMENT;
-                        } else {
-                            centroid.flags |= HIDDEN_BY_REPLACEMENT;
-                        }
-                    }
-                }
-            } else {
-                for (const centroid of this.centroidData) {
-                    if (centroid.flags & HIDDEN_BY_REPLACEMENT) {
-                        continue;
-                    }
-
-                    // Perform a quick aabb-aabb check to determine
-                    // whether a more precise check is required
-                    if (region.min.x > centroid.max.x || centroid.min.x > region.max.x) {
-                        continue;
-                    } else if (region.min.y > centroid.max.y || centroid.min.y > region.max.y) {
-                        continue;
-                    }
-
-                    for (let i = 0; i < centroid.footprintSegLen; i++) {
-                        const seg = this.footprintSegments.get(centroid.footprintSegIdx + i);
-
-                        // Transform vertices to footprint's coordinate space
-                        transformedVertices.length = 0;
-
-                        transformFootprintVertices(
-                                this.footprintVertices,
-                                seg.vertexOffset,
-                                seg.vertexCount,
-                                region.footprintTileId.canonical,
-                                coord.canonical,
-                                transformedVertices);
-
-                        if (footprintTrianglesIntersect(
-                                region.footprint,
-                                transformedVertices,
-                                this.footprintIndices.uint16,
-                                seg.indexOffset,
-                                seg.indexCount,
-                                -seg.vertexOffset,
-                                -padding)) {
-                            // Landmark and building replacements don't define which layers to clip.
-                            // We can use clipMask to check if it's a clip region or not.
-                            if (region.clipMask !== LayerTypeMask.None) {
-                                centroid.flags |= HIDDEN_BY_CLIP | HIDDEN_BY_REPLACEMENT;
-                            } else {
-                                centroid.flags |= HIDDEN_BY_REPLACEMENT;
-                            }
-                            break;
-                        }
-                    }
-                }
+        // Clipped features are flagged as such, which also excludes them from queries
+        const tileClipping = this.activeTileClipping;
+        if (tileClipping) {
+            for (const region of tileClipping.regions) {
+                this._hideCentroidsOverlapping(coord, region, HIDDEN_BY_CLIP | HIDDEN_BY_REPLACEMENT, transformedVertices);
             }
+        }
+
+        // Fill-extrusions are always replaced by landmarks and procedural buildings, regardless of order
+        for (const region of this.activeReplacements) {
+            this._hideCentroidsOverlapping(coord, region, HIDDEN_BY_REPLACEMENT, transformedVertices);
         }
 
         for (const centroid of this.centroidData) {
@@ -1972,6 +1931,70 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         this.borderDoneWithNeighborZ = [-1, -1, -1, -1];
 
         PerformanceUtils.measureWithDetails(PerformanceUtils.GROUP_COMMON, "FillExtrusionBucket.updateReplacement", "FillExtrusion", perfStartTime);
+    }
+
+    // Hides all centroids that are overlapping with a footprint
+    _hideCentroidsOverlapping(coord: OverscaledTileID, region: {min: Point; max: Point; footprint: Footprint; footprintTileId: UnwrappedTileID}, flags: number, transformedVertices: Array<Point>) {
+        // Apply slight padding to fill extrusion footprints. This reduces false positives where two adjacent lines
+        // would be reported overlapping due to limited precision (16 bit) of tile units.
+        const padding = Math.max(1.0, Math.pow(2.0, region.footprintTileId.canonical.z - coord.canonical.z));
+
+        if (region.footprint.buildingIds) {
+            for (const centroid of this.centroidData) {
+                if (centroid.flags & HIDDEN_BY_REPLACEMENT) {
+                    continue;
+                }
+                if (region.min.x > centroid.max.x || centroid.min.x > region.max.x) {
+                    continue;
+                } else if (region.min.y > centroid.max.y || centroid.min.y > region.max.y) {
+                    continue;
+                }
+                if (region.footprint.buildingIds.has(centroid.buildingId)) {
+                    centroid.flags |= flags;
+                }
+            }
+        } else {
+            for (const centroid of this.centroidData) {
+                if (centroid.flags & HIDDEN_BY_REPLACEMENT) {
+                    continue;
+                }
+
+                // Perform a quick aabb-aabb check to determine
+                // whether a more precise check is required
+                if (region.min.x > centroid.max.x || centroid.min.x > region.max.x) {
+                    continue;
+                } else if (region.min.y > centroid.max.y || centroid.min.y > region.max.y) {
+                    continue;
+                }
+
+                for (let i = 0; i < centroid.footprintSegLen; i++) {
+                    const seg = this.footprintSegments.get(centroid.footprintSegIdx + i);
+
+                    // Transform vertices to footprint's coordinate space
+                    transformedVertices.length = 0;
+
+                    transformFootprintVertices(
+                            this.footprintVertices,
+                            seg.vertexOffset,
+                            seg.vertexCount,
+                            region.footprintTileId.canonical,
+                            coord.canonical,
+                            transformedVertices);
+
+                    if (footprintTrianglesIntersect(
+                            region.footprint,
+                            transformedVertices,
+                            this.footprintIndices.uint16,
+                            seg.indexOffset,
+                            seg.indexCount,
+                            -seg.vertexOffset,
+                            -padding)) {
+                        centroid.flags |= flags;
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     footprintContainsPoint(x: number, y: number, centroid: PartData): boolean {

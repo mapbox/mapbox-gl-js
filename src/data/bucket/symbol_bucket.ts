@@ -55,8 +55,6 @@ import {tileCoordToECEF, globeToMercatorTransition} from '../../geo/projection/g
 import {getProjection} from '../../geo/projection/index';
 import {mat4, vec3, vec4} from 'gl-matrix';
 import assert from '../../style-spec/util/assert';
-import {regionsEquals, skipClipping, pointInFootprint, transformPointToTile} from '../../../3d-style/source/replacement_source';
-import {LayerTypeMask} from '../../../3d-style/util/conflation';
 import {clamp, warnOnce, wrap} from '../../util/util';
 import {number as mix} from '../../style-spec/util/interpolate';
 import EXTENT from '../../style-spec/data/extent';
@@ -74,7 +72,7 @@ import {FeatureAppearances} from './feature_appearances';
 
 import type {VectorTileLayer} from '@mapbox/vector-tile';
 import type Anchor from '../../symbol/anchor';
-import type {Region, ReplacementSource} from '../../../3d-style/source/replacement_source';
+import type {ActiveClip, LayerClipping, TileClipping} from '../../../3d-style/source/clip_index';
 import type {PossiblyEvaluatedPropertyValue, PropertyValue} from '../../style/properties';
 import type SymbolStyleLayer from '../../style/style_layer/symbol_style_layer';
 import type {Class} from '../../types/class';
@@ -1025,8 +1023,9 @@ class SymbolBucket implements Bucket, SymbolSource {
     elevationType: ElevationType;
     hdExt?: SymbolHDExtension;
 
-    activeReplacements: Array<Region>;
-    replacementUpdateTime: number;
+    activeTileClipping: TileClipping | null;
+    activeClips: ReadonlyArray<ActiveClip> | null;
+    clipVersion: number;
 
     worldview: string;
     localizable: boolean | undefined;
@@ -1101,8 +1100,9 @@ class SymbolBucket implements Bucket, SymbolSource {
 
         this.elevationType = 'none';
 
-        this.activeReplacements = [];
-        this.replacementUpdateTime = 0;
+        this.activeTileClipping = null;
+        this.activeClips = null;
+        this.clipVersion = 0;
         this.hasAnySecondaryIcon = false;
         this.hasAppearances = null;
         this.featureAppearances = null;
@@ -1484,12 +1484,10 @@ class SymbolBucket implements Bucket, SymbolSource {
     // vertical text and along-line placement are skipped (with a one-time warning), and symbols with neither an
     // icon nor a text collision box are skipped silently. `textPixelRatio` (tile.tileSize / EXTENT) converts tile-space offsets to CSS pixels,
     // matching the legacy collision index formula (see CollisionIndex#placeCollisionBox).
-    addToPlacement(globalPlacement: GlobalPlacement, posMatrix: mat4, invMatrix: mat4, mercatorCenter: [number, number], transform: Transform, textPixelRatio: number, tile: Tile, fogState: FogState | null | undefined, groupOrders: PlacementGroupOrders, styleLayerOrder: number, featureStates: FeatureStates, replacementSource: ReplacementSource | null, fadeDuration: number): void {
+    addToPlacement(globalPlacement: GlobalPlacement, posMatrix: mat4, invMatrix: mat4, mercatorCenter: [number, number], transform: Transform, textPixelRatio: number, tile: Tile, fogState: FogState | null | undefined, groupOrders: PlacementGroupOrders, styleLayerOrder: number, featureStates: FeatureStates, clipping: LayerClipping | null, fadeDuration: number): void {
         if (this.symbolInstances.length === 0) return;
 
-        if (replacementSource) {
-            this.updateReplacement(tile.tileID, replacementSource);
-        }
+        this.updateClipping(tile.tileID, clipping);
 
         if (!tile.collisionBoxArray) return;
 
@@ -1647,19 +1645,11 @@ class SymbolBucket implements Bucket, SymbolSource {
                 continue;
             }
 
-            // Hides a symbol whose anchor falls under a 3D building/landmark/clip-layer footprint,
+            // Hides a symbol whose anchor is clipped by a clip layer,
             // mirroring legacy Placement#updateBucketOpacities
             // Unlike the old algorithm, a clipped instance feeds no geometry at all, so its
             // collision-grid slot is freed for other symbols
-            let clipped = false;
-            for (const region of this.activeReplacements) {
-                if (skipClipping(region, styleLayerOrder, LayerTypeMask.Symbol, layer.scope)) continue;
-                if (region.min.x > instance.tileAnchorX || instance.tileAnchorX > region.max.x ||
-                    region.min.y > instance.tileAnchorY || instance.tileAnchorY > region.max.y) continue;
-                const p = transformPointToTile(instance.tileAnchorX, instance.tileAnchorY, tile.tileID.canonical, region.footprintTileId.canonical);
-                clipped = pointInFootprint(p, region.footprint);
-                if (clipped) break;
-            }
+            const clipped = !!this.activeTileClipping && this.activeTileClipping.isPointClipped(instance.tileAnchorX, instance.tileAnchorY);
 
             const symbolId = generatedSymbolId(this.bucketInstanceId, index);
 
@@ -1759,20 +1749,15 @@ class SymbolBucket implements Bucket, SymbolSource {
         }
     }
 
-    updateReplacement(coord: OverscaledTileID, source: ReplacementSource): boolean {
-        // Replacement has to be re-checked if the source has been updated since last time
-        if (source.updateTime === this.replacementUpdateTime) {
-            return false;
-        }
-        this.replacementUpdateTime = source.updateTime;
+    updateClipping(coord: OverscaledTileID, clipping: LayerClipping | null) {
+        const clips = clipping ? clipping.clips : null;
+        const version = clipping ? clipping.clipIndex.getVersion(clips) : 0;
+        // Clipping only has to be re-prepared when the clips, their polygons or their coverage changed
+        if (clips === this.activeClips && version === this.clipVersion) return;
 
-        // Check if replacements have changed
-        const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped(), true);
-        if (regionsEquals(this.activeReplacements, newReplacements)) {
-            return false;
-        }
-        this.activeReplacements = newReplacements;
-        return true;
+        this.activeClips = clips;
+        this.clipVersion = version;
+        this.activeTileClipping = clipping ? clipping.clipIndex.getTileClipping(clips, coord.toUnwrapped()) : null;
     }
 
     getResolvedImageFromTokens(tokens: string) {

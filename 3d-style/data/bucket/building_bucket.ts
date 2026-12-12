@@ -94,6 +94,7 @@ import type {ProjectionSpecification} from '../../../src/style-spec/types';
 import type {BucketWithGroundEffect} from '../../../src/render/draw_fill_extrusion';
 import type {AreaLight} from '../model';
 import type {NonPremultipliedRenderColor} from '../../../src/style-spec/util/color';
+import type {ActiveClip, LayerClipping, TileClipping} from '../../source/clip_index';
 
 const MAX_INT_16 = 32767.0;
 const MIN_INT_16 = -32768.0;
@@ -330,6 +331,9 @@ export class BuildingBucket implements BucketWithGroundEffect {
     groundEffect: GroundEffect;
     replacementUpdateTime: number = 0;
     activeReplacements: Region[] = [];
+    activeTileClipping: TileClipping | null = null;
+    activeClips: ReadonlyArray<ActiveClip> | null = null;
+    clipVersion: number = 0;
 
     footprints: Array<BuildingFootprint> = [];
     footprintsVertices: StructArrayLayout2f8 = new StructArrayLayout2f8();
@@ -1410,21 +1414,37 @@ export class BuildingBucket implements BucketWithGroundEffect {
         return !this.colorBufferUploaded;
     }
 
-    updateReplacement(coord: OverscaledTileID, source: ReplacementSource, layerIndex: number) {
+    // Hides buildings replaced by landmarks (when a replacement source is given), and buildings touching
+    // polygons of the clips affecting this layer
+    updateReplacement(coord: OverscaledTileID, source: ReplacementSource | null, clipping: LayerClipping | null) {
         const perfStartTime = PerformanceUtils.now();
+        let changed = false;
 
         // Replacement has to be re-checked if the source has been updated since last time
-        if (source.updateTime === this.replacementUpdateTime) {
-            return;
-        }
-        this.replacementUpdateTime = source.updateTime;
+        if (source && source.updateTime !== this.replacementUpdateTime) {
+            this.replacementUpdateTime = source.updateTime;
 
-        // Check if replacements have changed
-        const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped());
-        if (regionsEquals(this.activeReplacements, newReplacements)) {
+            // Check if replacements have changed
+            const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped());
+            if (!regionsEquals(this.activeReplacements, newReplacements)) {
+                this.activeReplacements = newReplacements;
+                changed = true;
+            }
+        }
+
+        // Clipping has to be re-checked when the clips, their polygons or their coverage changed
+        const clips = clipping ? clipping.clips : null;
+        const clipVersion = clipping ? clipping.clipIndex.getVersion(clips) : 0;
+        if (clips !== this.activeClips || clipVersion !== this.clipVersion) {
+            this.activeClips = clips;
+            this.clipVersion = clipVersion;
+            this.activeTileClipping = clipping ? clipping.clipIndex.getTileClipping(clips, coord.toUnwrapped()) : null;
+            changed = true;
+        }
+
+        if (!changed) {
             return;
         }
-        this.activeReplacements = newReplacements;
 
         for (const footprint of this.footprints) {
             footprint.hiddenFlags &= ~BUILDING_HIDDEN_BY_REPLACEMENT;
@@ -1432,10 +1452,9 @@ export class BuildingBucket implements BucketWithGroundEffect {
 
         const transformedVertices: Array<Point> = [];
 
-        // Hide all centroids that are overlapping with footprints from the replacement source
-        for (const region of this.activeReplacements) {
-            if ((region.order < layerIndex)) continue;
-
+        // Hide all footprints that are overlapping with clip polygons or footprints from the replacement source
+        const tileClipping = this.activeTileClipping;
+        for (const region of [...(tileClipping ? tileClipping.regions : []), ...this.activeReplacements]) {
             // Apply slight padding to footprints. This reduces false positives where two adjacent lines
             // would be reported overlapping due to limited precision (16 bit) of tile units.
             const padding = Math.max(1.0, Math.pow(2.0, region.footprintTileId.canonical.z - coord.canonical.z));

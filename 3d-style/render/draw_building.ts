@@ -21,6 +21,7 @@ import type BuildingStyleLayer from '../style/style_layer/building_style_layer';
 import type SourceCache from '../../src/source/source_cache';
 import type {DynamicDefinesType, ProgramUniformsType} from '../../src/render/program/program_uniforms';
 import type Program from '../../src/render/program';
+import type {LayerClipping} from '../source/clip_index';
 
 export default draw;
 
@@ -243,15 +244,16 @@ function evaluateBucket(painter: Painter, source: SourceCache, layer: BuildingSt
     }
 }
 
-function updateBuildingReplacementsAndTileBorderVisibility(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, layerIndex: number, layerConflate: boolean, coords: Array<OverscaledTileID>) {
+function updateBuildingReplacementsAndTileBorderVisibility(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, replaceLayer: boolean, clipping: LayerClipping | null, coords: Array<OverscaledTileID>) {
     for (const coord of coords) {
         const tile = source.getTile(coord);
         const bucket = tile.getBucket(layer) as BuildingBucket;
         if (!bucket) {
             continue;
         }
-        if (layerConflate) {
-            bucket.updateReplacement(coord, painter.replacementSource, layerIndex);
+        // Buildings hidden by clips that no longer apply have to be revealed again
+        if (replaceLayer || clipping || bucket.activeClips) {
+            bucket.updateReplacement(coord, replaceLayer ? painter.replacementSource : null, clipping);
         }
         bucket.uploadUpdatedIndexBuffer(painter.context);
     }
@@ -294,10 +296,12 @@ function draw(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, 
     }
 
     // Update building layer conflation and ensure single drawing of features crossing tile borders
-    const conflateLayer = painter.conflationActive && painter.style.isLayerClipped(layer, source.getSource());
-    const layerIndex = painter.style.order.indexOf(layer.fqid);
+    const replaceLayer = painter.conflationActive && painter.style.isLayerConflated(layer, source.getSource());
+    const clips = painter.clipIndex.getClipsFor(painter.style, layer);
+    // Whether buildings may be hidden, by replacement or by clipping
+    const conflateLayer = replaceLayer || !!clips;
 
-    updateBuildingReplacementsAndTileBorderVisibility(painter, source, layer, layerIndex, conflateLayer, coords);
+    updateBuildingReplacementsAndTileBorderVisibility(painter, source, layer, replaceLayer, clips ? {clipIndex: painter.clipIndex, clips} : null, coords);
 
     evaluateBucket(painter, source, layer, coords);
 

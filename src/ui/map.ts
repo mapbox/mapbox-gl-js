@@ -4755,7 +4755,7 @@ export class Map extends Camera {
             // Run no placement at all while any
             // source has incomplete tiles, so the first pass sees the full tile set
             // and cannot be biased by tile arrival order.
-            this._placementDirty = placementDirtyUnconditionally || this.style._updatePlacement(this.painter.transform, this.showCollisionBoxes, fadeDuration, this._crossSourceCollisions, this.painter.replacementSource, this._placementAlgorithm);
+            this._placementDirty = placementDirtyUnconditionally || this.style._updatePlacement(this.painter.transform, this.showCollisionBoxes, fadeDuration, this._crossSourceCollisions, this.painter.replacementSource, this._placementAlgorithm, this.painter.clipIndex);
         }
 
         // Actually draw - unless we're waiting on draping to load

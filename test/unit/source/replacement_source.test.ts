@@ -2,10 +2,10 @@
 // @ts-nocheck
 import {describe, test, expect} from '../../util/vitest';
 import {ReplacementSource, ReplacementOrderLandmark} from '../../../3d-style/source/replacement_source';
+import {ClipIndex} from '../../../3d-style/source/clip_index';
 import {CanonicalTileID, UnwrappedTileID} from '../../../src/source/tile_id';
 import Point from '@mapbox/point-geometry';
 import TriangleGridIndex from '../../../src/util/triangle_grid_index';
-import {LayerTypeMask} from '../../../3d-style/util/conflation';
 
 describe('ReplacementSource', () => {
     const footprintSetA = [
@@ -89,12 +89,8 @@ describe('ReplacementSource', () => {
                 return ReplacementOrderLandmark;
             },
 
-            getClipMask: () => {
-                return LayerTypeMask.All;
-            },
-
-            getClipScope: () => {
-                return [];
+            getClips: () => {
+                return null;
             }
         };
     };
@@ -144,12 +140,8 @@ describe('ReplacementSource', () => {
                 return ReplacementOrderLandmark;
             },
 
-            getClipMask: () => {
-                return LayerTypeMask.All;
-            },
-
-            getClipScope: () => {
-                return [];
+            getClips: () => {
+                return null;
             }
         };
     };
@@ -163,7 +155,7 @@ describe('ReplacementSource', () => {
         const replacementSource = new ReplacementSource();
 
         const preUpdateTime = replacementSource.updateTime;
-        replacementSource._setSources([createMockSource("source", createId(0, 0, 0), footprintSetA)]);
+        replacementSource._setSources([createMockSource("source", createId(0, 0, 0), footprintSetA)], new ClipIndex());
         const postUpdateTime = replacementSource.updateTime;
 
         // Update time should have changed
@@ -205,7 +197,7 @@ describe('ReplacementSource', () => {
 
             // Expect to find footprints from every overlapping tile
             const preUpdateTime = replacementSource.updateTime;
-            replacementSource._setSources([createMockSource("source", createId(2, 2, 3), footprintSetC)]);
+            replacementSource._setSources([createMockSource("source", createId(2, 2, 3), footprintSetC)], new ClipIndex());
             const postUpdateTime = replacementSource.updateTime;
 
             expect(postUpdateTime > preUpdateTime).toBeTruthy();
@@ -234,7 +226,7 @@ describe('ReplacementSource', () => {
             replacementSource._setSources([
                 createMockSource("sourceA", createId(2, 1, 1), footprintSetA),
                 createMockSource("sourceB", createId(2, 1, 1), footprintSetB),
-            ]);
+            ], new ClipIndex());
             const postUpdateTime = replacementSource.updateTime;
 
             expect(postUpdateTime > preUpdateTime).toBeTruthy();
@@ -273,7 +265,7 @@ describe('ReplacementSource', () => {
 
         // Expect to find footprints from every overlapping tiles
         const preUpdateTime = replacementSource.updateTime;
-        replacementSource._setSources([createMockSource("source", createId(1, 0, 0), footprintSetB)]);
+        replacementSource._setSources([createMockSource("source", createId(1, 0, 0), footprintSetB)], new ClipIndex());
         const postUpdateTime = replacementSource.updateTime;
 
         expect(postUpdateTime > preUpdateTime).toBeTruthy();
@@ -301,8 +293,8 @@ describe('ReplacementSource', () => {
         const replacementSource = new ReplacementSource();
 
         const preUpdateTime = replacementSource.updateTime;
-        replacementSource._setSources([createMockSource("sourceB", createId(1, 0, 0), footprintSetB)]);
-        replacementSource._setSources([createMockSource("sourceC", createId(1, 0, 0), footprintSetC)]);
+        replacementSource._setSources([createMockSource("sourceB", createId(1, 0, 0), footprintSetB)], new ClipIndex());
+        replacementSource._setSources([createMockSource("sourceC", createId(1, 0, 0), footprintSetC)], new ClipIndex());
         const postUpdateTime = replacementSource.updateTime;
 
         expect(postUpdateTime > preUpdateTime).toBeTruthy();
@@ -327,7 +319,7 @@ describe('ReplacementSource', () => {
         replacementSource._setSources([
             createMockSourceFromSingleTriangle("sourceA", createId(2, 2, 2), triangleA),
             createMockSourceFromSingleTriangle("sourceB", createId(2, 3, 3), triangleB)
-        ]);
+        ], new ClipIndex());
         const postUpdateTime = replacementSource.updateTime;
 
         expect(postUpdateTime > preUpdateTime).toBeTruthy();
@@ -348,13 +340,13 @@ describe('ReplacementSource', () => {
             const replacementSource = new ReplacementSource();
 
             let preUpdateTime = replacementSource.updateTime;
-            replacementSource._setSources([createMockSource("source", createId(9, 32, 9), footprintSetB)]);
+            replacementSource._setSources([createMockSource("source", createId(9, 32, 9), footprintSetB)], new ClipIndex());
             let postUpdateTime = replacementSource.updateTime;
 
             expect(postUpdateTime > preUpdateTime).toBeTruthy();
 
             preUpdateTime = postUpdateTime;
-            replacementSource._setSources([createMockSource("source", createId(9, 32, 9), footprintSetB)]);
+            replacementSource._setSources([createMockSource("source", createId(9, 32, 9), footprintSetB)], new ClipIndex());
             postUpdateTime = replacementSource.updateTime;
 
             expect(preUpdateTime === postUpdateTime).toBeTruthy();
@@ -365,7 +357,7 @@ describe('ReplacementSource', () => {
             const replacementSource = new ReplacementSource();
 
             let preUpdateTime = replacementSource.updateTime;
-            replacementSource._setSources([createMockSource("source", createId(9, 32, 9), footprintSetB)]);
+            replacementSource._setSources([createMockSource("source", createId(9, 32, 9), footprintSetB)], new ClipIndex());
             let postUpdateTime = replacementSource.updateTime;
 
             expect(postUpdateTime > preUpdateTime).toBeTruthy();
@@ -374,7 +366,7 @@ describe('ReplacementSource', () => {
             replacementSource._setSources([
                 createMockSource("source", createId(9, 32, 9), footprintSetB),
                 createMockSource("source", createId(0, 0, 0), [])
-            ]);
+            ], new ClipIndex());
             postUpdateTime = replacementSource.updateTime;
 
             expect(preUpdateTime === postUpdateTime).toBeTruthy();
@@ -384,7 +376,7 @@ describe('ReplacementSource', () => {
             // Adding a new source should trigger an update but should not change coverage on adjacent tiles
             const replacementSource = new ReplacementSource();
 
-            replacementSource._setSources([createMockSource("sourceA", createId(9, 32, 9), footprintSetA)]);
+            replacementSource._setSources([createMockSource("sourceA", createId(9, 32, 9), footprintSetA)], new ClipIndex());
             const coverageTileA = replacementSource.getReplacementRegionsForTile(createId(9, 32, 9));
             const coverageTileB = replacementSource.getReplacementRegionsForTile(createId(9, 33, 9));
 
@@ -395,7 +387,7 @@ describe('ReplacementSource', () => {
             replacementSource._setSources([
                 createMockSource("sourceA", createId(9, 32, 9), footprintSetA),
                 createMockSource("sourceB", createId(9, 33, 9), footprintSetA)
-            ]);
+            ], new ClipIndex());
             const postUpdateTime = replacementSource.updateTime;
 
             expect(postUpdateTime > preUpdateTime).toBeTruthy();

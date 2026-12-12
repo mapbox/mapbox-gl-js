@@ -46,6 +46,7 @@ import type {AppearanceProps} from '../appearance_properties';
 import type {RuntimeModuleType} from '../style_layer';
 import type SourceCache from '../../source/source_cache';
 import type {FeatureStates} from '../../source/source_state';
+import type {LayerClipping} from '../../../3d-style/source/clip_index';
 
 let properties: {
     layout: Properties<LayoutProps>;
@@ -222,8 +223,8 @@ class SymbolStyleLayer extends StyleLayer {
         return new SymbolBucket(parameters);
     }
 
-    override placeSymbols(parameters: SymbolPlacementParameters, tiles: Array<Tile>, styleLayerOrder: number, sourceCache: SourceCache, checkAgainstClipLayer: boolean): void {
-        const {globalPlacement, transform, buildingIndex, fogState, groupOrders, replacementSource, mercatorCenter, fadeDuration} = parameters;
+    override placeSymbols(parameters: SymbolPlacementParameters, tiles: Array<Tile>, styleLayerOrder: number, sourceCache: SourceCache, clipping: LayerClipping | null): void {
+        const {globalPlacement, transform, buildingIndex, fogState, groupOrders, mercatorCenter, fadeDuration} = parameters;
 
         const statefulPlacement = isStateDependent(this.paint.get('placement-group')) ||
             isStateDependent(this.paint.get('placement-priority'));
@@ -254,7 +255,7 @@ class SymbolStyleLayer extends StyleLayer {
             const posMatrix = getSymbolPlacementTileProjectionMatrix(tile.tileID, bucketProjection, tileTransform, tileTransform.projection.name);
             const invMatrix = bucketProjection.createInversionMatrix(tileTransform, tile.tileID.canonical);
             const textPixelRatio = tile.tileSize / EXTENT;
-            bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, tileTransform, textPixelRatio, tile, fogState, groupOrders, styleLayerOrder, featureStates, checkAgainstClipLayer ? replacementSource : null, fadeDuration);
+            bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, tileTransform, textPixelRatio, tile, fogState, groupOrders, styleLayerOrder, featureStates, clipping, fadeDuration);
             globalPlacement.finishSourceProcessing();
         }
     }

@@ -49,6 +49,7 @@ import Tile from '../source/tile';
 import {RGBAImage} from '../util/image';
 import {LayerTypeMask} from '../../3d-style/util/conflation';
 import {ReplacementSource, ReplacementOrderLandmark, ReplacementOrderBuilding} from '../../3d-style/source/replacement_source';
+import {ClipIndex} from '../../3d-style/source/clip_index';
 import {Standard, prepareStandard} from '../../modules/standard_main';
 import {Lite} from '../../modules/lite_main';
 import {lightsUniformValues} from '../../3d-style/render/lights';
@@ -93,11 +94,18 @@ import type {CrossTileID, VariableOffset} from '../symbol/placement';
 import type {TypedStyleLayer, CoreStyleLayer, HDStyleLayer, StandardStyleLayer} from '../style/style_layer/typed_style_layer';
 import type {IDevTools} from '../ui/control/devtools';
 import type {ShadowCullCache} from './draw_fill_extrusion';
+import type {ClipDescription} from '../../3d-style/source/clip_index';
 
 export type RenderPass = 'offscreen' | 'opaque' | 'translucent' | 'sky' | 'shadow' | 'light-beam';
 export type DepthPrePass = 'initialize' | 'reset' | 'geometry';
 export type EmissiveMode = 'constant' | 'dual-source-blending' | 'mrt-fallback' | 'mrt-full-rgba';
 export type EmissiveColorPrecision = 'approximate' | 'exact';
+
+// The layers each clip-layer-types value selects
+const clipLayerTypeMasks: Record<'model' | 'symbol', number> = {
+    model: LayerTypeMask.Model,
+    symbol: LayerTypeMask.Symbol
+};
 
 export type CreateProgramParams = {
     config?: ProgramConfiguration | null;
@@ -303,6 +311,7 @@ class Painter {
     _rain?: InstanceType<NonNullable<typeof HD.Rain>>;
     _snow?: InstanceType<NonNullable<typeof HD.Snow>>;
     replacementSource: ReplacementSource;
+    clipIndex: ClipIndex;
     conflationActive: boolean;
     firstLightBeamLayer!: number;
     _lastOcclusionLayer!: number;
@@ -471,6 +480,7 @@ class Painter {
 
         this.conflationActive = false;
         this.replacementSource = new ReplacementSource();
+        this.clipIndex = new ClipIndex();
         this.longestCutoffRange = 0.0;
         this.minCutoffZoom = 0.0;
         this._fogVisible = false;
@@ -1143,15 +1153,11 @@ class Painter {
 
         if (conflationSourcesOrLayersInStyle || clippingActiveThisFrame || this._clippingActiveLastFrame) {
             const conflationLayersInStyle: TypedStyleLayer[] = [];
-            const conflationLayerIndicesInStyle: number[] = [];
 
-            let idx = 0;
             for (const layer of orderedLayers) {
                 if (this.isSourceForClippingOrConflation(layer, getLayerSource(layer))) {
                     conflationLayersInStyle.push(layer);
-                    conflationLayerIndicesInStyle.push(idx);
                 }
-                idx++;
             }
 
             // Check we have more than one conflation layer
@@ -1161,57 +1167,56 @@ class Painter {
                 // where certain features should be replaced by overlapping features from another layer with higher
                 // precedence. A special data structure 'replacementSource' is used to compute regions
                 // on visible tiles where potential overlap might occur between features of different layers.
-                const conflationSources: Array<{layer: string; cache: SourceCache; order: number; clipMask: number; clipScope: string[]}> = [];
+                // Clip layers don't take part in replacement: their polygons go into a separate clip index,
+                // which is consulted by the layers they target (symbols, models, fill-extrusions, buildings and,
+                // through the replacement source, landmarks).
+                const clipDescriptions: Array<ClipDescription> = [];
+                const conflationSources: Array<{layer: TypedStyleLayer; cache: SourceCache; order: number}> = [];
                 for (let i = 0; i < conflationLayersInStyle.length; i++) {
                     const layer = conflationLayersInStyle[i]!;
-                    const layerIdx = conflationLayerIndicesInStyle[i];
-                    const sourceCache = this.style.getLayerSourceCache(layer);
 
-                    if (!sourceCache || !sourceCache.used || (!(sourceCache.getSource() as ISource).usedInConflation && layer.type !== 'clip' && layer.type !== 'building')) {
+                    if (layer.type === 'clip') {
+                        // Hidden layers may not have been recalculated this frame, so `layer.layout`
+                        // can be undefined. Only access evaluated layout when we know the clip layer
+                        // is active for this frame.
+                        if (layer.isHidden(this.transform.zoom) || !layer.layout) continue;
+
+                        const cache = this.style.getLayerSourceCache(layer);
+                        if (!cache || !cache.used) continue;
+                        const sources = [{cache, layer}];
+
+                        let clipMask = LayerTypeMask.None;
+                        for (const type of layer.layout.get('clip-layer-types')) {
+                            clipMask |= clipLayerTypeMasks[type];
+                        }
+                        const clipScope: string[] = [];
+                        for (const scope of layer.layout.get('clip-layer-scope')) {
+                            clipScope.push(makeFQID(scope, layer.scope));
+                        }
+                        clipDescriptions.push({
+                            layer,
+                            sources,
+                            clipMask,
+                            clipScope
+                        });
+                        clippingActiveThisFrame = true;
                         continue;
                     }
 
-                    let order = ReplacementOrderLandmark;
-                    let clipMask = LayerTypeMask.None;
-                    const clipScope: string[] = [];
-                    let addToSources = true;
-                    if (layer.type === 'building') {
-                        order = ReplacementOrderBuilding;
-                    } else
-                        if (layer.type === 'clip') {
-                        // Landmarks have precedence over fill extrusions regardless of order in the style.
-                        // A clip layer however, is taken into account by 3D layers (i.e. fill-extrusion, landmarks, instance trees)
-                        // only if those layers appear below the said clip layer.
-                        // Therefore to keep the existing behaviour for landmarks we set the order to ReplacementOrderLandmark.
-                        // This order is later used by fill-extrusion and instanced tree's rendering code to know
-                        // how to deal with landmarks.
-                            order = layerIdx!;
-                            if (layer.isHidden(this.transform.zoom)) {
-                                addToSources = false;
-                            } else {
-                                // Hidden layers may not have been recalculated this frame, so `layer.layout`
-                                // can be undefined. Only access evaluated layout when we know the clip layer
-                                // is active for this frame.
-                                if (!layer.layout) {
-                                    addToSources = false;
-                                    continue;
-                                }
-                                for (const mask of layer.layout.get('clip-layer-types')) {
-                                    clipMask |= (mask === 'model' ? LayerTypeMask.Model : (mask === 'symbol' ? LayerTypeMask.Symbol : LayerTypeMask.FillExtrusion));
-                                }
-                                for (const scope of layer.layout.get('clip-layer-scope')) {
-                                    clipScope.push(makeFQID(scope, layer.scope));
-                                }
-                                clippingActiveThisFrame = true;
-                            }
-                        }
-
-                    if (addToSources) {
-                        conflationSources.push({layer: layer.fqid, cache: sourceCache, order, clipMask, clipScope});
+                    const sourceCache = this.style.getLayerSourceCache(layer);
+                    if (!sourceCache || !sourceCache.used || (!(sourceCache.getSource() as ISource).usedInConflation && layer.type !== 'building')) {
+                        continue;
                     }
+
+                    // Landmarks have precedence over fill extrusions regardless of order in the style.
+                    conflationSources.push({layer, cache: sourceCache, order: layer.type === 'building' ? ReplacementOrderBuilding : ReplacementOrderLandmark});
                 }
 
-                this.replacementSource.setSources(conflationSources);
+                this.clipIndex.setClips(this.style, clipDescriptions);
+                this.replacementSource.setSources(conflationSources.map(({layer, cache, order}) => {
+                    const clips = layer.type === 'model' ? this.clipIndex.getClipsFor(this.style, layer) : null;
+                    return {layer: layer.fqid, cache, order, clips};
+                }), this.clipIndex);
                 conflationActiveThisFrame = true;
             }
         }
@@ -1219,6 +1224,7 @@ class Painter {
 
         if (!conflationActiveThisFrame) {
             this.replacementSource.clear();
+            this.clipIndex.clear();
         }
 
         // Mark conflation as active for one frame after the deactivation to give

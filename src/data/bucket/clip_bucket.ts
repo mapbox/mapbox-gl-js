@@ -55,6 +55,10 @@ class ClipBucket implements Bucket {
         this.hasAppearances = null;
     }
 
+    getClipFootprints(): Array<Footprint> {
+        return this.footprints;
+    }
+
     updateFootprints(id: UnwrappedTileID, footprints: Array<TileFootprint>) {
         for (const footprint of this.footprints) {
             footprints.push({

@@ -1,13 +1,12 @@
 import Point from '@mapbox/point-geometry';
 import EXTENT from '../../src/style-spec/data/extent';
 import {triangleIntersectsTriangle, polygonContainsPoint} from '../../src/util/intersection_tests';
-import deepEqual from '../../src/style-spec/util/deep_equal';
-import {getOuterScopeFromFQID} from '../../src/util/fqid';
 
 import type {UnwrappedTileID, CanonicalTileID} from '../../src/source/tile_id';
 import type {Bucket} from '../../src/data/bucket';
 import type {Footprint, TileFootprint} from '../util/conflation';
 import type SourceCache from '../../src/source/source_cache';
+import type {ActiveClip, ClipIndex} from './clip_index';
 
 export const ReplacementOrderLandmark = Number.MAX_SAFE_INTEGER;
 export const ReplacementOrderBuilding = ReplacementOrderLandmark - 1;
@@ -17,8 +16,8 @@ interface FootprintSource {
     getSourceId: () => string;
     getFootprints: () => Array<TileFootprint>;
     getOrder: () => number;
-    getClipMask: () => number;
-    getClipScope: () => Array<string>;
+    // Clips affecting the source's layer: landmarks touching their polygons are hidden
+    getClips: () => ReadonlyArray<ActiveClip> | null;
 }
 
 type Region = {
@@ -28,8 +27,6 @@ type Region = {
     footprint: Footprint;
     footprintTileId: UnwrappedTileID;
     order: number;
-    clipMask: number;
-    clipScope: Array<string>;
 };
 
 type RegionData = {
@@ -40,49 +37,22 @@ type RegionData = {
     tileId: UnwrappedTileID;
     footprint: Footprint;
     order: number;
-    clipMask: number;
-    clipScope: Array<string>;
+    clips: ReadonlyArray<ActiveClip> | null;
 };
-
-function scopeSkipsClipping(scope: string, scopes: Array<string>): boolean {
-    if (scopes.length === 0) return false;
-    let current: string = scope;
-    while (current !== '') {
-        if (scopes.includes(current)) return false;
-        current = getOuterScopeFromFQID(current);
-    }
-    return true;
-}
-
-export function skipClipping(region: Region, layerIndex: number, mask: number, scope: string): boolean {
-    return region.order < layerIndex || region.order === ReplacementOrderLandmark || !(region.clipMask & mask) || scopeSkipsClipping(scope, region.clipScope);
-}
-
-export function isClippedByReplacement(regions: Array<Region>, x: number, y: number, tileID: CanonicalTileID, layerIndex: number, mask: number, scope: string): boolean {
-    for (const region of regions) {
-        if (skipClipping(region, layerIndex, mask, scope)) continue;
-        if (region.min.x > x || x > region.max.x || region.min.y > y || y > region.max.y) continue;
-        if (pointInFootprint(transformPointToTile(x, y, tileID, region.footprintTileId.canonical), region.footprint)) return true;
-    }
-    return false;
-}
 
 class ReplacementSource {
     _updateTime: number;
     _sourceIds: Array<string>;
     _activeRegions: Array<RegionData>;
     _prevRegions: Array<RegionData>;
-    _globalClipBounds: {
-        min: Point;
-        max: Point;
-    };
+    _clipIndexUpdateTime: number;
 
     constructor() {
         this._updateTime = 0;
         this._sourceIds = [];
         this._activeRegions = [];
         this._prevRegions = [];
-        this._globalClipBounds = {min: new Point(Infinity, Infinity), max: new Point(-Infinity, -Infinity)};
+        this._clipIndexUpdateTime = 0;
     }
 
     clear() {
@@ -98,14 +68,9 @@ class ReplacementSource {
         return this._updateTime;
     }
 
-    getReplacementRegionsForTile(id: UnwrappedTileID, checkAgainstGlobalClipBounds: boolean = false): Array<Region> {
+    getReplacementRegionsForTile(id: UnwrappedTileID): Array<Region> {
         const tileBounds = transformAabbToMerc(new Point(0, 0), new Point(EXTENT, EXTENT), id);
         const result: Array<Region> = [];
-
-        if (checkAgainstGlobalClipBounds) {
-            if (!regionsOverlap(tileBounds, this._globalClipBounds))
-                return result;
-        }
 
         for (const region of this._activeRegions) {
             if (region.hiddenByOverlap) {
@@ -123,9 +88,7 @@ class ReplacementSource {
                 sourceId: this._sourceIds[region.priority]!,
                 footprint: region.footprint,
                 footprintTileId: region.tileId,
-                order: region.order,
-                clipMask: region.clipMask,
-                clipScope: region.clipScope
+                order: region.order
             });
         }
 
@@ -136,9 +99,8 @@ class ReplacementSource {
         layer: string;
         cache: SourceCache;
         order: number;
-        clipMask: number;
-        clipScope: Array<string>;
-    }>) {
+        clips: ReadonlyArray<ActiveClip> | null;
+    }>, clipIndex: ClipIndex) {
         this._setSources(sources.map(source => {
             return {
                 getSourceId: () => {
@@ -160,14 +122,11 @@ class ReplacementSource {
                 getOrder: () => {
                     return source.order;
                 },
-                getClipMask: () => {
-                    return source.clipMask;
-                },
-                getClipScope: () => {
-                    return source.clipScope;
+                getClips: () => {
+                    return source.clips;
                 }
             };
-        }));
+        }), clipIndex);
     }
 
     _addSource(source: FootprintSource) {
@@ -177,8 +136,7 @@ class ReplacementSource {
             return;
         }
         const order = source.getOrder();
-        const clipMask = source.getClipMask();
-        const clipScope = source.getClipScope();
+        const clips = source.getClips();
 
         for (const fp of footprints) {
             if (!fp.footprint) {
@@ -195,17 +153,16 @@ class ReplacementSource {
                 tileId: fp.id,
                 footprint: fp.footprint,
                 order,
-                clipMask,
-                clipScope
+                clips
             });
         }
 
         this._sourceIds.push(source.getSourceId());
     }
 
-    _computeReplacement() {
+    _computeReplacement(clipIndex: ClipIndex) {
         this._activeRegions.sort((a, b) => {
-            return a.priority - b.priority || comparePoint(a.min, b.min) || comparePoint(a.max, b.max) || a.order - b.order || a.clipMask - b.clipMask || compareClipScopes(a.clipScope, b.clipScope);
+            return a.priority - b.priority || comparePoint(a.min, b.min) || comparePoint(a.max, b.max) || a.order - b.order;
         });
 
         // Check if active regions have changed since last update
@@ -218,90 +175,84 @@ class ReplacementSource {
                 const curr = this._activeRegions[idx]!;
                 const prev = this._prevRegions[idx]!;
 
-                regionsChanged = curr.priority !== prev.priority || !boundsEquals(curr, prev) || (curr.order !== prev.order) || (curr.clipMask !== prev.clipMask || !deepEqual(curr.clipScope, prev.clipScope));
+                regionsChanged = curr.priority !== prev.priority || !boundsEquals(curr, prev) || (curr.order !== prev.order) || curr.clips !== prev.clips;
                 this._activeRegions[idx]!.hiddenByOverlap = prev.hiddenByOverlap;
                 ++idx;
             }
         }
 
-        if (regionsChanged) {
-            ++this._updateTime;
+        // Landmarks are also hidden where clip layers above them have polygons
+        const clipsChanged = clipIndex.updateTime !== this._clipIndexUpdateTime;
+        this._clipIndexUpdateTime = clipIndex.updateTime;
 
-            for (const region of this._activeRegions) {
-                if (region.order !== ReplacementOrderLandmark) {
-                    this._globalClipBounds.min.x = Math.min(this._globalClipBounds.min.x, region.min.x);
-                    this._globalClipBounds.min.y = Math.min(this._globalClipBounds.min.y, region.min.y);
-                    this._globalClipBounds.max.x = Math.max(this._globalClipBounds.max.x, region.max.x);
-                    this._globalClipBounds.max.y = Math.max(this._globalClipBounds.max.y, region.max.y);
-                }
+        if (!regionsChanged && !clipsChanged) {
+            return;
+        }
+
+        const hiddenBefore = regionsChanged ? null : this._activeRegions.map(region => region.hiddenByOverlap);
+
+        const firstRegionOfNextPriority = (idx: number) => {
+            const regs = this._activeRegions;
+
+            if (idx >= regs.length) {
+                return idx;
             }
 
-            const firstRegionOfNextPriority = (idx: number) => {
-                const regs = this._activeRegions;
+            const priority = regs[idx]!.priority;
+            while (idx < regs.length && regs[idx]!.priority === priority) {
+                ++idx;
+            }
 
-                if (idx >= regs.length) {
-                    return idx;
-                }
+            return idx;
+        };
 
-                const priority = regs[idx]!.priority;
-                while (idx < regs.length && regs[idx]!.priority === priority) {
-                    ++idx;
-                }
+        // Travel through all regions and hide landmark regions overlapping with clip polygons
+        // or with regions of higher priority.
+        let rangeBegin = 0;
+        let rangeEnd = firstRegionOfNextPriority(rangeBegin);
 
-                return idx;
-            };
+        while (rangeBegin !== rangeEnd) {
+            let idx = rangeBegin;
+            const prevRangeEnd = rangeBegin;
 
-            if (this._sourceIds.length > 1) {
-                // More than one replacement source exists in the style.
-                // Hide any overlapping regions in subsequent sources.
+            while (idx !== rangeEnd) {
+                const active = this._activeRegions[idx]!;
 
-                // Travel through all regions and hide regions overlapping with
-                // ones with higher priority.
-                let rangeBegin = 0;
-                let rangeEnd = firstRegionOfNextPriority(rangeBegin);
+                // Go through each footprint in the current priority level
+                // and check whether they've been occluded by any other regions
+                // with higher priority
+                active.hiddenByOverlap = active.order === ReplacementOrderLandmark &&
+                    clipIndex.isFootprintClipped(active.clips, active.footprint, active.tileId, active);
 
-                while (rangeBegin !== rangeEnd) {
-                    let idx = rangeBegin;
-                    const prevRangeEnd = rangeBegin;
+                for (let prevIdx = 0; !active.hiddenByOverlap && prevIdx < prevRangeEnd; prevIdx++) {
+                    const prev = this._activeRegions[prevIdx]!;
 
-                    while (idx !== rangeEnd) {
-                        const active = this._activeRegions[idx]!;
-
-                        // Go through each footprint in the current priority level
-                        // and check whether they've been occluded by any other regions
-                        // with higher priority
-                        active.hiddenByOverlap = false;
-
-                        for (let prevIdx = 0; prevIdx < prevRangeEnd; prevIdx++) {
-                            const prev = this._activeRegions[prevIdx]!;
-
-                            if (prev.hiddenByOverlap) {
-                                continue;
-                            }
-
-                            if (active.order !== ReplacementOrderLandmark) {
-                                continue;
-                            }
-
-                            if (regionsOverlap(active, prev)) {
-                                active.hiddenByOverlap = footprintsIntersect(active.footprint, active.tileId, prev.footprint, prev.tileId);
-                                if (active.hiddenByOverlap) {
-                                    break;
-                                }
-                            }
-                        }
-
-                        ++idx;
+                    if (prev.hiddenByOverlap) {
+                        continue;
                     }
 
-                    rangeBegin = rangeEnd;
-                    rangeEnd = firstRegionOfNextPriority(rangeBegin);
+                    if (active.order !== ReplacementOrderLandmark) {
+                        continue;
+                    }
+
+                    if (regionsOverlap(active, prev)) {
+                        active.hiddenByOverlap = footprintsIntersect(active.footprint, active.tileId, prev.footprint, prev.tileId);
+                    }
                 }
+
+                ++idx;
             }
+
+            rangeBegin = rangeEnd;
+            rangeEnd = firstRegionOfNextPriority(rangeBegin);
+        }
+
+        if (!hiddenBefore || this._activeRegions.some((region, i) => region.hiddenByOverlap !== hiddenBefore[i])) {
+            ++this._updateTime;
         }
     }
 
-    _setSources(sources: Array<FootprintSource>) {
+    _setSources(sources: Array<FootprintSource>, clipIndex: ClipIndex) {
         [this._prevRegions, this._activeRegions] = [this._activeRegions, []];
         this._sourceIds = [];
 
@@ -309,17 +260,12 @@ class ReplacementSource {
             this._addSource(sources[i]!);
         }
 
-        this._computeReplacement();
+        this._computeReplacement(clipIndex);
     }
 }
 
 function comparePoint(a: Point, b: Point): number {
     return a.x - b.x || a.y - b.y;
-}
-
-function compareClipScopes(a: string[], b: string[]) {
-    const concat = (t: string, n: string) => { return t + n; };
-    return a.length - b.length || a.reduce(concat, '').localeCompare(b.reduce(concat, ''));
 }
 
 function boundsEquals(
@@ -358,7 +304,7 @@ function regionsEquals(a: Array<Region>, b: Array<Region>): boolean {
     }
 
     for (let i = 0; i < a.length; i++) {
-        if (a[i]!.sourceId !== b[i]!.sourceId || !boundsEquals(a[i]!, b[i]!) || a[i]!.order !== b[i]!.order || a[i]!.clipMask !== b[i]!.clipMask || !deepEqual(a[i]!.clipScope, b[i]!.clipScope)) {
+        if (a[i]!.sourceId !== b[i]!.sourceId || !boundsEquals(a[i]!, b[i]!) || a[i]!.order !== b[i]!.order) {
             return false;
         }
     }
@@ -503,4 +449,4 @@ function pointInFootprint(p: Point, footprint: Footprint): boolean {
 }
 
 export type {TileFootprint, FootprintSource, Region};
-export {ReplacementSource, regionsEquals, footprintTrianglesIntersect, transformPointToTile, pointInFootprint};
+export {ReplacementSource, regionsEquals, regionsOverlap, footprintsIntersect, footprintTrianglesIntersect, transformAabbToMerc, transformAabbToTile, transformPointToTile, pointInFootprint};
