@@ -1,18 +1,20 @@
 export default drawCustom;
 
 import DepthMode from '../gl/depth_mode';
-import StencilMode from '../gl/stencil_mode';
+import StencilMode, {STENCIL_MASK_BIT} from '../gl/stencil_mode';
 import {warnOnce} from '../util/util';
 import {globeToMercatorTransition, cameraPositionInECEF} from './../geo/projection/globe_util';
 import {GLOBE_RADIUS} from '../geo/projection/globe_constants';
 import {vec3} from 'gl-matrix';
 import assert from '../style-spec/util/assert';
+import {RasterArray} from '../../modules/raster_array_main';
 
 import type Painter from './painter';
 import type {EmissiveMode} from './painter';
 import type {OverscaledTileID} from '../source/tile_id';
 import type SourceCache from '../source/source_cache';
 import type {CustomStyleLayer, CustomLayerRenderEmissiveMode, CustomLayerRenderParameters} from '../style/style_layer/custom_style_layer';
+import type {StencilClip} from './stencil_clip';
 
 // Map internal EmissiveMode to values exposed via public custom layer API.
 // 'constant' is intentionnally missing -> mapped to undefined.
@@ -58,6 +60,20 @@ function getCustomLayerRenderParameters(painter: Painter): CustomLayerRenderPara
     return input;
 }
 
+function resolveClips(painter: Painter, layer: CustomStyleLayer): Array<StencilClip> | 'unavailable' | null {
+    const clipLayers = painter.clipIndex.getClipsFor(painter.style, layer);
+    if (!clipLayers) return null;
+
+    // Skip the layer until the lazily-loaded module has loaded rather than drawing it unclipped
+    if (!RasterArray.addClipLayers) return 'unavailable';
+
+    // The clip is drawn flat, so it doesn't match a curved or elevated surface rendered with render()
+    const draped = !!painter.terrain && painter.terrain.renderingToTexture;
+    const surfaceNotFlat = painter.transform.projection.name === 'globe' || (!!painter.terrain && painter.terrain.exaggeration() > 0);
+    const unsupported = !draped && surfaceNotFlat ? 'which is rendered with render() on globe or terrain, where clipping requires renderToTile' : null;
+    return RasterArray.addClipLayers(layer.id, [], clipLayers, unsupported);
+}
+
 function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomStyleLayer, coords: Array<OverscaledTileID>) {
 
     const context = painter.context;
@@ -91,6 +107,10 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
 
     } else if (painter.renderPass === 'translucent') {
 
+        const clips = resolveClips(painter, layer);
+        if (clips === 'unavailable') return;
+        const layerRenderParameters = clips ? {...renderParameters, stencilClip: {ref: 0, mask: STENCIL_MASK_BIT}} : renderParameters;
+
         if (painter.terrain && painter.terrain.renderingToTexture) {
             assert(implementation.renderToTile);
             assert(coords.length === 1);
@@ -109,8 +129,11 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
                     z: c.z
                 };
 
+                if (clips) RasterArray.renderStencilClips!(painter, clips);
+                const framebuffer = context.bindFramebuffer.get();
+
                 context.setDepthMode(DepthMode.disabled);
-                context.setStencilMode(StencilMode.disabled);
+                context.setStencilMode(clips ? RasterArray.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled);
                 context.setColorMode(painter.colorModeForRenderPass());
                 painter.setCustomLayerDefaults();
 
@@ -127,7 +150,7 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
                     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
                 }
 
-                renderToTile.call(implementation, context.gl, renderCoords, emissiveMode);
+                renderToTile.call(implementation, context.gl, renderCoords, {...layerRenderParameters, emissiveMode});
 
                 if (painter.isEmissiveMrtActive() && !outputsEmissiveColor) {
                     // Restore the draw buffer state expected by the rest of the render pipeline.
@@ -135,15 +158,23 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
                 }
 
                 context.setDirty();
+                if (clips) {
+                    // The layer may have unbound the framebuffer
+                    context.bindFramebuffer.set(framebuffer);
+                    RasterArray.clearStencilClip!(painter);
+                }
                 painter.setBaseState();
             }
             return;
         }
 
+        if (clips) RasterArray.renderStencilClips!(painter, clips);
+        const framebuffer = context.bindFramebuffer.get();
+
         painter.setCustomLayerDefaults();
 
         context.setColorMode(painter.colorModeForRenderPass());
-        context.setStencilMode(StencilMode.disabled);
+        context.setStencilMode(clips ? RasterArray.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled);
 
         const depthMode = implementation.renderingMode === '3d' ?
             new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D) :
@@ -153,13 +184,20 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
 
         if (painter.transform.projection.name === "globe") {
             const center = painter.transform.pointMerc;
-            implementation.render(context.gl, painter.transform.customLayerMatrix() as number[], painter.transform.getProjection(), painter.transform.globeToMercatorMatrix()!, globeToMercatorTransition(painter.transform.zoom), [center.x, center.y], painter.transform.pixelsPerMeterRatio, renderParameters);
+            implementation.render(context.gl, painter.transform.customLayerMatrix() as number[], painter.transform.getProjection(), painter.transform.globeToMercatorMatrix()!, globeToMercatorTransition(painter.transform.zoom), [center.x, center.y], painter.transform.pixelsPerMeterRatio, layerRenderParameters);
         } else {
-            implementation.render(context.gl, painter.transform.customLayerMatrix() as number[], undefined, undefined, undefined, undefined, undefined, renderParameters);
+            implementation.render(context.gl, painter.transform.customLayerMatrix() as number[], undefined, undefined, undefined, undefined, undefined, layerRenderParameters);
         }
 
         context.setDirty();
+        if (clips) {
+            // The layer may have unbound the framebuffer
+            context.bindFramebuffer.set(framebuffer);
+            RasterArray.clearStencilClip!(painter);
+        }
         painter.setBaseState();
         context.bindFramebuffer.set(null);
+        // Clipping overwrote the stencil buffer, so tile clipping masks are drawn again for later layers
+        if (clips) painter.resetStencilClippingMasks();
     }
 }

@@ -21,5 +21,7 @@ export const LayerTypeMask = {
     Model: 1,
     Symbol: 2,
     FillExtrusion: 4,
-    All: 7
+    Raster: 8,
+    Custom: 16,
+    All: 31
 } as const;

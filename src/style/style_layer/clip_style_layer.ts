@@ -8,6 +8,7 @@ import type {BucketParameters} from '../../data/bucket';
 import type {LayoutProps, PaintProps} from './clip_style_layer_properties';
 import type {LayerSpecification, LayoutSpecification, ClipLayerSpecification, ClipLayerTargetSpecification} from '../../style-spec/types';
 import type {LUT} from "../../util/lut";
+import type {RuntimeModuleType} from '../style_layer';
 
 type ClipLayout = NonNullable<ClipLayerSpecification['layout']>;
 
@@ -20,6 +21,8 @@ class ClipStyleLayer extends StyleLayer {
     // clip-layer-layers entries can be objects, which aren't valid expressions, so they're kept outside the
     // property system. null means implicit targeting. Only replaced when set, so the style can cache its targets.
     clipLayerTargets: ReadonlyArray<ClipLayerTargetSpecification> | null;
+    // Set by the style
+    needsStencilGeometry: boolean;
 
     constructor(layer: LayerSpecification, scope: string, lut: LUT | null, options?: ConfigOptions | null) {
         const properties = {
@@ -29,6 +32,7 @@ class ClipStyleLayer extends StyleLayer {
         super(layer, properties, scope, lut, options);
         // The base constructor sets layout properties before this class's fields are initialized
         this.clipLayerTargets = null;
+        this.needsStencilGeometry = false;
         const layout = (layer as ClipLayerSpecification).layout;
         if (layout) {
             this._setClipLayerTargets(layout['clip-layer-layers']);
@@ -69,8 +73,18 @@ class ClipStyleLayer extends StyleLayer {
             return this.layout.get('clip-layer-fallback');
         }
         const usesNewProperties = !!this.clipLayerTargets ||
-            this.getLayoutProperty('clip-layer-mode') !== undefined;
+            this.getLayoutProperty('clip-layer-mode') !== undefined || this.clipsWithStencil();
         return usesNewProperties ? 'hide' : 'show';
+    }
+
+    clipsWithStencil(): boolean {
+        const types = this.layout.get('clip-layer-types');
+        return types.includes('raster') || types.includes('custom');
+    }
+
+    // Stencil clipping lives in the raster-array module. The style checks layers listed in clip-layer-layers.
+    override mayUse(type: RuntimeModuleType): boolean {
+        return type === 'RasterArray' && !!this.layout && this.clipsWithStencil();
     }
 
     override createBucket(parameters: BucketParameters<this>): ClipBucket {

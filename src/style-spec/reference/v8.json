@@ -1948,6 +1948,24 @@
         },
         "symbol": {
           "doc": "If present the clip layer would remove all symbol layers below it."
+        },
+        "raster": {
+          "doc": "If present the clip layer would clip all raster layers below it, per pixel.",
+          "experimental": true,
+          "sdk-support": {
+            "basic functionality": {
+              "js": "3.x.0"
+            }
+          }
+        },
+        "custom": {
+          "doc": "If present the clip layer would clip all custom layers below it, per pixel.",
+          "experimental": true,
+          "sdk-support": {
+            "basic functionality": {
+              "js": "3.x.0"
+            }
+          }
         }
       },
       "default": [],
@@ -1986,7 +2004,7 @@
       "value": "clipLayerTarget",
       "default": [],
       "doc": "Layers and featuresets this clip layer affects, regardless of their position in the layer order or their type. A string entry is the id of a layer in the same style as the clip layer. An object entry references a featureset by `featuresetId`, optionally in the import named by `importId`. Layers of imported styles can only be targeted through their featuresets. When empty (default), the clip layer affects the layers of `clip-layer-types` below it, within `clip-layer-scope`. Fill-extrusion layers that aren't used for buildings are only affected when listed here.",
-      "example": ["my-extrusions", {"featuresetId": "buildings", "importId": "basemap"}],
+      "example": ["my-raster", {"featuresetId": "buildings", "importId": "basemap"}],
       "sdk-support": {
         "basic functionality": {
           "js": "3.x.0"

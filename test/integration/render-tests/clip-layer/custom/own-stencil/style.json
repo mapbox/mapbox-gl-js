@@ -1,0 +1,83 @@
+{
+  "description": "A custom layer setting its own stencil state stays clipped by keeping the test passed as stencilClip in the render parameters: the full-screen quad is drawn only in the west half.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {
+          "platform-tag-contains": "native",
+          "reason": "not implemented in gl-native yet - MAPSNAT-4548"
+        }
+      ],
+      "width": 64,
+      "height": 64,
+      "operations": [
+        [
+          "addCustomLayer",
+          "fullscreen-quad-own-stencil"
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "zoom": 2,
+  "center": [
+    0,
+    0
+  ],
+  "sources": {
+    "west": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -180,
+              -85
+            ],
+            [
+              0,
+              -85
+            ],
+            [
+              0,
+              85
+            ],
+            [
+              -180,
+              85
+            ],
+            [
+              -180,
+              -85
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "clip",
+      "type": "clip",
+      "source": "west",
+      "layout": {
+        "clip-layer-layers": [
+          "fullscreen-quad-own-stencil"
+        ],
+        "clip-layer-mode": "intersect"
+      }
+    }
+  ]
+}

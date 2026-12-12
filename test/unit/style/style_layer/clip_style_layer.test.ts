@@ -65,6 +65,14 @@ describe('ClipStyleLayer#getClipFallback', () => {
         expect(getFallback({'clip-layer-layers': ['poi']})).toBe('hide');
     });
 
+    test('defaults to hide for a clip layer with raster in clip-layer-types', () => {
+        expect(getFallback({'clip-layer-types': ['symbol', 'raster']})).toBe('hide');
+    });
+
+    test('defaults to hide for a clip layer with custom in clip-layer-types', () => {
+        expect(getFallback({'clip-layer-types': ['custom']})).toBe('hide');
+    });
+
     test('defaults to hide for a clip layer with clip-layer-mode', () => {
         expect(getFallback({'clip-layer-mode': 'exclude'})).toBe('hide');
     });
@@ -78,3 +86,25 @@ describe('ClipStyleLayer#getClipFallback', () => {
     });
 });
 
+describe('ClipStyleLayer#mayUse', () => {
+    test('may use the raster-array module with raster in clip-layer-types', () => {
+        const layer = createStyleLayer({id: 'clip', type: 'clip', layout: {'clip-layer-types': ['raster']}}, '') as ClipStyleLayer;
+        layer.recalculate({zoom: 0} as never, []);
+
+        expect(layer.mayUse('RasterArray')).toBe(true);
+    });
+
+    test('may use the raster-array module with custom in clip-layer-types', () => {
+        const layer = createStyleLayer({id: 'clip', type: 'clip', layout: {'clip-layer-types': ['custom']}}, '') as ClipStyleLayer;
+        layer.recalculate({zoom: 0} as never, []);
+
+        expect(layer.mayUse('RasterArray')).toBe(true);
+    });
+
+    test('doesn\'t use the raster-array module without raster in clip-layer-types', () => {
+        const layer = createStyleLayer({id: 'clip', type: 'clip', layout: {'clip-layer-types': ['symbol']}}, '') as ClipStyleLayer;
+        layer.recalculate({zoom: 0} as never, []);
+
+        expect(layer.mayUse('RasterArray')).toBe(false);
+    });
+});

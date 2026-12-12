@@ -17,7 +17,7 @@ import type ResolvedImage from '../../style-spec/expression/types/resolved_image
 import type {StylePropertySpecification} from '../../style-spec/style-spec';
 
 export type LayoutProps = {
-    "clip-layer-types": DataConstantProperty<Array<"model" | "symbol">>;
+    "clip-layer-types": DataConstantProperty<Array<"model" | "symbol" | "raster" | "custom">>;
     "clip-layer-scope": DataConstantProperty<Array<string>>;
     "clip-layer-mode": DataConstantProperty<"exclude" | "intersect">;
     "clip-layer-fallback": DataConstantProperty<"hide" | "show">;

@@ -1467,8 +1467,10 @@ export class Terrain extends Elevation {
             this._overlapStencilType = false;
             return;
         }
-        // Refs for a `raster-mask` layer must stay below the mask bit; see `STENCIL_MASK_BIT`.
-        const maxRef = layer.type === 'raster' && layer.paint.get('raster-mask') ? STENCIL_MASK_BIT - 1 : 255;
+        // Refs for a layer clipped per pixel (`raster-mask`, clip layers) must stay below the clip bit; see `STENCIL_MASK_BIT`.
+        const clippedPerPixel = (layer.type === 'raster' && !!layer.paint.get('raster-mask')) ||
+            ((layer.type === 'raster' || layer.type === 'custom') && !!this.painter.clipIndex.getClipsFor(this._style, layer));
+        const maxRef = clippedPerPixel ? STENCIL_MASK_BIT - 1 : 255;
         if (this._stencilRef + stencilRange > maxRef) {
             context.clear({stencil: 0});
             this._stencilRef = 0;
@@ -1491,6 +1493,17 @@ export class Terrain extends Elevation {
         if (this._currentProxyKey == null) return null;
         const proxied = this.proxyToSource[this._currentProxyKey];
         return proxied ? proxied[sourceCacheId] : null;
+    }
+
+    // The matrix drawing a tile into the proxy tile currently rendered to, or null when it doesn't overlap
+    // that proxy tile. Unlike getCurrentProxiedCoords, the tile doesn't need to be loaded.
+    getCurrentProxyMatrix(tileID: OverscaledTileID): Float32Array | null {
+        if (this._currentProxyKey == null) return null;
+        const proxy = this.proxyCoords.find(id => id.key === this._currentProxyKey);
+        if (!proxy || tileID.wrap !== proxy.wrap) return null;
+        const a = tileID.canonical, b = proxy.canonical;
+        if (!a.equals(b) && !a.isChildOf(b) && !b.isChildOf(a)) return null;
+        return this._createProxiedId(proxy, {tileID} as Tile, []).projMatrix as Float32Array;
     }
 
     stencilModeForRTTOverlap(id: OverscaledTileID): Readonly<StencilMode> {

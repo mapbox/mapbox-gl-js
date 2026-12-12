@@ -119,23 +119,24 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
     if (!tileIDs.length) {
         return;
     }
-    // `raster-mask` clips this layer to another layer's polygons, it lives in the lazily-loaded raster-array module
-    // skip the layer until it has loaded via `Style#_startRasterArrayLoad` rather than drawing unmasked.
-    if (layer.paint.get('raster-mask') && !RasterArray.resolveRasterMask) return;
-    const rasterMask = RasterArray.resolveRasterMask ? RasterArray.resolveRasterMask(painter, layer) : null;
-    // The mask can't be applied (e.g. its layer is missing or still loading), so draw nothing.
-    if (rasterMask === 'unavailable') return;
-    let rasterMaskActive = false;
+    // `raster-mask` and clip layers clip this layer to polygons, in the lazily-loaded raster-array module:
+    // skip the layer until it has loaded via `Style#_startRasterArrayLoad` rather than drawing unclipped.
+    const clipLayers = painter.clipIndex.getClipsFor(painter.style, layer);
+    if ((layer.paint.get('raster-mask') || clipLayers) && !RasterArray.resolveRasterClips) return;
+    const rasterClips = RasterArray.resolveRasterClips ? RasterArray.resolveRasterClips(painter, layer, clipLayers) : null;
+    // A clip can't be applied (e.g. the mask layer is missing or still loading), so draw nothing.
+    if (rasterClips === 'unavailable') return;
+    let rasterClipActive = false;
 
     // The painter has already drawn the clip masks for these tiles, see `Painter#isLayerTileClipped`.
     // An image source draws a single image, so its tiles have no neighbors to overlap.
-    // A `raster-mask` keeps the overlap stencil, because it needs its own stencil bit next to it, and the
-    // clip masks use the whole stencil value per tile. Where tiles are reprojected, a seam can therefore
-    // still show along shared tile edges of a masked raster layer.
-    const clipToTileBounds = painter.isLayerTileClipped(layer) && !(source instanceof ImageSource) && !renderingToTexture && !rasterMask;
+    // Raster clips (`raster-mask` and clip layers) keep the overlap stencil, because they need their own
+    // stencil bit next to it, and the clip masks use the whole stencil value per tile. Where tiles are
+    // reprojected, a seam can therefore still show along shared tile edges of a clipped raster layer.
+    const clipToTileBounds = painter.isLayerTileClipped(layer) && !(source instanceof ImageSource) && !renderingToTexture && !rasterClips;
     const [stencilModes, coords] = source instanceof ImageSource || renderingToTexture ? [{}, tileIDs] :
         clipToTileBounds ? [{}, tileIDs.sort((a, b) => b.overscaledZ - a.overscaledZ)] :
-        painter.stencilConfigForOverlap(tileIDs, rasterMask ? STENCIL_MASK_BIT : undefined);
+        painter.stencilConfigForOverlap(tileIDs, rasterClips ? STENCIL_MASK_BIT : undefined);
     const minTileZ = coords.at(-1)!.overscaledZ;
 
     if (renderingElevatedOnGlobe) {
@@ -183,8 +184,8 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 painter.terrain.stencilModeForRTTOverlap(coord) :
                 clipToTileBounds ? painter.stencilModeForClipping(coord) : stencilModes[coord.overscaledZ];
 
-            if (rasterMaskActive) {
-                stencilMode = RasterArray.stencilModeWithRasterMask!(painter, stencilMode);
+            if (rasterClipActive) {
+                stencilMode = RasterArray.stencilModeWithClip!(painter, stencilMode);
             }
 
             const rasterFadeDuration = isInitialLoad ? 0 : layer.paint.get('raster-fade-duration');
@@ -295,8 +296,8 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
             painter.uploadCommonUniforms(context, program, unwrappedTileID);
 
             if (source instanceof ImageSource) {
-                // Image sources don't take part in tile overlap stenciling, so only the mask applies.
-                const imageStencilMode = rasterMaskActive ? RasterArray.stencilModeWithRasterMask!(painter, StencilMode.disabled) : StencilMode.disabled;
+                // Image sources don't take part in tile overlap stenciling, so only the clip applies.
+                const imageStencilMode = rasterClipActive ? RasterArray.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled;
                 const elevatedGlobeVertexBuffer = source.elevatedGlobeVertexBuffer;
                 const elevatedGlobeIndexBuffer = source.elevatedGlobeIndexBuffer;
                 if (renderingToTexture || !isGlobeProjection) {
@@ -388,18 +389,18 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
             drawTiles(coords, CullFaceMode.frontCW, painter.stencilModeFor3D());
         }
     } else {
-        // Write the mask into the reserved stencil bit last, so that nothing between here and
+        // Write the clip into the reserved stencil bit last, so that nothing between here and
         // the draw can reallocate or clear the stencil buffer.
-        if (rasterMask) {
-            RasterArray.renderRasterMask!(painter, rasterMask);
-            rasterMaskActive = true;
+        if (rasterClips) {
+            RasterArray.renderStencilClips!(painter, rasterClips);
+            rasterClipActive = true;
         }
 
         drawTiles(coords, CullFaceMode.disabled, undefined);
 
-        if (rasterMaskActive) {
-            RasterArray.clearRasterMask!(painter);
-            rasterMaskActive = false;
+        if (rasterClipActive) {
+            RasterArray.clearStencilClip!(painter);
+            rasterClipActive = false;
         }
     }
 

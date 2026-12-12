@@ -21,7 +21,8 @@ async function loadStyle(layers) {
             points: empty,
             zones: empty,
             eraser: empty,
-            composite: {type: 'vector', tiles: ['http://example.com/{z}/{x}/{y}.pbf']}
+            composite: {type: 'vector', tiles: ['http://example.com/{z}/{x}/{y}.pbf']},
+            imagery: {type: 'raster', tiles: ['http://example.com/{z}/{x}/{y}.png']}
         },
         layers
     });
@@ -30,17 +31,21 @@ async function loadStyle(layers) {
     return style;
 }
 
-function createClipIndex(style, clipIds) {
-    const clipIndex = new ClipIndex();
-    clipIndex.setClips(style, clipIds.map(id => {
+function describeClips(style, clipIds) {
+    return clipIds.map(id => {
         const layer = style.getOwnLayer(id);
         let clipMask = LayerTypeMask.None;
         for (const type of layer.layout.get('clip-layer-types')) {
-            clipMask |= {model: LayerTypeMask.Model, symbol: LayerTypeMask.Symbol}[type];
+            clipMask |= {model: LayerTypeMask.Model, symbol: LayerTypeMask.Symbol, raster: LayerTypeMask.Raster, custom: LayerTypeMask.Custom}[type];
         }
         const clipScope = layer.layout.get('clip-layer-scope').map(scope => makeFQID(scope, layer.scope));
         return {layer, sources: [{cache: style.getLayerSourceCache(layer), layer}], clipMask, clipScope, targets: style.getClipLayerTargets(layer), mode: layer.layout.get('clip-layer-mode'), fallback: layer.getClipFallback()};
-    }));
+    });
+}
+
+function createClipIndex(style, clipIds) {
+    const clipIndex = new ClipIndex();
+    clipIndex.setClips(style, describeClips(style, clipIds));
     return clipIndex;
 }
 
@@ -77,6 +82,52 @@ describe('ClipIndex#getClipsFor', () => {
         const style = await loadStyle([symbol('poi'), clip('eraser', {'clip-layer-types': ['symbol'], 'clip-layer-scope': ['basemap']})]);
 
         expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'poi')).toBe(null);
+    });
+
+    test('returns a clip layer for a raster layer below it with raster in clip-layer-types', async () => {
+        const style = await loadStyle([{id: 'imagery', type: 'raster', source: 'imagery'}, clip('eraser', {'clip-layer-types': ['raster']})]);
+
+        expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'imagery')).toEqual(['eraser']);
+    });
+
+    test('returns null for a raster layer below a clip layer without raster in clip-layer-types', async () => {
+        const style = await loadStyle([{id: 'imagery', type: 'raster', source: 'imagery'}, clip('eraser', {'clip-layer-types': ['symbol']})]);
+
+        expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'imagery')).toBe(null);
+    });
+
+    test('returns a clip layer for a listed raster layer above it', async () => {
+        const style = await loadStyle([clip('eraser', {'clip-layer-layers': ['imagery']}), {id: 'imagery', type: 'raster', source: 'imagery'}]);
+
+        expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'imagery')).toEqual(['eraser']);
+    });
+
+    test('returns a clip layer for a custom layer below it with custom in clip-layer-types', async () => {
+        const style = await loadStyle([clip('eraser', {'clip-layer-types': ['custom']})]);
+        style.addLayer({id: 'quad', type: 'custom', render: () => {}}, 'eraser');
+        style.update({});
+
+        expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'quad')).toEqual(['eraser']);
+    });
+
+    test('reports stencil clips for a clip layer listing a custom layer', async () => {
+        const style = await loadStyle([clip('eraser', {'clip-layer-layers': ['quad']})]);
+        style.addLayer({id: 'quad', type: 'custom', render: () => {}});
+        style.update({});
+
+        expect(createClipIndex(style, ['eraser']).hasStencilClips).toBe(true);
+    });
+
+    test('reports stencil clips once a listed raster layer is added above the clip layer', async () => {
+        const style = await loadStyle([clip('eraser', {'clip-layer-layers': ['imagery']})]);
+        const clipIndex = createClipIndex(style, ['eraser']);
+        expect(clipIndex.hasStencilClips).toBe(false);
+
+        style.addLayer({id: 'imagery', type: 'raster', source: 'imagery'});
+        style.update({});
+        clipIndex.setClips(style, describeClips(style, ['eraser']));
+
+        expect(clipIndex.hasStencilClips).toBe(true);
     });
 
     test('returns a clip layer for a building fill-extrusion below it, whatever its clip-layer-types', async () => {

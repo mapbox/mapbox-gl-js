@@ -16,6 +16,8 @@
 - Fix data-driven paint properties that read GeoJSON array or object properties falling back to their default value after runtime map updates.
 - Breaking: `queryRenderedFeatures` and `querySourceFeatures` now return GeoJSON array and object property values as arrays and objects instead of JSON strings.
 - Add experimental `clip-layer-layers`, `clip-layer-mode` and `clip-layer-fallback` properties to `clip` layers, to choose which layers are clipped, whether content inside or outside the clip polygons is removed, and whether affected content is shown while the clip data loads.
+- Add support for clipping `raster` and `custom` layers with `clip` layers (experimental).
+- **Breaking (experimental API):** `CustomLayerInterface#renderToTile` now receives `CustomLayerRenderParameters` as its 3rd argument, and `emissiveMode` moved into it. Read `renderParameters.emissiveMode` instead of the 3rd argument.
 
 ## 3.37.0
 

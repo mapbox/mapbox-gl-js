@@ -1578,7 +1578,7 @@ export type ClipLayerSpecification = {
     "maxzoom"?: number,
     "filter"?: FilterSpecification,
     "layout"?: {
-        "clip-layer-types"?: Array<"model" | "symbol"> | ExpressionSpecification,
+        "clip-layer-types"?: Array<"model" | "symbol" | "raster" | "custom"> | ExpressionSpecification,
         "clip-layer-scope"?: Array<string> | ExpressionSpecification,
         /**
          * @experimental This property is experimental and subject to change in future versions.

@@ -148,6 +148,7 @@ export class ClipIndex {
     _targetsCacheOrderVersion: number;
     _positions: Map<string, number>;
     _positionsOrderVersion: number;
+    hasStencilClips: boolean;
 
     constructor() {
         this._clips = [];
@@ -157,6 +158,7 @@ export class ClipIndex {
         this._targetsCacheOrderVersion = -1;
         this._positions = new Map();
         this._positionsOrderVersion = -1;
+        this.hasStencilClips = false;
     }
 
     // Bumps whenever any clip's regions change, or clips are added, removed or reconfigured
@@ -172,6 +174,7 @@ export class ClipIndex {
         if (this._clips.length === 0) return;
         this._clips = [];
         this._targetsCache.clear();
+        this.hasStencilClips = false;
         ++this._updateTime;
     }
 
@@ -201,6 +204,7 @@ export class ClipIndex {
             this._targetsCache.clear();
             ++this._updateTime;
             this._warnUnsupportedTargets(style);
+            this.hasStencilClips = clips.some(clip => usesStencil(style, clip));
         }
     }
 
@@ -395,6 +399,16 @@ export class ClipIndex {
     }
 }
 
+function usesStencil(style: Style, clip: ActiveClip): boolean {
+    if (clip.clipMask & (LayerTypeMask.Raster | LayerTypeMask.Custom)) return true;
+    if (!clip.targets) return false;
+    for (const fqid of clip.targets) {
+        const layer = style._mergedLayers[fqid];
+        if (layer && (layer.type === 'raster' || layer.type === 'custom')) return true;
+    }
+    return false;
+}
+
 function getSourceType(style: Style, layer: TypedStyleLayer): string | undefined {
     const sourceCache = style.getLayerSourceCache(layer);
     return sourceCache ? sourceCache.getSource().type : undefined;
@@ -406,6 +420,8 @@ function isSupportedTarget(style: Style, layer: TypedStyleLayer): boolean {
     case 'symbol':
     case 'fill-extrusion':
     case 'building':
+    case 'raster':
+    case 'custom':
         return true;
     case 'model': {
         const sourceType = getSourceType(style, layer);
@@ -416,15 +432,19 @@ function isSupportedTarget(style: Style, layer: TypedStyleLayer): boolean {
     }
 }
 
-// The implicit rule: a clip layer affects the layers below it. Symbols and models must also be of a type in
-// clip-layer-types and within clip-layer-scope; landmarks, buildings and building fill-extrusions are always
-// affected.
+// The implicit rule: a clip layer affects the layers below it. Symbols, models, rasters and custom layers must
+// also be of a type in clip-layer-types and within clip-layer-scope; landmarks, buildings and building
+// fill-extrusions are always affected.
 function clipsImplicitly(style: Style, clip: ActiveClip, layer: TypedStyleLayer, position: number | undefined): boolean {
     if (position === undefined || clip.order < position) return false;
 
     switch (layer.type) {
     case 'symbol':
         return !!(clip.clipMask & LayerTypeMask.Symbol) && !scopeSkipsClipping(layer.scope, clip.clipScope);
+    case 'raster':
+        return !!(clip.clipMask & LayerTypeMask.Raster) && !scopeSkipsClipping(layer.scope, clip.clipScope);
+    case 'custom':
+        return !!(clip.clipMask & LayerTypeMask.Custom) && !scopeSkipsClipping(layer.scope, clip.clipScope);
     case 'model': {
         const sourceType = getSourceType(style, layer);
         if (sourceType === 'batched-model') return true;

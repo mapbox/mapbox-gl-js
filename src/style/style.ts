@@ -2123,7 +2123,11 @@ class Style extends Evented<MapEvents> {
                     prepareStandardMain();
                 }
 
-                if (layer.mayUse('RasterArray')) {
+                if (layer.type === 'clip') {
+                    layer.needsStencilGeometry = !!layer.layout && (layer.clipsWithStencil() || this._clipLayerTargetsUseStencil(layer));
+                }
+
+                if (layer.mayUse('RasterArray') || (layer.type === 'clip' && this._clipLayerTargetsUseStencil(layer))) {
                     // Main-thread only, like Lite: `raster-mask` on a raster layer of any source
                     // type. Until the module loads, `drawRaster` skips the masked layer rather
                     // than drawing it unmasked.
@@ -4137,6 +4141,8 @@ class Style extends Evented<MapEvents> {
         // eslint-disable-next-line @typescript-eslint/no-floating-promises
         prepareRasterArrayMain().then(() => {
             this._rasterArrayLoaded = true;
+            // Draped layers skipped while the module loaded (e.g. clipped custom layers) may be cached empty
+            if (this.map.painter && this.map.painter.terrain) this.map.painter.terrain.invalidateRenderCache = true;
             if (!this.map._removed) this.map.triggerRepaint();
         });
     }
@@ -5227,6 +5233,16 @@ class Style extends Evented<MapEvents> {
 
     has3DLayers(): boolean {
         return this._has3DLayers;
+    }
+
+    _clipLayerTargetsUseStencil(layer: ClipStyleLayer): boolean {
+        const targets = this.getClipLayerTargets(layer);
+        if (!targets) return false;
+        for (const fqid of targets) {
+            const target = this._mergedLayers[fqid];
+            if (target && (target.type === 'raster' || target.type === 'custom')) return true;
+        }
+        return false;
     }
 
     // Returns the fqids of the layers explicitly targeted by a clip layer through clip-layer-layers, or null

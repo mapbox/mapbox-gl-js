@@ -7,6 +7,10 @@ import toEvaluationFeature from '../evaluation_feature';
 import EvaluationParameters from '../../style/evaluation_parameters';
 import TriangleGridIndex from '../../util/triangle_grid_index';
 import Point from "@mapbox/point-geometry";
+import {FillLayoutArray} from '../array_types';
+import {fillLayoutAttributes} from './fill_attributes';
+import SegmentVector from '../segment';
+import {TriangleIndexArray} from '../index_array_type';
 
 import type {CanonicalTileID, UnwrappedTileID} from '../../source/tile_id';
 import type {
@@ -26,6 +30,7 @@ import type {SpritePositions} from '../../util/image';
 import type {TypedStyleLayer} from '../../style/style_layer/typed_style_layer';
 import type {ImageId} from '../../style-spec/expression/types/image_id';
 import type {GlobalProperties} from '../../style-spec/expression';
+import type {ClipGeometry} from '../../render/stencil_clip';
 
 class ClipBucket implements Bucket {
     index: number;
@@ -37,6 +42,8 @@ class ClipBucket implements Bucket {
     hasPattern: boolean;
 
     footprints: Array<Footprint>;
+    // Only uploaded when the clip layer clips raster or custom layers
+    clipGeometry: ClipGeometry | null;
 
     worldview: string | undefined;
     hasAppearances: boolean | null;
@@ -50,6 +57,7 @@ class ClipBucket implements Bucket {
 
         this.stateDependentLayerIds = this.layers.filter((l) => l.isStateDependent()).map((l) => l.id);
         this.footprints = [];
+        this.clipGeometry = null;
 
         this.worldview = options.worldview;
         this.hasAppearances = null;
@@ -112,16 +120,53 @@ class ClipBucket implements Bucket {
     }
 
     uploadPending(): boolean {
-        return false;
+        return !this.clipGeometry && this.footprints.length > 0 && this.layers.some(layer => layer.needsStencilGeometry);
     }
 
-    upload(_context: Context) {
+    upload(context: Context) {
+        if (!this.uploadPending()) return;
+
+        const {layoutVertexArray, indexArray, segments} = this.createGeometryArrays();
+        this.clipGeometry = {
+            layoutVertexBuffer: context.createVertexBuffer(layoutVertexArray, fillLayoutAttributes.members),
+            indexBuffer: context.createIndexBuffer(indexArray),
+            segments
+        };
     }
 
     update(_states: FeatureStates, _vtLayer: VectorTileLayer, _availableImages: ImageId[], _imagePositions: SpritePositions, _layers: ReadonlyArray<TypedStyleLayer>, _isBrightnessChanged: boolean, _brightness?: number | null) {
     }
 
     destroy() {
+        if (!this.clipGeometry) return;
+        this.clipGeometry.layoutVertexBuffer.destroy();
+        this.clipGeometry.indexBuffer.destroy();
+        this.clipGeometry.segments.destroy();
+        this.clipGeometry = null;
+    }
+
+    createGeometryArrays(): {layoutVertexArray: FillLayoutArray; indexArray: TriangleIndexArray; segments: SegmentVector} {
+        const layoutVertexArray = new FillLayoutArray();
+        const indexArray = new TriangleIndexArray();
+        const segments = new SegmentVector();
+
+        for (const {vertices, indices} of this.footprints) {
+            const numVertices = vertices.length / 2;
+            const segment = segments.prepareSegment(numVertices, layoutVertexArray, indexArray);
+            const firstVertex = segment.vertexLength;
+
+            for (let i = 0; i < vertices.length; i += 2) {
+                layoutVertexArray.emplaceBack(vertices[i]!, vertices[i + 1]!);
+            }
+            for (let i = 0; i < indices.length; i += 3) {
+                indexArray.emplaceBack(firstVertex + indices[i]!, firstVertex + indices[i + 1]!, firstVertex + indices[i + 2]!);
+            }
+
+            segment.vertexLength += numVertices;
+            segment.primitiveLength += indices.length / 3;
+        }
+
+        return {layoutVertexArray, indexArray, segments};
     }
 
     addFeature(feature: BucketFeature, geometry: Array<Array<Point>>, index: number, canonical: CanonicalTileID, imagePositions: SpritePositions, _availableImages: ImageId[] = [], _brightness?: number | null) {
@@ -169,6 +214,6 @@ class ClipBucket implements Bucket {
     }
 }
 
-register(ClipBucket, 'ClipBucket', {omit: ['layers']});
+register(ClipBucket, 'ClipBucket', {omit: ['layers', 'clipGeometry']});
 
 export default ClipBucket;

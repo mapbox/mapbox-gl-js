@@ -102,9 +102,11 @@ export type EmissiveMode = 'constant' | 'dual-source-blending' | 'mrt-fallback' 
 export type EmissiveColorPrecision = 'approximate' | 'exact';
 
 // The layers each clip-layer-types value selects
-const clipLayerTypeMasks: Record<'model' | 'symbol', number> = {
+const clipLayerTypeMasks: Record<'model' | 'symbol' | 'raster' | 'custom', number> = {
     model: LayerTypeMask.Model,
-    symbol: LayerTypeMask.Symbol
+    symbol: LayerTypeMask.Symbol,
+    raster: LayerTypeMask.Raster,
+    custom: LayerTypeMask.Custom
 };
 
 export type CreateProgramParams = {
@@ -312,6 +314,8 @@ class Painter {
     _snow?: InstanceType<NonNullable<typeof HD.Snow>>;
     replacementSource: ReplacementSource;
     clipIndex: ClipIndex;
+    _clipIndexUpdateTime: number;
+    _hadStencilClipsLastFrame: boolean;
     conflationActive: boolean;
     firstLightBeamLayer!: number;
     _lastOcclusionLayer!: number;
@@ -481,6 +485,8 @@ class Painter {
         this.conflationActive = false;
         this.replacementSource = new ReplacementSource();
         this.clipIndex = new ClipIndex();
+        this._clipIndexUpdateTime = 0;
+        this._hadStencilClipsLastFrame = false;
         this.longestCutoffRange = 0.0;
         this.minCutoffZoom = 0.0;
         this._fogVisible = false;
@@ -1229,6 +1235,13 @@ class Painter {
             this.replacementSource.clear();
             this.clipIndex.clear();
         }
+
+        // Cached draped layers aren't redrawn when only their stencil clips change
+        if (this.terrain && this.clipIndex.updateTime !== this._clipIndexUpdateTime && (this.clipIndex.hasStencilClips || this._hadStencilClipsLastFrame)) {
+            this.terrain.invalidateRenderCache = true;
+        }
+        this._clipIndexUpdateTime = this.clipIndex.updateTime;
+        this._hadStencilClipsLastFrame = this.clipIndex.hasStencilClips;
 
         // Mark conflation as active for one frame after the deactivation to give
         // consumers of the feature an opportunity to clean up
