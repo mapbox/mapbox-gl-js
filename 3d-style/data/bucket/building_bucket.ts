@@ -1452,9 +1452,17 @@ export class BuildingBucket implements BucketWithGroundEffect {
 
         const transformedVertices: Array<Point> = [];
 
-        // Hide all footprints that are overlapping with clip polygons or footprints from the replacement source
         const tileClipping = this.activeTileClipping;
-        for (const region of [...(tileClipping ? tileClipping.regions : []), ...this.activeReplacements]) {
+        if (tileClipping) {
+            for (const footprint of this.footprints) {
+                if (tileClipping.isCenterClipped((footprint.min.x + footprint.max.x) / 2, (footprint.min.y + footprint.max.y) / 2)) {
+                    footprint.hiddenFlags |= BUILDING_HIDDEN_BY_REPLACEMENT;
+                }
+            }
+        }
+
+        // Hide all footprints that are overlapping with polygons of exclude clips or footprints from the replacement source
+        for (const region of [...(tileClipping ? tileClipping.excludeRegions : []), ...this.activeReplacements]) {
             // Apply slight padding to footprints. This reduces false positives where two adjacent lines
             // would be reported overlapping due to limited precision (16 bit) of tile units.
             const padding = Math.max(1.0, Math.pow(2.0, region.footprintTileId.canonical.z - coord.canonical.z));

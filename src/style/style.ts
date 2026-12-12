@@ -89,8 +89,11 @@ import type GeoJSONSource from '../source/geojson_source';
 import type {ReplacementSource} from "../../3d-style/source/replacement_source";
 import type {ClipIndex} from "../../3d-style/source/clip_index";
 import type SymbolStyleLayer from '../style/style_layer/symbol_style_layer';
+import type ClipStyleLayer from '../style/style_layer/clip_style_layer';
 import type {
     ColorThemeSpecification,
+    ClipLayerTargetSpecification,
+    ClipLayerFeaturesetTargetSpecification,
     LayerSpecification,
     LayoutSpecification,
     PaintSpecification,
@@ -354,6 +357,8 @@ class Style extends Evented<MapEvents> {
     // Cached cross-source-elevation gate; refreshed on source change and each frame.
     _crossSourceElevationActive: boolean;
     _clipLayerPresent: boolean;
+    // Resolved clip-layer-layers targets per clip layer fqid, cleared whenever layers are merged
+    _clipLayerTargets: Map<string, {entries: ReadonlyArray<ClipLayerTargetSpecification>; targets: ReadonlySet<string>}>;
 
     _featuresetSelectors!: Record<string, Array<FeaturesetSelector>>;
 
@@ -459,6 +464,7 @@ class Style extends Evented<MapEvents> {
         this._hdElevation = null;
         this._crossSourceElevationActive = false;
         this._clipLayerPresent = false;
+        this._clipLayerTargets = new Map();
         this._hasAppearances = false;
 
         this._has3DLayers = false;
@@ -1503,6 +1509,7 @@ class Style extends Evented<MapEvents> {
 
         this._mergedLayers = mergedLayers;
         this._mergedOrderVersion++;
+        this._clipLayerTargets.clear();
         this.updateDrapeFirstLayers();
         this._buildingIndex.processLayersChanged();
         this._updateDataDrivenEmissiveStrength();
@@ -5220,6 +5227,56 @@ class Style extends Evented<MapEvents> {
 
     has3DLayers(): boolean {
         return this._has3DLayers;
+    }
+
+    // Returns the fqids of the layers explicitly targeted by a clip layer through clip-layer-layers, or null
+    // when the clip layer targets implicitly. String entries name layers in the clip layer's own style; layers of
+    // imported styles can only be targeted through featureset entries
+    getClipLayerTargets(layer: ClipStyleLayer): ReadonlySet<string> | null {
+        const entries = layer.clipLayerTargets;
+        if (!entries) return null;
+
+        const cached = this._clipLayerTargets.get(layer.fqid);
+        if (cached && cached.entries === entries) return cached.targets;
+
+        const targets = new Set<string>();
+        for (const entry of entries) {
+            if (typeof entry === 'string') {
+                targets.add(makeFQID(entry, layer.scope));
+            } else {
+                for (const fqid of this._resolveClipLayerFeatureset(layer, entry)) targets.add(fqid);
+            }
+        }
+
+        this._clipLayerTargets.set(layer.fqid, {entries, targets});
+        return targets;
+    }
+
+    // Returns the fqids of the layers of a featureset referenced by a clip layer. importId is relative to the
+    // clip layer's own style
+    _resolveClipLayerFeatureset(layer: ClipStyleLayer, {featuresetId, importId}: ClipLayerFeaturesetTargetSpecification): Array<string> {
+        const owner = this.getFragmentStyle(layer.scope);
+        if (!owner) return [];
+
+        let style = owner;
+        if (importId) {
+            const fragment = owner.fragments.find(({id}) => id === importId);
+            if (!fragment) {
+                warnOnce(`clip-layer-layers of "${layer.id}" references the import "${importId}", which doesn't exist.`);
+                return [];
+            }
+            style = fragment.style;
+        }
+
+        // An import that is still loading has no stylesheet yet
+        if (!style.stylesheet) return [];
+
+        if (!style.stylesheet.featuresets || !style.stylesheet.featuresets[featuresetId]) {
+            warnOnce(`clip-layer-layers of "${layer.id}" references the featureset "${featuresetId}", which doesn't exist.`);
+            return [];
+        }
+
+        return style.getFeaturesetLayers(featuresetId).map(l => l.fqid);
     }
 
     // Whether a layer takes part in replacement, i.e. its features are hidden where landmarks or procedural

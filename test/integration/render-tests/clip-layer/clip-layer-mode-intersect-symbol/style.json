@@ -1,0 +1,113 @@
+{
+  "description": "clip-layer-mode: intersect removes symbols anchored outside the clip polygons: the eraser covers the west half of the view, so only the western icon remains.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {
+          "platform-tag-contains": "native",
+          "reason": "not implemented in gl-native yet - MAPSNAT-4548"
+        }
+      ],
+      "width": 64,
+      "height": 64
+    }
+  },
+  "zoom": 2,
+  "center": [
+    0,
+    0
+  ],
+  "sprite": "local://sprites/sprite",
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -2.5,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                2.5,
+                0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "eraser": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -20,
+              -20
+            ],
+            [
+              0,
+              -20
+            ],
+            [
+              0,
+              20
+            ],
+            [
+              -20,
+              20
+            ],
+            [
+              -20,
+              -20
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "poi",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": "rocket-12"
+      }
+    },
+    {
+      "id": "eraser",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-types": [
+          "symbol"
+        ],
+        "clip-layer-mode": "intersect"
+      }
+    }
+  ]
+}

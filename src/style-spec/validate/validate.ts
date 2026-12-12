@@ -24,6 +24,7 @@ import validateFormatted from './validate_formatted';
 import validateImage from './validate_image';
 import validateProjection from './validate_projection';
 import validateIconset from './validate_iconset';
+import validateClipLayerTarget from './validate_clip_layer_target';
 
 import type ValidationError from '../error/validation_error';
 import type {StyleReference} from '../reference/latest';
@@ -66,6 +67,7 @@ const VALIDATORS: Record<string, Validator> = {
     'import': validateImport,
     'iconset': validateIconset,
     'option': validateOption,
+    'clipLayerTarget': validateClipLayerTarget,
 };
 
 export type ValidatorOptions = {

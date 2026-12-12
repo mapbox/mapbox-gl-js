@@ -15,6 +15,7 @@
 - Add `DragPanHandler#getInertiaOptions` and `DragPanHandler#setInertiaOptions` to read and set the drag-pan inertia options without enabling the handler.
 - Fix data-driven paint properties that read GeoJSON array or object properties falling back to their default value after runtime map updates.
 - Breaking: `queryRenderedFeatures` and `querySourceFeatures` now return GeoJSON array and object property values as arrays and objects instead of JSON strings.
+- Add experimental `clip-layer-layers`, `clip-layer-mode` and `clip-layer-fallback` properties to `clip` layers, to choose which layers are clipped, whether content inside or outside the clip polygons is removed, and whether affected content is shown while the clip data loads.
 
 ## 3.37.0
 

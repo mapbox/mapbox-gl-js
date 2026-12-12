@@ -277,6 +277,20 @@
       "doc": "A collection of categorized selectors."
     }
   },
+  "clipLayerTarget": {
+    "experimental": true,
+    "featuresetId": {
+      "experimental": true,
+      "type": "string",
+      "required": true,
+      "doc": "The id of a featureset."
+    },
+    "importId": {
+      "experimental": true,
+      "type": "string",
+      "doc": "The id of the import that defines the featureset. When omitted, the featureset is looked up in the same style as the clip layer."
+    }
+  },
   "selector": {
     "experimental": true,
     "layer": {
@@ -1678,7 +1692,7 @@
           "experimental": true
         },
         "clip": {
-          "doc": "Layer that removes 3D content from map.",
+          "doc": "Layer that removes 3D content from map. By default, a clip layer removes landmarks and buildings (`building` layers and fill-extrusions used for buildings) below it, plus the layer types in `clip-layer-types`.",
           "sdk-support": {
             "basic functionality": {
               "js": "3.5.0",
@@ -1954,7 +1968,7 @@
       "type": "array",
       "value": "string",
       "default": [],
-      "doc": "Removes content from layers with the specified scope. By default all layers are affected. For example specifying `basemap` will only remove content from the Mapbox Standard style layers which have the same scope",
+      "doc": "Removes content from layers with the specified scope. By default, layers in all scopes are affected. Only applies to the layer types in `clip-layer-types`: landmarks and buildings are removed regardless of scope. For example specifying `basemap` will only remove content from the Mapbox Standard style layers which have the same scope",
       "sdk-support": {
         "basic functionality": {
           "js": "3.6.0",
@@ -1962,6 +1976,66 @@
           "ios": "11.7.0"
         }
       },
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "clip-layer-layers": {
+      "type": "array",
+      "value": "clipLayerTarget",
+      "default": [],
+      "doc": "Layers and featuresets this clip layer affects, regardless of their position in the layer order or their type. A string entry is the id of a layer in the same style as the clip layer. An object entry references a featureset by `featuresetId`, optionally in the import named by `importId`. Layers of imported styles can only be targeted through their featuresets. When empty (default), the clip layer affects the layers of `clip-layer-types` below it, within `clip-layer-scope`. Fill-extrusion layers that aren't used for buildings are only affected when listed here.",
+      "example": ["my-extrusions", {"featuresetId": "buildings", "importId": "basemap"}],
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "property-type": "data-constant"
+    },
+    "clip-layer-mode": {
+      "type": "enum",
+      "values": {
+        "exclude": {
+          "doc": "Content inside the clip layer's polygons is removed."
+        },
+        "intersect": {
+          "doc": "Content outside the clip layer's polygons is removed."
+        }
+      },
+      "default": "exclude",
+      "doc": "Which content the clip layer removes. Symbols and models are tested at their anchor. Fill-extrusions and buildings are removed when they touch a polygon with `exclude`, and when their center is outside every polygon with `intersect`.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "clip-layer-fallback": {
+      "type": "enum",
+      "values": {
+        "hide": {
+          "doc": "Affected content is hidden where the clip layer's data isn't available."
+        },
+        "show": {
+          "doc": "Affected content is shown where the clip layer's data isn't available, and clipped once the data loads."
+        }
+      },
+      "default": "hide",
+      "doc": "What happens to affected content where the clip layer's data isn't available, because its source is still loading or failed to load. Areas where the source has no data, such as outside its bounds or below its minimum zoom, are not affected. When unset, clip layers that set neither `clip-layer-layers` nor `clip-layer-mode` use `show`.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
       "expression": {
         "interpolated": false
       },

@@ -2,9 +2,10 @@ import Point from '@mapbox/point-geometry';
 import EXTENT from '../../src/style-spec/data/extent';
 import {LayerTypeMask} from '../util/conflation';
 import {getOuterScopeFromFQID} from '../../src/util/fqid';
+import {warnOnce} from '../../src/util/util';
 import {footprintsIntersect, pointInFootprint, regionsOverlap, transformAabbToMerc, transformAabbToTile, transformPointToTile} from './replacement_source';
 
-import type {CanonicalTileID, UnwrappedTileID} from '../../src/source/tile_id';
+import type {CanonicalTileID, OverscaledTileID, UnwrappedTileID} from '../../src/source/tile_id';
 import type Tile from '../../src/source/tile';
 import type {Footprint} from '../util/conflation';
 import type SourceCache from '../../src/source/source_cache';
@@ -32,12 +33,15 @@ type Rect = {
     max: Point;
 };
 
-// What a clip source's regions are computed from: its renderable tiles whose polygons are known, with the
-// footprints of their buckets. Comparing it is much cheaper than recomputing the regions.
+// The inputs of a clip source's regions and coverage, much cheaper to compare than to recompute them
 type SourceSignature = {
     tileKeys: Array<number>;
     footprints: Array<Array<Footprint> | null>;
+    idealKeys: Array<number> | null;
 };
+
+export type ClipMode = 'exclude' | 'intersect';
+export type ClipFallback = 'hide' | 'show';
 
 // The clips affecting one layer, with the index they belong to
 export type LayerClipping = {
@@ -57,9 +61,12 @@ export type ClipDescription = {
     sources: Array<ClipSource>;
     clipMask: number;
     clipScope: Array<string>;
+    targets: ReadonlySet<string> | null;
+    mode: ClipMode;
+    fallback: ClipFallback;
 };
 
-// A clip layer that is active this frame, and the polygons of its visible tiles
+// A clip layer that is active this frame, the polygons of its visible tiles, and where its data is known
 export class ActiveClip {
     layer: ClipStyleLayer;
     sources: Array<ClipSource>;
@@ -67,12 +74,22 @@ export class ActiveClip {
     order: number;
     clipMask: number;
     clipScope: Array<string>;
+    // Explicit targets (clip-layer-layers), or null for implicit targeting
+    targets: ReadonlySet<string> | null;
+    mode: ClipMode;
+    fallback: ClipFallback;
     regions: Array<ClipRegionData>;
     min: Point;
     max: Point;
-    // Bumps whenever the regions change
+    // Coverage (see getIdealTiles), tracked unless the clip can't hide anything where its data is
+    // unknown (exclude + show). Null ideal tiles mean the data is unknown wherever it isn't rendered.
+    idealTiles: Array<OverscaledTileID> | null;
+    renderableTiles: Array<OverscaledTileID>;
+    idealRects: Array<Rect> | null;
+    renderableRects: Array<Rect>;
+    // Bumps whenever the regions or the coverage change
     version: number;
-    // What the regions were last computed from, or null before the first update
+    // What the regions and the coverage were last computed from, or null before the first update
     signatures: Array<SourceSignature> | null;
 
     constructor(description: ClipDescription, order: number) {
@@ -81,11 +98,22 @@ export class ActiveClip {
         this.order = order;
         this.clipMask = description.clipMask;
         this.clipScope = description.clipScope;
+        this.targets = description.targets;
+        this.mode = description.mode;
+        this.fallback = description.fallback;
         this.regions = [];
         this.min = new Point(Infinity, Infinity);
         this.max = new Point(-Infinity, -Infinity);
+        this.idealTiles = [];
+        this.renderableTiles = [];
+        this.idealRects = [];
+        this.renderableRects = [];
         this.version = 0;
         this.signatures = null;
+    }
+
+    get tracksCoverage(): boolean {
+        return this.mode === 'intersect' || this.fallback === 'hide';
     }
 }
 
@@ -104,7 +132,8 @@ function sameSources(a: Array<ClipSource>, b: Array<ClipSource>): boolean {
 }
 
 function sameDescription(clip: ActiveClip, description: ClipDescription, order: number): boolean {
-    return clip.order === order && clip.clipMask === description.clipMask && sameSources(clip.sources, description.sources) &&
+    return clip.order === order && clip.clipMask === description.clipMask && clip.targets === description.targets &&
+        clip.mode === description.mode && clip.fallback === description.fallback && sameSources(clip.sources, description.sources) &&
         clip.clipScope.join('\u001F') === description.clipScope.join('\u001F');
 }
 
@@ -171,6 +200,7 @@ export class ClipIndex {
         if (configChanged) {
             this._targetsCache.clear();
             ++this._updateTime;
+            this._warnUnsupportedTargets(style);
         }
     }
 
@@ -190,7 +220,7 @@ export class ClipIndex {
         const position = this._getPositions(style).get(layer.fqid);
         const clips: Array<ActiveClip> = [];
         for (const clip of this._clips) {
-            if (clipsLayer(style, clip, layer, position)) {
+            if (clip.targets ? clip.targets.has(layer.fqid) && isSupportedTarget(style, layer) : clipsImplicitly(style, clip, layer, position)) {
                 clips.push(clip);
             }
         }
@@ -215,31 +245,59 @@ export class ClipIndex {
         if (!clips) return null;
 
         const tileBounds = transformAabbToMerc(new Point(0, 0), new Point(EXTENT, EXTENT), id);
-        const regions: Array<ClipRegion> = [];
+        const tileClips: Array<TileClip> = [];
+        const excludeRegions: Array<ClipRegion> = [];
         for (const clip of clips) {
-            if (!regionsOverlap(tileBounds, clip)) continue;
+            const regions: Array<ClipRegion> = [];
+            if (regionsOverlap(tileBounds, clip)) {
+                for (const region of clip.regions) {
+                    if (!regionsOverlap(tileBounds, region)) continue;
 
-            for (const region of clip.regions) {
-                if (!regionsOverlap(tileBounds, region)) continue;
-
-                const bounds = transformAabbToTile(region.min, region.max, id);
-                regions.push({
-                    min: bounds.min,
-                    max: bounds.max,
-                    footprint: region.footprint,
-                    footprintTileId: region.tileId
-                });
+                    const bounds = transformAabbToTile(region.min, region.max, id);
+                    regions.push({
+                        min: bounds.min,
+                        max: bounds.max,
+                        footprint: region.footprint,
+                        footprintTileId: region.tileId
+                    });
+                }
             }
+
+            // Without coverage tracking, a clip can only affect the tile through its polygons
+            if (!clip.tracksCoverage && regions.length === 0) continue;
+
+            tileClips.push({
+                mode: clip.mode,
+                fallback: clip.fallback,
+                regions,
+                idealRects: clip.idealRects ? rectsInTile(clip.idealRects, tileBounds, id) : null,
+                renderableRects: rectsInTile(clip.renderableRects, tileBounds, id)
+            });
+            if (clip.mode === 'exclude') excludeRegions.push(...regions);
         }
 
-        return regions.length > 0 ? new TileClipping(id.canonical, regions) : null;
+        return tileClips.length > 0 ? new TileClipping(id.canonical, tileClips, excludeRegions) : null;
     }
 
-    // Whether a landmark is clipped, i.e. its footprint touches a polygon. Bounds are in mercator coordinates.
+    // Whether a landmark is clipped: with exclude, when its footprint touches a polygon, and with intersect,
+    // when its center is outside every polygon. Bounds are in mercator coordinates.
     isFootprintClipped(clips: ReadonlyArray<ActiveClip> | null, footprint: Footprint, tileId: UnwrappedTileID, bounds: Rect): boolean {
         if (!clips) return false;
 
+        const x = (bounds.min.x + bounds.max.x) / 2;
+        const y = (bounds.min.y + bounds.max.y) / 2;
         for (const clip of clips) {
+            if (clip.tracksCoverage) {
+                if (!isKnownAt(clip.idealRects, clip.renderableRects, x, y)) {
+                    if (clip.fallback === 'hide') return true;
+                    continue;
+                }
+                if (clip.mode === 'intersect') {
+                    if (!regionsContainMercatorPoint(clip.regions, x, y)) return true;
+                    continue;
+                }
+            }
+
             if (!regionsOverlap(bounds, clip)) continue;
 
             for (const region of clip.regions) {
@@ -263,20 +321,25 @@ export class ClipIndex {
         return this._positions;
     }
 
-    // Returns whether the regions changed
+    // Returns whether the regions or the coverage changed
     _updateClip(clip: ActiveClip): boolean {
         const signatures = clip.sources.map(({cache, layer}) => getSourceSignature(cache, layer));
         if (clip.signatures && sameSignatures(signatures, clip.signatures)) return false;
         clip.signatures = signatures;
 
+        // With several sources, the data is known wherever any of them is (see getIdealTiles)
+        const renderableTiles: Array<OverscaledTileID> = [];
+        let idealTiles: Array<OverscaledTileID> | null = clip.sources.length > 0 ? [] : null;
         const regions: Array<ClipRegionData> = [];
         const min = new Point(Infinity, Infinity);
         const max = new Point(-Infinity, -Infinity);
         for (const {cache, layer} of clip.sources) {
             for (const id of cache.getVisibleCoordinates()) {
                 const tile = cache.getTile(id);
+                // Tiles whose polygons aren't known yet don't count as covered
                 if (!isClipTileKnown(tile, layer)) continue;
 
+                renderableTiles.push(id);
                 const footprints = getTileFootprints(tile, layer);
                 if (!footprints) continue;
 
@@ -290,6 +353,10 @@ export class ClipIndex {
                     max.y = Math.max(max.y, bounds.max.y);
                 }
             }
+
+            const sourceIdealTiles = getIdealTiles(cache);
+            if (!sourceIdealTiles) idealTiles = null;
+            else if (idealTiles) idealTiles.push(...sourceIdealTiles);
         }
 
         const prev = clip.regions;
@@ -302,7 +369,29 @@ export class ClipIndex {
         clip.min = min;
         clip.max = max;
 
+        if (clip.tracksCoverage) {
+            if (!sameTiles(idealTiles, clip.idealTiles) || !sameTiles(renderableTiles, clip.renderableTiles)) {
+                clip.idealTiles = idealTiles;
+                clip.renderableTiles = renderableTiles;
+                clip.idealRects = idealTiles ? idealTiles.map(tileRect) : null;
+                clip.renderableRects = renderableTiles.map(tileRect);
+                changed = true;
+            }
+        }
+
         return changed;
+    }
+
+    _warnUnsupportedTargets(style: Style) {
+        for (const clip of this._clips) {
+            if (!clip.targets) continue;
+            for (const fqid of clip.targets) {
+                const layer = style._mergedLayers[fqid];
+                if (layer && !isSupportedTarget(style, layer)) {
+                    warnOnce(`clip-layer-layers of "${clip.layer.id}" lists "${layer.id}", but ${layer.type} layers${layer.type === 'model' ? ' with this source type' : ''} can't be clipped.`);
+                }
+            }
+        }
     }
 }
 
@@ -311,9 +400,26 @@ function getSourceType(style: Style, layer: TypedStyleLayer): string | undefined
     return sourceCache ? sourceCache.getSource().type : undefined;
 }
 
-// A clip layer affects the layers below it. Symbols and models must also be of a type in clip-layer-types and
-// within clip-layer-scope; landmarks, buildings and building fill-extrusions are always affected.
-function clipsLayer(style: Style, clip: ActiveClip, layer: TypedStyleLayer, position: number | undefined): boolean {
+// Layer types that clip layers can remove content from
+function isSupportedTarget(style: Style, layer: TypedStyleLayer): boolean {
+    switch (layer.type) {
+    case 'symbol':
+    case 'fill-extrusion':
+    case 'building':
+        return true;
+    case 'model': {
+        const sourceType = getSourceType(style, layer);
+        return sourceType === 'vector' || sourceType === 'geojson' || sourceType === 'batched-model';
+    }
+    default:
+        return false;
+    }
+}
+
+// The implicit rule: a clip layer affects the layers below it. Symbols and models must also be of a type in
+// clip-layer-types and within clip-layer-scope; landmarks, buildings and building fill-extrusions are always
+// affected.
+function clipsImplicitly(style: Style, clip: ActiveClip, layer: TypedStyleLayer, position: number | undefined): boolean {
     if (position === undefined || clip.order < position) return false;
 
     switch (layer.type) {
@@ -354,11 +460,13 @@ function getSourceSignature(cache: SourceCache, layer: TypedStyleLayer): SourceS
         tileKeys.push(key);
         footprints.push(getTileFootprints(tile, layer));
     }
-    return {tileKeys, footprints};
+    const idealTiles = getIdealTiles(cache);
+    return {tileKeys, footprints, idealKeys: idealTiles ? idealTiles.map(id => id.key) : null};
 }
 
-function sameKeys(a: Array<number>, b: Array<number>): boolean {
-    if (a.length !== b.length) return false;
+function sameKeys(a: Array<number> | null, b: Array<number> | null): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
         if (a[i] !== b[i]) return false;
     }
@@ -369,7 +477,7 @@ function sameSignatures(a: Array<SourceSignature>, b: Array<SourceSignature>): b
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
         const sa = a[i]!, sb = b[i]!;
-        if (!sameKeys(sa.tileKeys, sb.tileKeys)) return false;
+        if (!sameKeys(sa.tileKeys, sb.tileKeys) || !sameKeys(sa.idealKeys, sb.idealKeys)) return false;
         // Footprints are compared by identity: a bucket's array only changes when it is rebuilt
         for (let j = 0; j < sa.footprints.length; j++) {
             if (sa.footprints[j] !== sb.footprints[j]) return false;
@@ -378,20 +486,113 @@ function sameSignatures(a: Array<SourceSignature>, b: Array<SourceSignature>): b
     return true;
 }
 
-// Tests content of one tile, in tile coordinates, against the polygons of the clips affecting its layer
+// The tiles a clip source wants to render at this view. Its data is unknown inside them wherever it has no
+// renderable tile, and known (as empty) outside them, e.g. outside its bounds or below its minzoom. Null
+// when the data is unknown wherever it has no renderable tile: while the source's metadata is loading or
+// failed to load, or while the source is paused (its ideal tiles aren't updated then).
+export function getIdealTiles(cache: SourceCache): Array<OverscaledTileID> | null {
+    return cache._sourceLoaded && !cache._paused ? cache._idealTileIDs : null;
+}
+
+function sameTiles(a: Array<OverscaledTileID> | null, b: Array<OverscaledTileID> | null): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i]!.key !== b[i]!.key) return false;
+    }
+    return true;
+}
+
+function tileRect(id: OverscaledTileID): Rect {
+    return transformAabbToMerc(new Point(0, 0), new Point(EXTENT, EXTENT), id.toUnwrapped());
+}
+
+function rectsInTile(rects: Array<Rect>, tileBounds: Rect, id: UnwrappedTileID): Array<Rect> {
+    const result: Array<Rect> = [];
+    for (const rect of rects) {
+        if (regionsOverlap(tileBounds, rect)) result.push(transformAabbToTile(rect.min, rect.max, id));
+    }
+    return result;
+}
+
+function rectsContain(rects: Array<Rect>, x: number, y: number): boolean {
+    for (const rect of rects) {
+        if (rect.min.x <= x && x <= rect.max.x && rect.min.y <= y && y <= rect.max.y) return true;
+    }
+    return false;
+}
+
+function isKnownAt(idealRects: Array<Rect> | null, renderableRects: Array<Rect>, x: number, y: number): boolean {
+    return (!!idealRects && !rectsContain(idealRects, x, y)) || rectsContain(renderableRects, x, y);
+}
+
+function regionsContainMercatorPoint(regions: Array<ClipRegionData>, x: number, y: number): boolean {
+    for (const region of regions) {
+        if (region.min.x > x || x > region.max.x || region.min.y > y || y > region.max.y) continue;
+
+        const id = region.tileId;
+        const tiles = 1 << id.canonical.z;
+        const p = new Point(((x - id.wrap) * tiles - id.canonical.x) * EXTENT, (y * tiles - id.canonical.y) * EXTENT);
+        if (pointInFootprint(p, region.footprint)) return true;
+    }
+    return false;
+}
+
+// A clip prepared for one tile: polygons and coverage in the tile's coordinates
+type TileClip = {
+    mode: ClipMode;
+    fallback: ClipFallback;
+    regions: Array<ClipRegion>;
+    idealRects: Array<Rect> | null;
+    renderableRects: Array<Rect>;
+};
+
+// Tests content of one tile, in tile coordinates, against the clips affecting its layer
 export class TileClipping {
     canonical: CanonicalTileID;
-    // The clip polygons touching the tile, which also remove fill-extrusions and buildings they touch
-    regions: Array<ClipRegion>;
+    clips: Array<TileClip>;
+    // Polygons of the exclude clips, which remove fill-extrusions and buildings they touch
+    excludeRegions: Array<ClipRegion>;
 
-    constructor(canonical: CanonicalTileID, regions: Array<ClipRegion>) {
+    constructor(canonical: CanonicalTileID, clips: Array<TileClip>, excludeRegions: Array<ClipRegion>) {
         this.canonical = canonical;
-        this.regions = regions;
+        this.clips = clips;
+        this.excludeRegions = excludeRegions;
     }
 
     // Whether content anchored at a point is clipped
     isPointClipped(x: number, y: number): boolean {
-        for (const region of this.regions) {
+        for (const clip of this.clips) {
+            if (this._isClipped(clip, x, y, true)) return true;
+        }
+        return false;
+    }
+
+    // Whether a footprint with the given center is clipped, apart from touching the polygons of exclude clips
+    // (see excludeRegions)
+    isCenterClipped(x: number, y: number): boolean {
+        for (const clip of this.clips) {
+            if (this._isClipped(clip, x, y, false)) return true;
+        }
+        return false;
+    }
+
+    _isClipped(clip: TileClip, x: number, y: number, testExcludePolygons: boolean): boolean {
+        if (clip.mode === 'exclude' && clip.fallback === 'show') {
+            // Unknown areas have no polygons yet, so they show content without a coverage test
+            return testExcludePolygons && this._regionsContain(clip.regions, x, y);
+        }
+        if (!isKnownAt(clip.idealRects, clip.renderableRects, x, y)) {
+            return clip.fallback === 'hide';
+        }
+        if (clip.mode === 'intersect') {
+            return !this._regionsContain(clip.regions, x, y);
+        }
+        return testExcludePolygons && this._regionsContain(clip.regions, x, y);
+    }
+
+    _regionsContain(regions: Array<ClipRegion>, x: number, y: number): boolean {
+        for (const region of regions) {
             if (region.min.x > x || x > region.max.x || region.min.y > y || y > region.max.y) continue;
             const p = transformPointToTile(x, y, this.canonical, region.footprintTileId.canonical);
             if (pointInFootprint(p, region.footprint)) return true;

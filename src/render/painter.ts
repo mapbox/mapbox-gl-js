@@ -1197,7 +1197,10 @@ class Painter {
                             layer,
                             sources,
                             clipMask,
-                            clipScope
+                            clipScope,
+                            targets: this.style.getClipLayerTargets(layer),
+                            mode: layer.layout.get('clip-layer-mode'),
+                            fallback: layer.getClipFallback()
                         });
                         clippingActiveThisFrame = true;
                         continue;

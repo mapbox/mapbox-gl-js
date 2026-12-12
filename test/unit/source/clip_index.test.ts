@@ -1,7 +1,7 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-nocheck
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument */
-import {describe, test, expect} from '../../util/vitest';
+import {describe, test, expect, vi} from '../../util/vitest';
 import {newStubStyle} from '../style/utils';
 import {ClipIndex, TileClipping} from '../../../3d-style/source/clip_index';
 import {CanonicalTileID, OverscaledTileID} from '../../../src/source/tile_id';
@@ -39,7 +39,7 @@ function createClipIndex(style, clipIds) {
             clipMask |= {model: LayerTypeMask.Model, symbol: LayerTypeMask.Symbol}[type];
         }
         const clipScope = layer.layout.get('clip-layer-scope').map(scope => makeFQID(scope, layer.scope));
-        return {layer, sources: [{cache: style.getLayerSourceCache(layer), layer}], clipMask, clipScope};
+        return {layer, sources: [{cache: style.getLayerSourceCache(layer), layer}], clipMask, clipScope, targets: style.getClipLayerTargets(layer), mode: layer.layout.get('clip-layer-mode'), fallback: layer.getClipFallback()};
     }));
     return clipIndex;
 }
@@ -85,10 +85,49 @@ describe('ClipIndex#getClipsFor', () => {
         expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'buildings')).toEqual(['eraser']);
     });
 
-    test('returns null for another fill-extrusion below a clip layer', async () => {
+    test('returns null for another fill-extrusion below a clip layer without clip-layer-layers', async () => {
         const style = await loadStyle([geojsonExtrusion('zones'), clip('eraser')]);
 
         expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'zones')).toBe(null);
+    });
+
+    test('returns a clip layer for a listed fill-extrusion above it', async () => {
+        const style = await loadStyle([clip('eraser', {'clip-layer-layers': ['zones']}), geojsonExtrusion('zones')]);
+
+        expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'zones')).toEqual(['eraser']);
+    });
+
+    test('returns null for an unlisted layer below a clip layer with clip-layer-layers', async () => {
+        const style = await loadStyle([symbol('poi'), buildingExtrusion('buildings'), clip('eraser', {'clip-layer-types': ['symbol'], 'clip-layer-layers': ['zones']})]);
+        const clipIndex = createClipIndex(style, ['eraser']);
+
+        expect([getClipIdsFor(style, clipIndex, 'poi'), getClipIdsFor(style, clipIndex, 'buildings')]).toEqual([null, null]);
+    });
+
+    test('returns only the clip layers targeting a layer', async () => {
+        const style = await loadStyle([
+            geojsonExtrusion('red'),
+            geojsonExtrusion('blue'),
+            clip('clip-red', {'clip-layer-layers': ['red']}),
+            clip('clip-blue', {'clip-layer-layers': ['blue']})
+        ]);
+        const clipIndex = createClipIndex(style, ['clip-red', 'clip-blue']);
+
+        expect([getClipIdsFor(style, clipIndex, 'red'), getClipIdsFor(style, clipIndex, 'blue')]).toEqual([['clip-red'], ['clip-blue']]);
+    });
+
+    test('returns null for a listed layer of a type that can\'t be clipped', async () => {
+        const style = await loadStyle([{id: 'zones-fill', type: 'fill', source: 'zones'}, clip('eraser', {'clip-layer-layers': ['zones-fill']})]);
+
+        expect(getClipIdsFor(style, createClipIndex(style, ['eraser']), 'zones-fill')).toBe(null);
+    });
+
+    test('warns about a listed layer of a type that can\'t be clipped', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const style = await loadStyle([{id: 'zones-line', type: 'line', source: 'zones'}, clip('eraser', {'clip-layer-layers': ['zones-line']})]);
+        createClipIndex(style, ['eraser']);
+
+        expect(warn).toHaveBeenCalledWith('clip-layer-layers of "eraser" lists "zones-line", but line layers can\'t be clipped.');
     });
 
     test('returns the same result while the clips are unchanged', async () => {
@@ -97,28 +136,84 @@ describe('ClipIndex#getClipsFor', () => {
 
         expect(clipIndex.getClipsFor(style, style.getOwnLayer('poi'))).toBe(clipIndex.getClipsFor(style, style.getOwnLayer('poi')));
     });
+
+    test('reflects a change of clip-layer-layers', async () => {
+        const style = await loadStyle([geojsonExtrusion('zones'), clip('eraser', {'clip-layer-layers': ['zones']})]);
+        const clipIndex = createClipIndex(style, ['eraser']);
+        clipIndex.getClipsFor(style, style.getOwnLayer('zones'));
+        style.setLayoutProperty('eraser', 'clip-layer-layers', ['other']);
+        const layer = style.getOwnLayer('eraser');
+        clipIndex.setClips(style, [{layer, sources: [{cache: style.getLayerSourceCache(layer), layer}], clipMask: LayerTypeMask.None, clipScope: [], targets: style.getClipLayerTargets(layer), mode: 'exclude', fallback: 'hide'}]);
+
+        expect(getClipIdsFor(style, clipIndex, 'zones')).toBe(null);
+    });
 });
 
 describe('TileClipping', () => {
     const canonical = new CanonicalTileID(0, 0, 0);
 
-    // A clip polygon covering the west half of the tile
-    function createRegion() {
+    // A clip whose polygon covers the west half of the tile
+    function createClip({mode = 'exclude', fallback = 'show', idealRects = [], renderableRects = []} = {}) {
         const min = new Point(0, 0);
         const max = new Point(EXTENT / 2, EXTENT);
         const vertices = [new Point(min.x, min.y), new Point(max.x, min.y), new Point(max.x, max.y), new Point(min.x, max.y)];
         const indices = [0, 1, 2, 2, 3, 0];
         const footprint = {vertices: new Float64Array(vertices.flatMap(p => [p.x, p.y])), indices, grid: new TriangleGridIndex(vertices, indices, 6), min, max};
-        return {min, max, footprint, footprintTileId: {canonical}};
+        const regions = [{min, max, footprint, footprintTileId: {canonical}}];
+        return {mode, fallback, regions, idealRects, renderableRects};
     }
 
     const west = [EXTENT / 4, EXTENT / 2];
     const east = [EXTENT * 3 / 4, EXTENT / 2];
+    const wholeTile = {min: new Point(0, 0), max: new Point(EXTENT, EXTENT)};
+    const northHalf = {min: new Point(0, 0), max: new Point(EXTENT, EXTENT / 2 - 1)};
 
-    test('clips points inside the polygons', () => {
-        const tileClipping = new TileClipping(canonical, [createRegion()]);
+    test('exclude clips points inside the polygons', () => {
+        const tileClipping = new TileClipping(canonical, [createClip()], []);
 
         expect([tileClipping.isPointClipped(...west), tileClipping.isPointClipped(...east)]).toEqual([true, false]);
+    });
+
+    test('exclude leaves footprint centers to the polygon touch test', () => {
+        const tileClipping = new TileClipping(canonical, [createClip()], []);
+
+        expect(tileClipping.isCenterClipped(...west)).toBe(false);
+    });
+
+    test('intersect clips points outside the polygons', () => {
+        const tileClipping = new TileClipping(canonical, [createClip({mode: 'intersect'})], []);
+
+        expect([tileClipping.isPointClipped(...west), tileClipping.isCenterClipped(...east)]).toEqual([false, true]);
+    });
+
+    test('hide clips points where the data is unknown', () => {
+        const tileClipping = new TileClipping(canonical, [createClip({fallback: 'hide', idealRects: [wholeTile], renderableRects: [northHalf]})], []);
+
+        expect([tileClipping.isPointClipped(east[0], EXTENT / 4), tileClipping.isPointClipped(east[0], EXTENT * 3 / 4)]).toEqual([false, true]);
+    });
+
+    test('hide doesn\'t clip points outside the tiles the source wants to render', () => {
+        const tileClipping = new TileClipping(canonical, [createClip({fallback: 'hide', idealRects: [northHalf]})], []);
+
+        expect(tileClipping.isPointClipped(east[0], EXTENT * 3 / 4)).toBe(false);
+    });
+
+    test('hide clips every point without renderable data while the ideal tiles aren\'t known', () => {
+        const tileClipping = new TileClipping(canonical, [createClip({fallback: 'hide', idealRects: null, renderableRects: [northHalf]})], []);
+
+        expect([tileClipping.isPointClipped(east[0], EXTENT / 4), tileClipping.isPointClipped(east[0], EXTENT * 3 / 4)]).toEqual([false, true]);
+    });
+
+    test('show doesn\'t clip points where the data is unknown, even with intersect', () => {
+        const tileClipping = new TileClipping(canonical, [createClip({mode: 'intersect', idealRects: [wholeTile]})], []);
+
+        expect(tileClipping.isPointClipped(...east)).toBe(false);
+    });
+
+    test('a point is clipped when any clip clips it', () => {
+        const tileClipping = new TileClipping(canonical, [createClip(), createClip({mode: 'intersect'})], []);
+
+        expect([tileClipping.isPointClipped(...west), tileClipping.isPointClipped(...east)]).toEqual([true, true]);
     });
 });
 
@@ -126,6 +221,9 @@ describe('ClipIndex#setClips', () => {
     // A source cache with one tile per entry, each with a bucket holding the entry's footprints
     function createSource(tiles) {
         const source = {
+            _sourceLoaded: true,
+            _paused: false,
+            _idealTileIDs: [],
             tiles,
             getRenderableIds: () => source.tiles.map(({id}) => id.key),
             getVisibleCoordinates: () => source.tiles.map(({id}) => id),
@@ -145,10 +243,10 @@ describe('ClipIndex#setClips', () => {
         return {min: new Point(0, 0), max: new Point(EXTENT / 2, EXTENT / 2), vertices: new Float64Array(0), indices: new Uint32Array(0), grid: null};
     }
 
-    async function setClips(clipIndex, source) {
+    async function setClips(clipIndex, source, mode = 'exclude') {
         const style = await loadStyle([clip('eraser')]);
         const layer = style.getOwnLayer('eraser');
-        const description = {layer, sources: [{cache: source, layer}], clipMask: LayerTypeMask.Symbol, clipScope: []};
+        const description = {layer, sources: [{cache: source, layer}], clipMask: LayerTypeMask.Symbol, clipScope: [], targets: null, mode, fallback: 'show'};
         return () => clipIndex.setClips(style, [description]);
     }
 
@@ -212,5 +310,60 @@ describe('ClipIndex#setClips', () => {
         update();
 
         expect(clipIndex.getVersion(clipIndex.clips)).toBeGreaterThan(version);
+    });
+
+    test('tracks the coverage when the tiles the source wants to render change', async () => {
+        const clipIndex = new ClipIndex();
+        const source = createSource([createTile(1, 0, 0, [])]);
+        const update = await setClips(clipIndex, source, 'intersect');
+        update();
+        source._idealTileIDs = [new OverscaledTileID(1, 0, 1, 1, 0)];
+        update();
+
+        expect(clipIndex.clips[0].idealRects.length).toBe(1);
+    });
+
+    test('doesn\'t count a reloading tile without a bucket as covered', async () => {
+        const clipIndex = new ClipIndex();
+        const tile = createTile(1, 0, 0, []);
+        tile.state = 'reloading';
+        tile.hasBucket = false;
+        const update = await setClips(clipIndex, createSource([tile]), 'intersect');
+        update();
+
+        expect(clipIndex.clips[0].renderableRects.length).toBe(0);
+    });
+
+    test('counts a reloading tile with a bucket as covered', async () => {
+        const clipIndex = new ClipIndex();
+        const tile = createTile(1, 0, 0, []);
+        tile.state = 'reloading';
+        const update = await setClips(clipIndex, createSource([tile]), 'intersect');
+        update();
+
+        expect(clipIndex.clips[0].renderableRects.length).toBe(1);
+    });
+
+    test('counts a loaded tile without a bucket as covered', async () => {
+        const clipIndex = new ClipIndex();
+        const tile = createTile(1, 0, 0, []);
+        tile.hasBucket = false;
+        const update = await setClips(clipIndex, createSource([tile]), 'intersect');
+        update();
+
+        expect(clipIndex.clips[0].renderableRects.length).toBe(1);
+    });
+
+    test('covers a tile once it has reloaded', async () => {
+        const clipIndex = new ClipIndex();
+        const tile = createTile(1, 0, 0, []);
+        tile.state = 'reloading';
+        tile.hasBucket = false;
+        const update = await setClips(clipIndex, createSource([tile]), 'intersect');
+        update();
+        tile.state = 'loaded';
+        update();
+
+        expect(clipIndex.clips[0].renderableRects.length).toBe(1);
     });
 });

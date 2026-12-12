@@ -420,6 +420,10 @@ ${tsObjectDeclaration('SelectorSpecification', spec.selector)}
 
 ${tsObjectDeclaration('SelectorPropertySpecification', spec.selectorProperty)}
 
+${tsObjectDeclaration('ClipLayerFeaturesetTargetSpecification', spec.clipLayerTarget)}
+
+export type ClipLayerTargetSpecification = string | ClipLayerFeaturesetTargetSpecification;
+
 ${tsObjectDeclaration('AppearanceSpecification', spec.appearance)}
 
 ${// eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access

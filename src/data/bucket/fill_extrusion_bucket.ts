@@ -1914,8 +1914,14 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         // Clipped features are flagged as such, which also excludes them from queries
         const tileClipping = this.activeTileClipping;
         if (tileClipping) {
-            for (const region of tileClipping.regions) {
+            for (const region of tileClipping.excludeRegions) {
                 this._hideCentroidsOverlapping(coord, region, HIDDEN_BY_CLIP | HIDDEN_BY_REPLACEMENT, transformedVertices);
+            }
+            for (const centroid of this.centroidData) {
+                if (centroid.flags & HIDDEN_BY_CLIP) continue;
+                if (tileClipping.isCenterClipped((centroid.min.x + centroid.max.x) / 2, (centroid.min.y + centroid.max.y) / 2)) {
+                    centroid.flags |= HIDDEN_BY_CLIP | HIDDEN_BY_REPLACEMENT;
+                }
             }
         }
 

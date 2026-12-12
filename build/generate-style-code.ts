@@ -169,11 +169,14 @@ const layerPropertiesJs3Dstyle = compile(fs.readFileSync('src/style/style_layer/
 
 const appearanceLayoutProperties: SpecProperty[] = [];
 const appearancePaintProperties: SpecProperty[] = [];
+// Properties whose values aren't expressions (e.g. arrays of objects), stored directly by their style layer class
+const propertiesOutsidePropertySystem = new Set(['clip-layer-layers']);
 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
 const layers = Object.keys(spec.layer.type.values).map((type) => {
     const layoutSpec = (spec[`layout_${type}`] ?? {}) as Record<string, SpecProperty>;
     const paintSpec = (spec[`paint_${type}`] ?? {}) as Record<string, SpecProperty>;
     const layoutProperties = Object.keys(layoutSpec).reduce((memo, name) => {
+        if (propertiesOutsidePropertySystem.has(name)) return memo;
         layoutSpec[name].name = name;
         layoutSpec[name].type_ = type;
         memo.push(layoutSpec[name]);

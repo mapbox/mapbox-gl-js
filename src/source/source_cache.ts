@@ -61,6 +61,9 @@ class SourceCache extends Evented {
     _isRasterElevatedOverTerrain: boolean;
     _shouldReloadOnResume!: boolean;
     _coveredTiles: Set<number>;
+    // The tiles the last update wanted to render. Areas outside them have no data at this view (e.g. outside
+    // the source's bounds or below its minzoom).
+    _idealTileIDs: Array<OverscaledTileID>;
     transform!: Transform;
     used!: boolean;
     usedForTerrain!: boolean;
@@ -96,6 +99,7 @@ class SourceCache extends Evented {
 
         this._coveredTiles = new Set();
         this._shadowCasterTiles = new Set();
+        this._idealTileIDs = [];
         this._state = new SourceFeatureState();
 
         // Sources that use tiled raster data
@@ -733,6 +737,7 @@ class SourceCache extends Evented {
         if (this._source.hasTile) {
             idealTileIDs = idealTileIDs.filter((coord) => this._source.hasTile!(coord));
         }
+        this._idealTileIDs = idealTileIDs;
 
         // Retain is a list of tiles that we shouldn't delete, even if they are not
         // the most ideal tile for the current viewport. This may include tiles like

@@ -428,6 +428,22 @@ export type SelectorPropertySpecification = {
     [_: string]: unknown
 };
 
+/**
+ * @experimental This is experimental and subject to change in future versions.
+ */
+export type ClipLayerFeaturesetTargetSpecification = {
+    /**
+     * @experimental This property is experimental and subject to change in future versions.
+     */
+    "featuresetId": string,
+    /**
+     * @experimental This property is experimental and subject to change in future versions.
+     */
+    "importId"?: string
+};
+
+export type ClipLayerTargetSpecification = string | ClipLayerFeaturesetTargetSpecification;
+
 export type AppearanceSpecification = {
     "condition"?: DataDrivenPropertyValueSpecification<boolean>,
     "name"?: string,
@@ -1564,6 +1580,18 @@ export type ClipLayerSpecification = {
     "layout"?: {
         "clip-layer-types"?: Array<"model" | "symbol"> | ExpressionSpecification,
         "clip-layer-scope"?: Array<string> | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "clip-layer-layers"?: Array<ClipLayerTargetSpecification>,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "clip-layer-mode"?: "exclude" | "intersect" | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "clip-layer-fallback"?: "hide" | "show" | ExpressionSpecification,
         "visibility"?: "visible" | "none" | ExpressionSpecification
     },
     "appearances"?: Array<AppearanceSpecification>,

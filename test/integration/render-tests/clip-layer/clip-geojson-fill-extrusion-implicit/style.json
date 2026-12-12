@@ -1,5 +1,5 @@
 {
-  "description": "A clip layer does not affect fill-extrusions other than buildings: the eraser above covers the east half of the view, yet both GeoJSON extrusions remain.",
+  "description": "A clip layer without clip-layer-layers does not affect fill-extrusions other than buildings: the eraser above covers the east half of the view, yet both GeoJSON extrusions remain.",
   "version": 8,
   "metadata": {
     "test": {
