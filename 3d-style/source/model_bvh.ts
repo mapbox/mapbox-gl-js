@@ -1,20 +1,16 @@
 import {register} from '../../src/util/web_worker_transfer';
 
-type BvhNode = {
-    aabbMin: [number, number, number];
-    aabbMax: [number, number, number];
-    backChild: number;  // 0xFFFF for leaf nodes
-    indexCount: number; // 0 for interior nodes
-    indexOffset: number;
-};
+const LEAF = 0xFFFF;
 
-function aabbOverlap(
-    minA: [number, number, number], maxA: [number, number, number],
-    minB: [number, number, number], maxB: [number, number, number]
+// Overlap test of node i's box (stored at i * 3 in the min/max arrays) against a query box
+function nodeOverlap(
+    nodeMin: Float32Array, nodeMax: Float32Array, i: number,
+    min: [number, number, number], max: [number, number, number]
 ): boolean {
-    return minA[0] <= maxB[0] && maxA[0] >= minB[0] &&
-           minA[1] <= maxB[1] && maxA[1] >= minB[1] &&
-           minA[2] <= maxB[2] && maxA[2] >= minB[2];
+    const o = i * 3;
+    return nodeMin[o]! <= max[0] && nodeMax[o]! >= min[0] &&
+           nodeMin[o + 1]! <= max[1] && nodeMax[o + 1]! >= min[1] &&
+           nodeMin[o + 2]! <= max[2] && nodeMax[o + 2]! >= min[2];
 }
 
 // Triangle-AABB intersection test using SAT (Separating Axis Theorem)
@@ -111,12 +107,80 @@ function triangleAABBIntersect(
     return true;
 }
 
-// Reused across findHighestPoint calls; calls are synchronous so a single shared array is safe.
+// Distance at which a ray enters node i's box (0 if the origin is inside), or -1 if the ray misses the box
+// within maxDistance
+function nodeRayEntry(
+    nodeMin: Float32Array, nodeMax: Float32Array, i: number,
+    origin: ArrayLike<number>, dir: ArrayLike<number>, maxDistance: number
+): number {
+    const o = i * 3;
+    let tMin = 0;
+    let tMax = maxDistance;
+    for (let axis = 0; axis < 3; axis++) {
+        const min = nodeMin[o + axis]!;
+        const max = nodeMax[o + axis]!;
+        const p = origin[axis]!;
+        const d = dir[axis]!;
+        if (Math.abs(d) < 1e-12) {
+            // parallel to this slab
+            if (p < min || p > max) return -1;
+            continue;
+        }
+        let t1 = (min - p) / d;
+        let t2 = (max - p) / d;
+        if (t1 > t2) {
+            const tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+        }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) return -1;
+    }
+    return tMin;
+}
+
+// Möller–Trumbore ray-triangle intersection, for both triangle windings.
+// Returns the distance along the ray, or -1 if the ray misses the triangle or hits it behind the origin.
+function rayTriangleDistance(
+    origin: ArrayLike<number>, dir: ArrayLike<number>,
+    vertices: Float32Array, i0: number, i1: number, i2: number
+): number {
+    const v0x = vertices[i0]!, v0y = vertices[i0 + 1]!, v0z = vertices[i0 + 2]!;
+    const e1x = vertices[i1]! - v0x, e1y = vertices[i1 + 1]! - v0y, e1z = vertices[i1 + 2]! - v0z;
+    const e2x = vertices[i2]! - v0x, e2y = vertices[i2 + 1]! - v0y, e2z = vertices[i2 + 2]! - v0z;
+    const dx = dir[0]!, dy = dir[1]!, dz = dir[2]!;
+
+    const px = dy * e2z - dz * e2y;
+    const py = dz * e2x - dx * e2z;
+    const pz = dx * e2y - dy * e2x;
+    const det = e1x * px + e1y * py + e1z * pz;
+    if (det === 0) return -1; // ray is parallel to the triangle plane
+    const invDet = 1 / det;
+
+    const sx = origin[0]! - v0x, sy = origin[1]! - v0y, sz = origin[2]! - v0z;
+    const u = (sx * px + sy * py + sz * pz) * invDet;
+    if (u < 0 || u > 1) return -1;
+
+    const qx = sy * e1z - sz * e1y;
+    const qy = sz * e1x - sx * e1z;
+    const qz = sx * e1y - sy * e1x;
+    const v = (dx * qx + dy * qy + dz * qz) * invDet;
+    if (v < 0 || u + v > 1) return -1;
+
+    const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+    return t >= 0 ? t : -1;
+}
+
+// Reused across findHighestPoint and raycast calls; calls are synchronous so a single shared array is safe.
 const findHighestPointStack: number[] = [];
 
 export class ModelBVH {
-    _nodes!: BvhNode[];
-    _indices!: Uint32Array;
+    // per node: box min/max as x,y,z, and [backChild (LEAF for leaves), indexCount, indexOffset]
+    _nodeMin!: Float32Array;
+    _nodeMax!: Float32Array;
+    _nodeData!: Uint32Array;
+    _indices!: Uint16Array | Uint32Array;
     _vertices!: Float32Array; // packed x,y,z per vertex
 
     serializeFromGltf(binData: Uint8Array, posMinData: Float32Array, posMaxData: Float32Array, idxData: Uint32Array): void {
@@ -141,31 +205,28 @@ export class ModelBVH {
         binOffset += 2;
         if (nodeCount === 0) return;
 
-        this._nodes = [];
-        let posOffset = 0;
+        // copies, so the BVH doesn't retain the whole glTF buffer
+        this._nodeMin = posMinData.slice(0, nodeCount * 3);
+        this._nodeMax = posMaxData.slice(0, nodeCount * 3);
+        const nodeData = this._nodeData = new Uint32Array(nodeCount * 3);
 
         for (let i = 0; i < nodeCount; i++) {
-            const aabbMin: [number, number, number] = [posMinData[posOffset * 3], posMinData[posOffset * 3 + 1], posMinData[posOffset * 3 + 2]];
-            const aabbMax: [number, number, number] = [posMaxData[posOffset * 3], posMaxData[posOffset * 3 + 1], posMaxData[posOffset * 3 + 2]];
-            posOffset++;
-
             const backChild = dataView.getUint16(binOffset, true);
             binOffset += 2;
+            nodeData[i * 3] = backChild;
 
-            let indexCount = 0;
-            let indexOffset = 0;
-            if (backChild === 0xFFFF) {
-                indexCount = dataView.getUint16(binOffset, true);
+            if (backChild === LEAF) {
+                nodeData[i * 3 + 1] = dataView.getUint16(binOffset, true);
                 binOffset += 2;
-                indexOffset = dataView.getUint32(binOffset, true);
+                nodeData[i * 3 + 2] = dataView.getUint32(binOffset, true);
                 binOffset += 4;
             }
-
-            this._nodes.push({aabbMin, aabbMax, backChild, indexCount, indexOffset});
         }
 
         const numIndices = dataView.getUint32(binOffset, true);
-        this._indices = idxData.slice(0, numIndices);
+        let maxIndex = 0;
+        for (let i = 0; i < numIndices; i++) if (idxData[i]! > maxIndex) maxIndex = idxData[i]!;
+        this._indices = maxIndex < 65536 ? new Uint16Array(idxData.subarray(0, numIndices)) : idxData.slice(0, numIndices);
     }
 
     setVertices(data: Float32Array): void {
@@ -173,47 +234,52 @@ export class ModelBVH {
     }
 
     findHighestPoint(aabbMin: [number, number, number], aabbMax: [number, number, number]): number | null {
-        if (!this._nodes || this._nodes.length === 0) return null;
-        if (!aabbOverlap(this._nodes[0].aabbMin, this._nodes[0].aabbMax, aabbMin, aabbMax)) return null;
+        const nodeData = this._nodeData;
+        const vertices = this._vertices;
+        if (!nodeData || !vertices) return null;
+        const nodeMin = this._nodeMin;
+        const nodeMax = this._nodeMax;
+        if (!nodeOverlap(nodeMin, nodeMax, 0, aabbMin, aabbMax)) return null;
 
+        const indices = this._indices;
         const stack = findHighestPointStack;
         stack.length = 0;
         stack.push(0);
         let highest = -Infinity;
 
         while (stack.length > 0) {
-            const nodeIdx = stack.pop();
-            const node = this._nodes[nodeIdx];
+            const nodeIdx = stack.pop()!;
 
-            if (node.aabbMax[2] <= highest) continue;
+            if (nodeMax[nodeIdx * 3 + 2]! <= highest) continue;
 
-            if (node.backChild === 0xFFFF) {
+            const backIdx = nodeData[nodeIdx * 3]!;
+
+            if (backIdx === LEAF) {
                 // Leaf: test all triangles
-                for (let tri = 0; tri < node.indexCount; tri += 3) {
-                    const i0 = this._indices[node.indexOffset + tri] * 3;
-                    const i1 = this._indices[node.indexOffset + tri + 1] * 3;
-                    const i2 = this._indices[node.indexOffset + tri + 2] * 3;
+                const indexCount = nodeData[nodeIdx * 3 + 1]!;
+                const indexOffset = nodeData[nodeIdx * 3 + 2]!;
+                for (let tri = 0; tri < indexCount; tri += 3) {
+                    const i0 = indices[indexOffset + tri]! * 3;
+                    const i1 = indices[indexOffset + tri + 1]! * 3;
+                    const i2 = indices[indexOffset + tri + 2]! * 3;
                     if (triangleAABBIntersect(
-                        this._vertices[i0], this._vertices[i0 + 1], this._vertices[i0 + 2],
-                        this._vertices[i1], this._vertices[i1 + 1], this._vertices[i1 + 2],
-                        this._vertices[i2], this._vertices[i2 + 1], this._vertices[i2 + 2],
+                        vertices[i0]!, vertices[i0 + 1]!, vertices[i0 + 2]!,
+                        vertices[i1]!, vertices[i1 + 1]!, vertices[i1 + 2]!,
+                        vertices[i2]!, vertices[i2 + 1]!, vertices[i2 + 2]!,
                         aabbMin, aabbMax)) {
-                        highest = Math.max(highest, this._vertices[i0 + 2], this._vertices[i1 + 2], this._vertices[i2 + 2]);
+                        highest = Math.max(highest, vertices[i0 + 2]!, vertices[i1 + 2]!, vertices[i2 + 2]!);
                     }
                 }
                 continue;
             }
 
             const frontIdx = nodeIdx + 1;
-            const backIdx = node.backChild;
-            const frontNode = this._nodes[frontIdx];
-            const backNode = this._nodes[backIdx];
-            const frontOverlap = aabbOverlap(frontNode.aabbMin, frontNode.aabbMax, aabbMin, aabbMax);
-            const backOverlap = aabbOverlap(backNode.aabbMin, backNode.aabbMax, aabbMin, aabbMax);
+            const frontOverlap = nodeOverlap(nodeMin, nodeMax, frontIdx, aabbMin, aabbMax);
+            const backOverlap = nodeOverlap(nodeMin, nodeMax, backIdx, aabbMin, aabbMax);
 
             if (frontOverlap && backOverlap) {
                 // Push lower max Z first so higher max Z is popped (processed) first
-                if (frontNode.aabbMax[2] < backNode.aabbMax[2]) {
+                if (nodeMax[frontIdx * 3 + 2]! < nodeMax[backIdx * 3 + 2]!) {
                     stack.push(frontIdx);
                     stack.push(backIdx);
                 } else {
@@ -228,6 +294,70 @@ export class ModelBVH {
         }
 
         return highest >= 0 ? highest : null;
+    }
+
+    /**
+     * Finds the closest triangle hit along a ray, in the BVH's model space.
+     * Hits behind the origin don't count. Returns null if the BVH or its vertices are missing.
+     * @param origin Start of the ray.
+     * @param dir Direction of the ray. The result is in multiples of its length, so pass it normalized to get a distance.
+     * @param maxDistance Hits at or beyond this distance are ignored.
+     * @returns The distance to the closest hit, or null if there is no hit.
+     */
+    raycast(origin: ArrayLike<number>, dir: ArrayLike<number>, maxDistance: number = Infinity): number | null {
+        const nodeData = this._nodeData;
+        const vertices = this._vertices;
+        if (!nodeData || !vertices) return null;
+        const nodeMin = this._nodeMin;
+        const nodeMax = this._nodeMax;
+        const indices = this._indices;
+
+        const stack = findHighestPointStack;
+        stack.length = 0;
+        stack.push(0);
+        let closest = maxDistance;
+
+        while (stack.length > 0) {
+            const nodeIdx = stack.pop()!;
+            // Re-test on pop, since a hit found in the meantime may make this node too far away
+            if (nodeRayEntry(nodeMin, nodeMax, nodeIdx, origin, dir, closest) < 0) continue;
+
+            const backIdx = nodeData[nodeIdx * 3]!;
+
+            if (backIdx === LEAF) {
+                const indexCount = nodeData[nodeIdx * 3 + 1]!;
+                const indexOffset = nodeData[nodeIdx * 3 + 2]!;
+                for (let tri = 0; tri < indexCount; tri += 3) {
+                    const t = rayTriangleDistance(origin, dir, vertices,
+                        indices[indexOffset + tri]! * 3,
+                        indices[indexOffset + tri + 1]! * 3,
+                        indices[indexOffset + tri + 2]! * 3);
+                    if (t >= 0 && t < closest) closest = t;
+                }
+                continue;
+            }
+
+            const frontIdx = nodeIdx + 1;
+            const frontEntry = nodeRayEntry(nodeMin, nodeMax, frontIdx, origin, dir, closest);
+            const backEntry = nodeRayEntry(nodeMin, nodeMax, backIdx, origin, dir, closest);
+
+            // Push the farther child first, so the nearer one is processed first and can prune the other
+            if (frontEntry >= 0 && backEntry >= 0) {
+                if (frontEntry < backEntry) {
+                    stack.push(backIdx);
+                    stack.push(frontIdx);
+                } else {
+                    stack.push(frontIdx);
+                    stack.push(backIdx);
+                }
+            } else if (frontEntry >= 0) {
+                stack.push(frontIdx);
+            } else if (backEntry >= 0) {
+                stack.push(backIdx);
+            }
+        }
+
+        return closest < maxDistance ? closest : null;
     }
 }
 

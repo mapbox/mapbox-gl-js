@@ -1,0 +1,83 @@
+{
+  "description": "A clip layer with custom in clip-layer-types clips the custom layers below it: the full-screen quad, added below the clip layer, is drawn only in the east half.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {
+          "platform-tag-contains": "native",
+          "reason": "not implemented in gl-native yet - MAPSNAT-4548"
+        }
+      ],
+      "width": 64,
+      "height": 64,
+      "operations": [
+        [
+          "addCustomLayer",
+          "fullscreen-quad",
+          "clip"
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "zoom": 2,
+  "center": [
+    0,
+    0
+  ],
+  "sources": {
+    "west": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -180,
+              -85
+            ],
+            [
+              0,
+              -85
+            ],
+            [
+              0,
+              85
+            ],
+            [
+              -180,
+              85
+            ],
+            [
+              -180,
+              -85
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "clip",
+      "type": "clip",
+      "source": "west",
+      "layout": {
+        "clip-layer-types": [
+          "custom"
+        ]
+      }
+    }
+  ]
+}

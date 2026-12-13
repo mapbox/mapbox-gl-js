@@ -11,7 +11,8 @@ import {OverscaledTileID, CanonicalTileID, UnwrappedTileID} from '../../../src/s
 import Tile from '../../../src/source/tile';
 import Point from '@mapbox/point-geometry';
 import TriangleGridIndex from '../../../src/util/triangle_grid_index';
-import {ReplacementSource} from '../../../3d-style/source/replacement_source';
+import {transformAabbToMerc} from '../../../3d-style/source/replacement_source';
+import {ActiveClip, ClipIndex} from '../../../3d-style/source/clip_index';
 import {LayerTypeMask} from '../../../3d-style/util/conflation';
 import CrossTileSymbolIndex from '../../../src/symbol/cross_tile_symbol_index';
 import FeatureIndex from '../../../src/data/feature_index';
@@ -20,15 +21,15 @@ import {getProjection} from '../../../src/geo/projection/index';
 import vectorStub from '../../fixtures/mbsv5-6-18-23.vector.pbf?arraybuffer';
 import glyphData from '../../fixtures/fontstack-glyphs.json';
 import SegmentVector from '../../../src/data/segment';
-import SymbolBucket from '../../../src/data/bucket/symbol_bucket';
+import SymbolBucket, {generatedSymbolId} from '../../../src/data/bucket/symbol_bucket';
 import SymbolStyleLayer from '../../../src/style/style_layer/symbol_style_layer';
 import featureFilter from '../../../src/style-spec/feature_filter/index';
 import {GlobalPlacement} from '../../../src/placement/global_placement';
-import {SymbolIdRangeAllocator} from '../../../src/placement/symbol_id_range_allocator';
 import {getSymbolPlacementTileProjectionMatrix} from '../../../src/geo/projection/projection_util';
 import EXTENT from '../../../src/style-spec/data/extent';
 import {makeFQID} from '../../../src/util/fqid';
 import {subgroupOrderForLayerPosition} from '../../../src/placement/symbol_placement_parameters';
+import {symbolVariantKey, SymbolVariantOrientation, SymbolVariantVisibility} from '../../../src/placement/types';
 
 import type CollisionIndex from '../../../src/symbol/collision_index';
 import type {BucketPart} from '../../../src/symbol/placement';
@@ -54,13 +55,28 @@ for (const id in glyphData.glyphs) {
     glyphPositonMap[id] = glyphData.glyphs[id].rect;
 }
 
-function bucketSetup(text = 'abcde') {
-    return createSymbolBucket('test', 'Test', text, collisionBoxArray);
+function bucketSetup(text = 'abcde', layout = {}, globalPlacement = true) {
+    const bucket = createSymbolBucket('test', 'Test', text, collisionBoxArray, {globalPlacement, layout});
+    bucket.bucketInstanceId = SymbolBucket.maxBucketInstanceId++;
+    return bucket;
 }
 
+test('SymbolBucket clamps the scale factor to the size scale ranges', () => {
+    const sizeAt = (scaleFactor?: number) => {
+        const bucket = bucketSetup();
+        bucket.populate([{feature}], {iconDependencies: {}, glyphDependencies: {}, scaleFactor});
+        return [bucket.evaluateTextSizeForZoom(0).uSize, bucket.evaluateIconSizeForZoom(0).uSize];
+    };
+
+    expect(sizeAt()).toEqual([16, 1]);
+    expect(sizeAt(1.5)).toEqual([24, 1.5]);
+    expect(sizeAt(0)).toEqual([16 * 0.8, 0.8]);
+    expect(sizeAt(5)).toEqual([32, 2]);
+});
+
 test('SymbolBucket', () => {
-    const bucketA = bucketSetup();
-    const bucketB = bucketSetup();
+    const bucketA = bucketSetup('abcde', {}, false);
+    const bucketB = bucketSetup('abcde', {}, false);
     const projection = getProjection({name: 'mercator'});
     const options = {iconDependencies: {}, glyphDependencies: {}};
     const placement = new Placement(transform, 0, true);
@@ -70,7 +86,7 @@ test('SymbolBucket', () => {
 
     // add feature from bucket A
     bucketA.populate([{feature}], options);
-    const bucketAData = performSymbolLayout(bucketA, stacks, glyphPositions, null, null, null, null, null, null, projection);
+    const bucketAData = performSymbolLayout(bucketA, stacks, glyphPositions, null, null, null, null, null, projection);
 
     postRasterizationSymbolLayout(bucketA, bucketAData, null, null, null, null, projection, null, null, {});
 
@@ -81,7 +97,7 @@ test('SymbolBucket', () => {
 
     // add same feature from bucket B
     bucketB.populate([{feature}], options);
-    const bucketBData = performSymbolLayout(bucketB, stacks, glyphPositions, null, null, null, null, null, null, projection);
+    const bucketBData = performSymbolLayout(bucketB, stacks, glyphPositions, null, null, null, null, null, projection);
 
     postRasterizationSymbolLayout(bucketB, bucketBData, null, null, null, null, projection, null, null, {});
     const tileB = new Tile(tileID, 512, 0, painter);
@@ -116,7 +132,7 @@ test('SymbolBucket#addToPlacement places a real symbol via the new placement pip
     const options = {iconDependencies: {}, glyphDependencies: {}};
 
     bucket.populate([{feature}], options);
-    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, null, projection);
+    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
     postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
 
     const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
@@ -127,10 +143,9 @@ test('SymbolBucket#addToPlacement places a real symbol via the new placement pip
     const invMatrix = projection.createInversionMatrix(placementTransform, tileID.canonical);
     const mercatorCenter: [number, number] = [0, 0];
     const textPixelRatio = 512 / EXTENT;
-    const tile = {tileID, collisionBoxArray, latestFeatureIndex: null};
+    const tile = {tileID, collisionBoxArray, latestFeatureIndex: null, holdingForFade: () => false};
 
     const globalPlacement = new GlobalPlacement();
-    const idRangeAllocator = new SymbolIdRangeAllocator();
     const showSymbolVariantSpy = vi.spyOn(bucket, 'showSymbolVariant');
     const FADE_SETTLED_HIDDEN = 2;
     const FADE_ANIMATING_VISIBLE = 1;
@@ -138,7 +153,7 @@ test('SymbolBucket#addToPlacement places a real symbol via the new placement pip
 
     globalPlacement.startPlacement(0, 100, 100);
     globalPlacement.startSymbolSourceProcessing(bucket);
-    bucket.addToPlacement(globalPlacement, idRangeAllocator, 1, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
 
     // addToPlacement seeds the (until now empty) fade buffer with one settled-hidden entry per glyph
     // vertex, since new placement never runs Placement#updateBucketOpacities to build it from scratch.
@@ -149,7 +164,7 @@ test('SymbolBucket#addToPlacement places a real symbol via the new placement pip
     }
 
     globalPlacement.finishSourceProcessing();
-    globalPlacement.finishPlacementRun();
+    globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
 
     // The fixture's single point feature has no colliding neighbor, so it should place successfully
     // (was invisible -> now visible), proving id allocation, size evaluation, anchor projection and
@@ -162,16 +177,16 @@ test('SymbolBucket#addToPlacement places a real symbol via the new placement pip
         expect(bucket.text.fadeVertexArray.int32[i * 2 + 1]).toEqual(FADE_ANIMATING_VISIBLE);
     }
     // Recorded so the next run feeds this instance's priority back as VARIANT_VISIBLE.
-    expect(bucket.placementVariantVisible).toEqual([true]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([1]);
 
     // A second run with the same (still non-colliding) symbol should keep it visible without a
     // redundant showSymbolVariant call, since there is no visibility transition.
     showSymbolVariantSpy.mockClear();
     globalPlacement.startPlacement(1, 100, 100);
     globalPlacement.startSymbolSourceProcessing(bucket);
-    bucket.addToPlacement(globalPlacement, idRangeAllocator, 1, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
     globalPlacement.finishSourceProcessing();
-    globalPlacement.finishPlacementRun();
+    globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
 
     expect(showSymbolVariantSpy).not.toHaveBeenCalled();
     for (let i = 0; i < bucket.text.fadeVertexArray.length; i++) {
@@ -182,7 +197,7 @@ test('SymbolBucket#addToPlacement places a real symbol via the new placement pip
     // per-instance visibility record clears, so a stale "visible" doesn't outrank on-screen symbols.
     bucket.resetPlacementVisibility();
 
-    expect(bucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([0]);
     for (let i = 0; i < bucket.text.opacityVertexArray.length; i++) {
         expect(bucket.text.opacityVertexArray.uint32[i]).toEqual(0);
     }
@@ -193,7 +208,7 @@ test('SymbolBucket#defaultPlacedTextSymbolIndex returns -1 for an icon-only inst
 
     // hasTextData() is bucket-wide: this bucket has real text elsewhere, but this particular
     // instance placed none of the four text variants (e.g. its text-field evaluated to empty) --
-    // the only signal available to _writeFadeState before it indexes into text.placedSymbolArray.
+    // the only signal available to _updateFadeState before it indexes into text.placedSymbolArray.
     const iconOnlyInstance = {
         rightJustifiedTextSymbolIndex: -1,
         centerJustifiedTextSymbolIndex: -1,
@@ -201,21 +216,34 @@ test('SymbolBucket#defaultPlacedTextSymbolIndex returns -1 for an icon-only inst
         verticalPlacedTextSymbolIndex: -1
     };
 
-    // boxIndex is the instance's raw position in symbolInstances, which has no meaning in
-    // bucket.text.placedSymbolArray's index space (one entry per instance that placed text, not
-    // per instance overall) and can be >= placedSymbolArray.length for a bucket with any icon-only
-    // instances -- exactly the case that crashed _writeFadeState's `.get()` call.
-    expect(bucket.defaultPlacedTextSymbolIndex(iconOnlyInstance, 5)).toEqual(-1);
+    expect(bucket.defaultPlacedTextSymbolIndex(iconOnlyInstance)).toEqual(-1);
+});
+
+test('SymbolBucket#updateZOffset does not throw for a symbol with no vertices', () => {
+    const bucket = bucketSetup();
+    bucket.createArrays();
+    bucket.symbolInstances = {
+        length: 1,
+        get: () => ({
+            zOffset: 2,
+            numHorizontalGlyphVertices: 0,
+            numVerticalGlyphVertices: 0,
+            numIconVertices: 0,
+            numVerticalIconVertices: 0,
+            placedIconSymbolIndex: -1,
+            verticalPlacedIconSymbolIndex: -1
+        })
+    };
+    bucket.zOffsetBuffersNeedUpload = true;
+
+    expect(() => bucket.updateZOffset()).not.toThrow();
 });
 
 const PLACE_LABEL_SOURCE_LAYER_INDEX = 3;
 const PLACE_LABEL_FEATURE_INDEX = 10;
 
-// Builds a mock FootprintSource whose single footprint is a rectangle covering the whole tile,
-// mirroring the createFootprint/createMockSource helpers in replacement_source.test.ts. `order`
-// must be less than ReplacementOrderLandmark (and >= the checked styleLayerOrder) for
-// skipClipping to not skip it.
-function createFullTileFootprintSource(tileId: UnwrappedTileID, order: number) {
+// Clipping state with a single clip whose polygon covers the whole tile
+function createFullTileClipping(tileId: UnwrappedTileID) {
     const min = new Point(0, 0);
     const max = new Point(EXTENT, EXTENT);
     const vertices = [
@@ -226,15 +254,16 @@ function createFullTileFootprintSource(tileId: UnwrappedTileID, order: number) {
     ];
     const indices = [0, 1, 2, 2, 3, 0];
     const grid = new TriangleGridIndex(vertices, indices, 6);
-    const footprint = {vertices, indices, grid, min, max};
+    const footprint = {vertices: new Float64Array(vertices.flatMap(p => [p.x, p.y])), indices, grid, min, max};
 
-    return {
-        getSourceId: () => 'test-clip-source',
-        getFootprints: () => [{footprint, id: tileId}],
-        getOrder: () => order,
-        getClipMask: () => LayerTypeMask.Symbol,
-        getClipScope: () => []
-    };
+    const clip = new ActiveClip({layer: {fqid: 'clip'}, sources: [], clipMask: LayerTypeMask.Symbol, clipScope: [], targets: null, mode: 'exclude', fallback: 'show'}, 0);
+    const bounds = transformAabbToMerc(min, max, tileId);
+    clip.regions = [{min: bounds.min, max: bounds.max, footprint, tileId}];
+    clip.min = bounds.min;
+    clip.max = bounds.max;
+    clip.version = 1;
+
+    return {clipIndex: new ClipIndex(), clips: [clip]};
 }
 
 test('SymbolBucket#addToPlacement wraps a fade reference time past the 32-bit range', () => {
@@ -243,7 +272,7 @@ test('SymbolBucket#addToPlacement wraps a fade reference time past the 32-bit ra
     const options = {iconDependencies: {}, glyphDependencies: {}};
 
     bucket.populate([{feature}], options);
-    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, null, projection);
+    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
     postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
 
     const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
@@ -254,10 +283,9 @@ test('SymbolBucket#addToPlacement wraps a fade reference time past the 32-bit ra
     const invMatrix = projection.createInversionMatrix(placementTransform, tileID.canonical);
     const mercatorCenter: [number, number] = [0, 0];
     const textPixelRatio = 512 / EXTENT;
-    const tile = {tileID, collisionBoxArray, latestFeatureIndex: null};
+    const tile = {tileID, collisionBoxArray, latestFeatureIndex: null, holdingForFade: () => false};
 
     const globalPlacement = new GlobalPlacement();
-    const idRangeAllocator = new SymbolIdRangeAllocator();
 
     const epochNow = 1757500000123;
     const wrapped = epochNow | 0;
@@ -265,24 +293,24 @@ test('SymbolBucket#addToPlacement wraps a fade reference time past the 32-bit ra
 
     globalPlacement.startPlacement(epochNow, 100, 100);
     globalPlacement.startSymbolSourceProcessing(bucket);
-    bucket.addToPlacement(globalPlacement, idRangeAllocator, 1, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
     globalPlacement.finishSourceProcessing();
-    globalPlacement.finishPlacementRun();
+    globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
 
     for (let i = 0; i < bucket.text.fadeVertexArray.length; i++) {
         expect(bucket.text.fadeVertexArray.int32[i * 2]).toEqual(wrapped);
     }
     // The CPU keeps the unwrapped value, so its own fade math never has to undo the wrap.
-    expect(bucket.placementFadeRefTime[0]).toEqual(epochNow);
+    expect(bucket.text.fade.refTime[0]).toEqual(epochNow);
 });
 
-test('SymbolBucket#addToPlacement hides a symbol clipped by a 3D-object/clip-layer footprint', () => {
+test('SymbolBucket#addToPlacement hides a symbol clipped by a clip layer polygon', () => {
     const bucket = bucketSetup();
     const projection = getProjection({name: 'mercator'});
     const options = {iconDependencies: {}, glyphDependencies: {}};
 
     bucket.populate([{feature}], options);
-    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, null, projection);
+    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
     postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
 
     const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
@@ -293,28 +321,102 @@ test('SymbolBucket#addToPlacement hides a symbol clipped by a 3D-object/clip-lay
     const invMatrix = projection.createInversionMatrix(placementTransform, tileID.canonical);
     const mercatorCenter: [number, number] = [0, 0];
     const textPixelRatio = 512 / EXTENT;
-    const tile = {tileID, collisionBoxArray, latestFeatureIndex: null};
+    const tile = {tileID, collisionBoxArray, latestFeatureIndex: null, holdingForFade: () => false};
 
-    const replacementSource = new ReplacementSource();
-    replacementSource._setSources([createFullTileFootprintSource(new UnwrappedTileID(0, new CanonicalTileID(0, 0, 0)), 5)]);
+    const clipping = createFullTileClipping(new UnwrappedTileID(0, new CanonicalTileID(0, 0, 0)));
 
     const globalPlacement = new GlobalPlacement();
-    const idRangeAllocator = new SymbolIdRangeAllocator();
     const showSymbolVariantSpy = vi.spyOn(bucket, 'showSymbolVariant');
 
     globalPlacement.startPlacement(0, 100, 100);
     globalPlacement.startSymbolSourceProcessing(bucket);
-    bucket.addToPlacement(globalPlacement, idRangeAllocator, 1, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, {}, replacementSource, INSTANT_FADE_DURATION);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, {}, clipping, INSTANT_FADE_DURATION);
     globalPlacement.finishSourceProcessing();
-    globalPlacement.finishPlacementRun();
+    globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
 
     // The symbol's anchor falls inside the clip footprint, so no geometry was fed for it: it never
     // gets a chance to place, unlike the equivalent unclipped run in the previous test.
     expect(showSymbolVariantSpy).not.toHaveBeenCalled();
-    expect(bucket.placementVariantVisible).toEqual([false]);
+    expect(Array.from(bucket.text.fade.visible)).toEqual([0]);
     for (let i = 0; i < bucket.text.opacityVertexArray.length; i++) {
         expect(bucket.text.opacityVertexArray.uint32[i]).toEqual(0);
     }
+});
+
+function setUpForChildCoverageTest() {
+    const bucket = bucketSetup();
+    const projection = getProjection({name: 'mercator'});
+    const options = {iconDependencies: {}, glyphDependencies: {}};
+
+    bucket.populate([{feature}], options);
+    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
+    postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
+
+    const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
+    const placementTransform = new Transform();
+    placementTransform.resize(100, 100);
+
+    const posMatrix = getSymbolPlacementTileProjectionMatrix(tileID, projection, placementTransform, 'mercator');
+    const invMatrix = projection.createInversionMatrix(placementTransform, tileID.canonical);
+    const mercatorCenter: [number, number] = [0, 0];
+    const textPixelRatio = 512 / EXTENT;
+    const tile = {tileID, collisionBoxArray, latestFeatureIndex: null, holdingForFade: () => false};
+
+    return {bucket, tile, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio};
+}
+
+test('SymbolBucket#addToPlacement hides a symbol owned by a rendered child tile', () => {
+    const {bucket, tile, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio} = setUpForChildCoverageTest();
+    bucket.ensurePlacementState();
+    bucket.nonOwnedSymbols[0] = 1;
+
+    const globalPlacement = new GlobalPlacement();
+    const showSymbolVariantSpy = vi.spyOn(bucket, 'showSymbolVariant');
+
+    globalPlacement.startPlacement(0, 100, 100);
+    globalPlacement.startSymbolSourceProcessing(bucket);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
+    globalPlacement.finishSourceProcessing();
+    globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
+
+    // The symbol is owned by a child tile, so no geometry was fed for it: it never gets a chance to
+    // place, unlike the equivalent unshadowed run in the "places a real symbol" test above.
+    expect(showSymbolVariantSpy).not.toHaveBeenCalled();
+    expect(Array.from(bucket.text.fade.visible)).toEqual([0]);
+});
+
+test('SymbolBucket#addToPlacement hides the symbols of a tile held for fading', () => {
+    const {bucket, tile, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio} = setUpForChildCoverageTest();
+    tile.holdingForFade = () => true;
+
+    const globalPlacement = new GlobalPlacement();
+    const showSymbolVariantSpy = vi.spyOn(bucket, 'showSymbolVariant');
+
+    globalPlacement.startPlacement(0, 100, 100);
+    globalPlacement.startSymbolSourceProcessing(bucket);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
+    globalPlacement.finishSourceProcessing();
+    globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
+
+    expect(showSymbolVariantSpy).not.toHaveBeenCalled();
+    expect(Array.from(bucket.text.fade.visible)).toEqual([0]);
+});
+
+test('SymbolBucket#addToPlacement still places a symbol not owned by a rendered child tile', () => {
+    const {bucket, tile, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio} = setUpForChildCoverageTest();
+    bucket.ensurePlacementState();
+
+    const globalPlacement = new GlobalPlacement();
+    const showSymbolVariantSpy = vi.spyOn(bucket, 'showSymbolVariant');
+
+    globalPlacement.startPlacement(0, 100, 100);
+    globalPlacement.startSymbolSourceProcessing(bucket);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, INSTANT_FADE_DURATION);
+    globalPlacement.finishSourceProcessing();
+    globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
+
+    expect(showSymbolVariantSpy).toHaveBeenCalledOnce();
+    expect(Array.from(bucket.text.fade.visible)).toEqual([1]);
 });
 
 function bucketSetupWithPlacementProps(placementPriority?: number, placementGroup?: string): SymbolBucket {
@@ -329,14 +431,17 @@ function bucketSetupWithPlacementProps(placementPriority?: number, placementGrou
         filter: featureFilter()
     }, 'scope');
     layer.recalculate({zoom: 0});
-    return new SymbolBucket({
+    const bucket = new SymbolBucket({
         overscaling: 1,
         zoom: 0,
         collisionBoxArray,
         layers: [layer],
         sourceLayerIndex: PLACE_LABEL_SOURCE_LAYER_INDEX,
-        projection: {name: 'mercator'}
+        projection: {name: 'mercator'},
+        globalPlacement: true
     });
+    bucket.bucketInstanceId = SymbolBucket.maxBucketInstanceId++;
+    return bucket;
 }
 
 function fixtureFeatureIndex(tileID: OverscaledTileID, promoteId?: string): FeatureIndex {
@@ -350,7 +455,7 @@ function placeAndCapturePriority(bucket: SymbolBucket, groupOrders: Map<string, 
     const projection = getProjection({name: 'mercator'});
     const options = {iconDependencies: {}, glyphDependencies: {}};
     bucket.populate([{feature, index: PLACE_LABEL_FEATURE_INDEX, sourceLayerIndex: PLACE_LABEL_SOURCE_LAYER_INDEX}], options);
-    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, null, projection);
+    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
     postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
 
     const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
@@ -360,17 +465,16 @@ function placeAndCapturePriority(bucket: SymbolBucket, groupOrders: Map<string, 
     const invMatrix = projection.createInversionMatrix(placementTransform, tileID.canonical);
     const mercatorCenter: [number, number] = [0, 0];
     const textPixelRatio = 512 / EXTENT;
-    const tile = {tileID, collisionBoxArray, latestFeatureIndex: withFeatureIndex ? fixtureFeatureIndex(tileID, promoteId) : null};
+    const tile = {tileID, collisionBoxArray, latestFeatureIndex: withFeatureIndex ? fixtureFeatureIndex(tileID, promoteId) : null, holdingForFade: () => false};
 
     const globalPlacement = new GlobalPlacement();
-    const idRangeAllocator = new SymbolIdRangeAllocator();
     const startVariantSpy = vi.spyOn(globalPlacement, 'startSymbolVariantProcessing');
 
     globalPlacement.startPlacement(0, 100, 100);
     globalPlacement.startSymbolSourceProcessing(bucket);
-    bucket.addToPlacement(globalPlacement, idRangeAllocator, 1, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, groupOrders, styleLayerOrder, featureStates, null, INSTANT_FADE_DURATION);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, groupOrders, styleLayerOrder, featureStates, null, INSTANT_FADE_DURATION);
     globalPlacement.finishSourceProcessing();
-    globalPlacement.finishPlacementRun();
+    globalPlacement.finishPlacementRun(INSTANT_FADE_DURATION);
 
     expect(startVariantSpy).toHaveBeenCalledOnce();
     return startVariantSpy.mock.calls[0][1];
@@ -496,11 +600,386 @@ test('SymbolBucket#resetPlacementVisibility is a no-op before the bucket has eve
     const projection = getProjection({name: 'mercator'});
 
     bucket.populate([{feature}], options);
-    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, null, projection);
+    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
     postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
 
     expect(() => bucket.resetPlacementVisibility()).not.toThrow();
     expect(bucket.text.opacityVertexArray.length).toEqual(0);
+});
+
+function laidOutBucket(layout = {}, globalPlacement = true): SymbolBucket {
+    const bucket = bucketSetup('abcde', layout, globalPlacement);
+    const projection = getProjection({name: 'mercator'});
+    bucket.populate([{feature}], {iconDependencies: {}, glyphDependencies: {}});
+    const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
+    postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
+    return bucket;
+}
+
+test('SymbolBucket keys a symbol variant by its text anchor', () => {
+    expect(laidOutBucket().symbolVariantKeys[0]).toEqual(symbolVariantKey('center', SymbolVariantOrientation.HORIZONTAL));
+    expect(laidOutBucket({'text-anchor': 'top'}).symbolVariantKeys[0]).toEqual(symbolVariantKey('top', SymbolVariantOrientation.HORIZONTAL));
+});
+
+test('SymbolBucket lays out no symbol variants for legacy placement', () => {
+    expect(laidOutBucket({'text-variable-anchor': ['left', 'right']}, false).symbolVariantKeys).toBe(null);
+});
+
+test('SymbolBucket lays out a single symbol variant without text-variable-anchor', () => {
+    const bucket = laidOutBucket();
+
+    expect(bucket.symbolVariantKeys.length).toEqual(1);
+    expect(Array.from(bucket.symbolVariantStart)).toEqual([0, 1]);
+});
+
+test('SymbolBucket lays out the vertices of text parts by absolute index across segments', () => {
+    const originalMax = SegmentVector.MAX_VERTEX_ARRAY_LENGTH;
+    // One symbol of 5 glyphs (20 vertices) per segment
+    SegmentVector.MAX_VERTEX_ARRAY_LENGTH = 20;
+    try {
+        const bucket = bucketSetup();
+        const projection = getProjection({name: 'mercator'});
+        bucket.populate([{feature}, {feature}, {feature}], {iconDependencies: {}, glyphDependencies: {}});
+        const bucketData = performSymbolLayout(bucket, stacks, glyphPositions, null, null, null, null, null, projection);
+        postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
+
+        expect(bucket.text.segments.get().map(s => s.vertexOffset)).toEqual([0, 20, 40]);
+        expect(Array.from(bucket.text.partVertexStart)).toEqual([0, 20, 40]);
+    } finally {
+        SegmentVector.MAX_VERTEX_ARRAY_LENGTH = originalMax;
+    }
+});
+
+test('SymbolBucket lays out a single symbol variant without text for text-variable-anchor', () => {
+    const bucket = laidOutBucket({'text-variable-anchor': ['left', 'right']});
+
+    expect(bucket.symbolVariantKeys.length).toEqual(1);
+    expect(bucket.text.variantPartIndex[0]).toEqual(-1);
+});
+
+test('SymbolBucket#takePlacementStateFrom continues the source symbol\'s fade', () => {
+    const FADE_ANIMATING_VISIBLE = 1;
+    const source = laidOutBucket();
+    source.ensurePlacementState();
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    const target = laidOutBucket();
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect(Array.from(target.text.fade.visible)).toEqual([1]);
+    expect(target.text.fade.refTime[0]).toEqual(42);
+    expect(target.hasActiveFade()).toBe(true);
+    expect(target.text.fadeVertexArray.length).toEqual(target.text.layoutVertexArray.length);
+    for (let i = 0; i < target.text.fadeVertexArray.length; i++) {
+        expect(target.text.fadeVertexArray.int32[i * 2]).toEqual(42);
+        expect(target.text.fadeVertexArray.int32[i * 2 + 1]).toEqual(FADE_ANIMATING_VISIBLE);
+    }
+});
+
+test('SymbolBucket#takePlacementStateFrom hides the source copy at once', () => {
+    const source = laidOutBucket();
+    source.ensurePlacementState();
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    laidOutBucket().takePlacementStateFrom(source, 0, 0);
+
+    expect(Array.from(source.text.fade.visible)).toEqual([0]);
+    expect(source.hasActiveFade()).toBe(false);
+});
+
+test('SymbolBucket#takePlacementStateFrom of a hidden, settled source leaves the target as is', () => {
+    const source = laidOutBucket();
+    source.ensurePlacementState();
+
+    const target = laidOutBucket();
+    target.ensurePlacementState();
+    target.showSymbolVariant({symbolId: generatedSymbolId(target.bucketInstanceId, 0), variantIdx: 0}, 7, INSTANT_FADE_DURATION);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(false);
+
+    expect(Array.from(target.text.fade.visible)).toEqual([1]);
+    expect(target.text.fade.refTime[0]).toEqual(7);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves only the symbol visibility when no variant key matches', () => {
+    const source = laidOutBucket();
+    source.ensurePlacementState();
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    // The target's only variant has another anchor, so another key, than the source's
+    const target = laidOutBucket({'text-anchor': 'top'});
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.symbolVisible[0], target.variantVisible[0], target.text.fade.visible[0]]).toEqual([1, 0, 0]);
+    expect([source.symbolVisible[0], source.variantVisible[0], source.text.fade.visible[0]]).toEqual([0, 0, 0]);
+});
+
+test('SymbolBucket#takePlacementStateFrom of a hidden source with no variant key matching leaves both symbols as is', () => {
+    const source = laidOutBucket();
+    source.ensurePlacementState();
+    const symbolId = generatedSymbolId(source.bucketInstanceId, 0);
+    source.showSymbolVariant({symbolId, variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+    source.hideSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+
+    const target = laidOutBucket({'text-anchor': 'top'});
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(false);
+
+    // The target got no placement state, the source keeps fading out
+    expect(Array.from(target.variantVisible)).toEqual([]);
+    expect([source.text.fade.visible[0], source.text.fade.refTime[0], source.text.fade.running[0]]).toEqual([0, 1000, 1]);
+});
+
+// Replaces the variants of a laid out single-symbol bucket with one variant per given text part,
+// of the given increasing keys (0, 1, ... by default). Each placed text of the bucket becomes the
+// text part of the same index. The text and icon parts of a variant share the same fade logic, so
+// icon parts, if given, have no vertices.
+function withTextVariants(bucket: SymbolBucket, textParts: Array<number>, keys: Array<number> = textParts.map((_, i) => i), iconParts: Array<number> = textParts.map(() => -1)): SymbolBucket {
+    const placedTexts = bucket.text.placedSymbolArray;
+    bucket.symbolVariantKeys = new Uint8Array(keys);
+    bucket.text.variantPartIndex = new Int32Array(textParts);
+    bucket.text.partVertexStart = new Uint32Array(placedTexts.length);
+    bucket.text.partVertexCount = new Uint32Array(placedTexts.length);
+    for (let i = 0; i < placedTexts.length; i++) {
+        bucket.text.partVertexStart[i] = placedTexts.get(i).vertexStartIndex;
+        bucket.text.partVertexCount[i] = placedTexts.get(i).numGlyphs * 4;
+    }
+    bucket.icon.variantPartIndex = new Int32Array(iconParts);
+    const iconPartCount = Math.max(-1, ...iconParts) + 1;
+    bucket.icon.partVertexStart = new Uint32Array(iconPartCount);
+    bucket.icon.partVertexCount = new Uint32Array(iconPartCount);
+    bucket.symbolVariantStart = new Uint32Array([0, textParts.length]);
+    bucket.ensurePlacementState();
+    return bucket;
+}
+
+// Placement hides the visible variant of a symbol before it shows another one
+function showThenSwitchVariant(bucket: SymbolBucket) {
+    const symbolId = generatedSymbolId(bucket.bucketInstanceId, 0);
+    bucket.showSymbolVariant({symbolId, variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+    bucket.hideSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+    bucket.showSymbolVariant({symbolId, variantIdx: 1}, 1000, 300);
+}
+
+test('SymbolBucket switches the visible variant', () => {
+    const bucket = withTextVariants(laidOutBucket(), [0, 0]);
+    showThenSwitchVariant(bucket);
+
+    expect([bucket.variantVisible[0], bucket.variantVisible[1]]).toEqual([0, 1]);
+});
+
+test('SymbolBucket keeps a part shared by the variants placement switches between fully visible', () => {
+    const bucket = withTextVariants(laidOutBucket(), [0, 0]);
+    showThenSwitchVariant(bucket);
+
+    // A fade-in referenced a full fade duration back is fully visible at once
+    expect(bucket.text.fade.visible[0]).toEqual(1);
+    expect(bucket.text.fade.refTime[0]).toEqual(1000 - 300);
+});
+
+test('SymbolBucket fades out the part of the old variant and in the part of the new one', () => {
+    // A multi-line label is laid out once per justification
+    const bucket = laidOutBucket({'text-variable-anchor': ['left', 'right'], 'text-field': 'abc\nde', 'text-justify': 'auto'});
+    expect(bucket.text.placedSymbolArray.length).toBeGreaterThanOrEqual(2);
+    withTextVariants(bucket, [0, 1]);
+    showThenSwitchVariant(bucket);
+
+    expect([bucket.text.fade.visible[0], bucket.text.fade.refTime[0]]).toEqual([0, 1000]);
+    expect([bucket.text.fade.visible[1], bucket.text.fade.refTime[1]]).toEqual([1, 1000]);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves a part shared by matched variants once', () => {
+    const source = withTextVariants(laidOutBucket(), [0, 0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(laidOutBucket(), [0, 0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([1, 0]);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([1, 42]);
+    expect([source.variantVisible[0], source.text.fade.visible[0]]).toEqual([0, 0]);
+    expect(source.hasActiveFade()).toBe(false);
+});
+
+test('SymbolBucket#takePlacementStateFrom matches variants by key, skipping the ones the source lacks', () => {
+    const source = withTextVariants(laidOutBucket(), [0, 0], [0, 2]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 1}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(laidOutBucket(), [0, 0], [1, 2]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([0, 1]);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([1, 42]);
+});
+
+// A bucket of a single symbol with two placed texts, as a multi-line label is laid out once per justification
+function twoTextBucket(): SymbolBucket {
+    const bucket = laidOutBucket({'text-variable-anchor': ['left', 'right'], 'text-field': 'abc\nde', 'text-justify': 'auto'});
+    expect(bucket.text.placedSymbolArray.length).toBeGreaterThanOrEqual(2);
+    return bucket;
+}
+
+test('SymbolBucket#takePlacementStateFrom moves the fade-out of a shared part to the variant that showed it last', () => {
+    const source = withTextVariants(twoTextBucket(), [0, 0]);
+    showThenSwitchVariant(source);
+    source.hideSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 1}, 1100, 300);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.text.fade.visible[0], target.text.fade.running[0]]).toEqual([0, 0]);
+    expect([target.text.fade.visible[1], target.text.fade.refTime[1], target.text.fade.running[1]]).toEqual([0, 1100, 1]);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves a shared visible part to the visible variant only', () => {
+    const source = withTextVariants(twoTextBucket(), [0, 0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 1}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([0, 1]);
+    expect([target.text.fade.visible[0], target.text.fade.running[0]]).toEqual([0, 0]);
+    expect([target.text.fade.visible[1], target.text.fade.refTime[1]]).toEqual([1, 42]);
+});
+
+test('SymbolBucket#takePlacementStateFrom gives a part shared in the target the state of the visible variant', () => {
+    const source = withTextVariants(twoTextBucket(), [0, 1]);
+    showThenSwitchVariant(source);
+
+    const target = withTextVariants(twoTextBucket(), [0, 0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([0, 1]);
+    expect(target.text.fade.visible[0]).toEqual(1);
+    expect(target.text.fade.runningCount).toEqual(1);
+    expect(source.hasActiveFade()).toBe(false);
+});
+
+test('SymbolBucket#takePlacementStateFrom fades in a part of the visible variant the source copy lacks', () => {
+    const source = withTextVariants(laidOutBucket(), [-1]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(laidOutBucket(), [0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    // The variant has no other part to fade in along with, so it shows at once
+    expect(target.variantVisible[0]).toEqual(1);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0], target.text.fade.running[0]]).toEqual([1, 0, 1]);
+    expect(target.text.fade.runningCount).toEqual(1);
+});
+
+test('SymbolBucket#takePlacementStateFrom fades in a part the source copy lacks along with the variant\'s other part', () => {
+    const source = withTextVariants(laidOutBucket(), [-1], [0], [0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, 300);
+
+    const target = withTextVariants(laidOutBucket(), [0], [0], [0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.icon.fade.visible[0], target.icon.fade.refTime[0]]).toEqual([1, 42]);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([1, 42]);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves the fade-out of a shared part to the variant that showed it last at the same time', () => {
+    // Variants shown in the same placement run, as with a mocked clock
+    const source = withTextVariants(twoTextBucket(), [0, 0]);
+    const symbolId = generatedSymbolId(source.bucketInstanceId, 0);
+    source.showSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+    source.hideSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+    source.showSymbolVariant({symbolId, variantIdx: 1}, 1000, 300);
+    source.hideSymbolVariant({symbolId, variantIdx: 1}, 1000, 300);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    // Variant 1 showed the part last, and its part here is 1
+    expect([target.text.fade.visible[0], target.text.fade.running[0]]).toEqual([0, 0]);
+    expect([target.text.fade.visible[1], target.text.fade.running[1]]).toEqual([0, 1]);
+});
+
+test('SymbolBucket keeps the symbol visible while one of its variants is', () => {
+    const bucket = withTextVariants(laidOutBucket(), [0, 0]);
+    showThenSwitchVariant(bucket);
+    expect(bucket.symbolVisible[0]).toEqual(1);
+
+    bucket.hideSymbolVariant({symbolId: generatedSymbolId(bucket.bucketInstanceId, 0), variantIdx: 1}, 1100, 300);
+    expect(bucket.symbolVisible[0]).toEqual(0);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves the fade of an icon shared by all variants when no variant key matches', () => {
+    const source = withTextVariants(laidOutBucket(), [0], [0], [0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+
+    const target = withTextVariants(laidOutBucket(), [0], [1], [0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.icon.fade.visible[0], target.icon.fade.refTime[0]]).toEqual([1, 42]);
+    expect([target.symbolVisible[0], target.variantVisible[0], target.text.fade.visible[0]]).toEqual([1, 0, 0]);
+    expect([source.symbolVisible[0], source.icon.fade.visible[0]]).toEqual([0, 0]);
+});
+
+test('SymbolBucket#takePlacementStateFrom moves the fade of a shared icon when the visible variant has no match', () => {
+    // Variant 1 is visible, variant 0 fades out its text
+    const source = withTextVariants(twoTextBucket(), [0, 1], [0, 1], [0, 0]);
+    showThenSwitchVariant(source);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1], [0, 2], [0, 0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.variantVisible[0], target.variantVisible[1]]).toEqual([0, 0]);
+    expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([0, 1000]);
+    expect([target.icon.fade.visible[0], target.icon.fade.refTime[0]]).toEqual([1, 1000 - 300]);
+    expect(target.symbolVisible[0]).toEqual(1);
+});
+
+test('SymbolBucket#takePlacementStateFrom leaves both symbols as is when no variant key matches and the icon depends on the variant', () => {
+    // Variant 0 fades out its text and icon
+    const source = withTextVariants(twoTextBucket(), [0, 1], [0, 1], [0, 1]);
+    const symbolId = generatedSymbolId(source.bucketInstanceId, 0);
+    source.showSymbolVariant({symbolId, variantIdx: 0}, 42, INSTANT_FADE_DURATION);
+    source.hideSymbolVariant({symbolId, variantIdx: 0}, 1000, 300);
+
+    const target = withTextVariants(twoTextBucket(), [0, 1], [2, 3], [0, 1]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(false);
+
+    expect([target.icon.fade.visible[0], target.icon.fade.running[0]]).toEqual([0, 0]);
+    expect([source.icon.fade.visible[0], source.icon.fade.refTime[0], source.icon.fade.running[0]]).toEqual([0, 1000, 1]);
+});
+
+// Runs placement of the bucket's single symbol at `timestamp`, as a copy visible with none of its
+// variants, which shows a text it took from another copy. Returns the priority it fed placement.
+function placeVisibleSymbolWithoutVisibleVariant(holdingForFade: boolean) {
+    const {bucket, tile, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio} = setUpForChildCoverageTest();
+    tile.holdingForFade = () => holdingForFade;
+    bucket.ensurePlacementState();
+    bucket.symbolVisible[0] = 1;
+    bucket.text.fade.visible[0] = 1;
+
+    const globalPlacement = new GlobalPlacement();
+    const startVariantSpy = vi.spyOn(globalPlacement, 'startSymbolVariantProcessing');
+    globalPlacement.startPlacement(1000, 100, 100);
+    globalPlacement.startSymbolSourceProcessing(bucket);
+    bucket.addToPlacement(globalPlacement, posMatrix, invMatrix, mercatorCenter, placementTransform, textPixelRatio, tile, null, new Map(), 0, null, null, 300);
+    globalPlacement.finishSourceProcessing();
+    globalPlacement.finishPlacementRun(300);
+
+    return {bucket, priority: startVariantSpy.mock.calls[0][1]};
+}
+
+test('SymbolBucket#addToPlacement feeds a symbol visible with none of its variants as visible', () => {
+    const {priority} = placeVisibleSymbolWithoutVisibleVariant(true);
+    expect(priority.symbolVariantVisibility).toEqual(SymbolVariantVisibility.SYMBOL_VISIBLE_VARIANT_INVISIBLE);
+});
+
+test('SymbolBucket#addToPlacement fades out a symbol visible with none of its variants if placement shows none', () => {
+    const {bucket} = placeVisibleSymbolWithoutVisibleVariant(true);
+    expect(bucket.symbolVisible[0]).toEqual(0);
+    expect([bucket.text.fade.visible[0], bucket.text.fade.refTime[0], bucket.text.fade.running[0]]).toEqual([0, 1000, 1]);
+});
+
+test('SymbolBucket#addToPlacement keeps a symbol visible with none of its variants fully visible if placement shows one', () => {
+    const {bucket} = placeVisibleSymbolWithoutVisibleVariant(false);
+    expect([bucket.symbolVisible[0], bucket.variantVisible[0]]).toEqual([1, 1]);
+    // A fade-in referenced a full fade duration back is fully visible at once
+    expect([bucket.text.fade.visible[0], bucket.text.fade.refTime[0]]).toEqual([1, 1000 - 300]);
 });
 
 test('SymbolBucket integer overflow', () => {
@@ -532,17 +1011,6 @@ test('SymbolBucket detects rtl text', () => {
 
     expect(rtlBucket.hasRTLText).toBeTruthy();
     expect(ltrBucket.hasRTLText).toBeFalsy();
-});
-
-// Test to prevent symbol bucket with rtl from text being culled by worker serialization.
-test('SymbolBucket with rtl text is NOT empty even though no symbol instances are created', () => {
-    const rtlBucket = bucketSetup('مرحبا');
-    const options = {iconDependencies: {}, glyphDependencies: {}};
-    rtlBucket.createArrays();
-    rtlBucket.populate([{feature}], options);
-
-    expect(rtlBucket.isEmpty()).toBeFalsy();
-    expect(rtlBucket.symbolInstances.length).toEqual(0);
 });
 
 test('SymbolBucket detects rtl text mixed with ltr text', () => {

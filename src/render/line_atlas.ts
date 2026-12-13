@@ -47,7 +47,7 @@ class LineAtlas {
      */
     getDash(dasharray: Array<number>, lineCap: string): SpritePosition {
         const key = this.getKey(dasharray, lineCap);
-        return this.positions[key];
+        return this.positions[key]!;
     }
 
     trim() {
@@ -57,27 +57,27 @@ class LineAtlas {
     }
 
     getKey(dasharray: Array<number>, lineCap: string): string {
-        return dasharray.join(',') + lineCap;
+        return normalizeDasharray(dasharray).join(',') + lineCap;
     }
 
-    getDashRanges(dasharray: Array<number>, lineAtlasWidth: number, stretch: number): Array<DashRange> {
+    getDashRanges(dasharray: Array<number>, stretch: number): Array<DashRange> {
         // If dasharray has an odd length, both the first and last parts
         // are dashes and should be joined seamlessly.
         const oddDashArray = dasharray.length % 2 === 1;
 
         const ranges: DashRange[] = [];
 
-        let left = oddDashArray ? -dasharray.at(-1) * stretch : 0;
-        let right = dasharray[0] * stretch;
+        let left = oddDashArray ? -dasharray.at(-1)! * stretch : 0;
+        let right = dasharray[0]! * stretch;
         let isDash = true;
 
         ranges.push({left, right, isDash, zeroLength: dasharray[0] === 0});
 
-        let currentDashLength = dasharray[0];
+        let currentDashLength = dasharray[0]!;
         for (let i = 1; i < dasharray.length; i++) {
             isDash = !isDash;
 
-            const dashLength = dasharray[i];
+            const dashLength = dasharray[i]!;
             left = currentDashLength * stretch;
             currentDashLength += dashLength;
             right = currentDashLength * stretch;
@@ -95,10 +95,10 @@ class LineAtlas {
             const row = this.nextRow + n + y;
             const index = this.width * row;
             let currIndex = 0;
-            let range = ranges[currIndex];
+            let range = ranges[currIndex]!;
 
             for (let x = 0; x < this.width; x++) {
-                if (x / range.right > 1) { range = ranges[++currIndex]; }
+                if (x / range.right > 1) { range = ranges[++currIndex]!; }
 
                 const distLeft = Math.abs(x - range.left);
                 const distRight = Math.abs(x - range.right);
@@ -123,7 +123,7 @@ class LineAtlas {
         // Collapse any zero-length range
         // Collapse neighbouring same-type parts into a single part
         for (let i = ranges.length - 1; i >= 0; --i) {
-            const part = ranges[i];
+            const part = ranges[i]!;
             const next = ranges[i + 1];
             if (part.zeroLength) {
                 ranges.splice(i, 1);
@@ -134,8 +134,8 @@ class LineAtlas {
         }
 
         // Combine the first and last parts if possible
-        const first = ranges[0];
-        const last = ranges.at(-1);
+        const first = ranges[0]!;
+        const last = ranges.at(-1)!;
         if (first.isDash === last.isDash) {
             first.left = last.left - this.width;
             last.right = first.right + this.width;
@@ -143,11 +143,11 @@ class LineAtlas {
 
         const index = this.width * this.nextRow;
         let currIndex = 0;
-        let range = ranges[currIndex];
+        let range = ranges[currIndex]!;
 
         for (let x = 0; x < this.width; x++) {
             if (x / range.right > 1) {
-                range = ranges[++currIndex];
+                range = ranges[++currIndex]!;
             }
 
             const distLeft = Math.abs(x - range.left);
@@ -160,8 +160,11 @@ class LineAtlas {
         }
     }
 
-    addDash(dasharray: Array<number>, lineCap: string): null | SpritePosition {
-        const key = this.getKey(dasharray, lineCap);
+    addDash(inputDasharray: Array<number>, lineCap: string): null | SpritePosition {
+        // Normalize a copy: the input is often a feature's or layer's own property value, and
+        // mutating it would change the key later lookups compute (see getKey).
+        const dasharray = normalizeDasharray(inputDasharray);
+        const key = dasharray.join(',') + lineCap;
         if (this.positions[key]) return this.positions[key];
 
         const round = lineCap === 'round';
@@ -173,24 +176,12 @@ class LineAtlas {
             return null;
         }
 
-        // dasharray is empty, draws a full line (no dash or no gap length represented, default behavior)
-        if (dasharray.length === 0) {
-            // insert a single dash range in order to draw a full line
-            dasharray.push(1);
-        }
-
         let length = 0;
-        for (let i = 0; i < dasharray.length; i++) {
-            if (dasharray[i] < 0) {
-                warnOnce('Negative value is found in line dasharray, replacing values with 0');
-                dasharray[i] = 0;
-            }
-            length += dasharray[i];
-        }
+        for (const dash of dasharray) length += dash;
 
         if (length !== 0) {
             const stretch = this.width / length;
-            const ranges = this.getDashRanges(dasharray, this.width, stretch);
+            const ranges = this.getDashRanges(dasharray, stretch);
 
             if (round) {
                 this.addRoundDash(ranges, stretch, n);
@@ -209,7 +200,7 @@ class LineAtlas {
         if (length !== 0) {
             const rowIndex = this.width * y;
             for (let x = 0; x < this.width; x++) {
-                if (this.image.data[rowIndex + x] >= 128) onTexels++;
+                if (this.image.data[rowIndex + x]! >= 128) onTexels++;
             }
         }
         // Quantize the dash coverage to 12 bits so it can share dash.y with the
@@ -229,6 +220,14 @@ class LineAtlas {
         this.positions[key] = pos;
         return pos;
     }
+}
+
+function normalizeDasharray(dasharray: Array<number>): Array<number> {
+    // An empty dasharray draws a full line: a single dash range covering the whole pattern.
+    if (dasharray.length === 0) return [1];
+    if (dasharray.every(dash => dash >= 0)) return dasharray;
+    warnOnce('Negative value is found in line dasharray, replacing values with 0');
+    return dasharray.map(dash => Math.max(dash, 0));
 }
 
 register(LineAtlas, 'LineAtlas');

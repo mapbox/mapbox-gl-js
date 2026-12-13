@@ -20,8 +20,7 @@
         ["wait", 100]
       ],
       "skip-test": [
-        {"platform-tag-contains": "web-windows-chrome", "reason": "Occasionally crashing with 'Error occured during [\"wait\"]':"},
-        {"platform-tag-contains": "native", "reason": "not implemented in gl-native yet"}
+        {"platform-tag-contains": "native", "reason": "not-implemented: in gl-native"}
       ]
     }
   },

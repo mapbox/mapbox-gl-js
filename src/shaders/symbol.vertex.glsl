@@ -1,5 +1,7 @@
+#include "_prelude_fog.vertex.glsl"
 #include "_prelude_terrain.vertex.glsl"
 #include "_prelude_shadow.vertex.glsl"
+#include "_prelude_ubo_properties.glsl"
 
 #define USING_APPEARANCE 1.0
 
@@ -31,7 +33,13 @@ in vec3 a_globe_normal;
 in uvec2 a_texb;
 #endif
 
-#ifdef OCCLUSION_QUERIES
+#if defined(OCCLUSION_QUERIES) && defined(GLOBAL_PLACEMENT_FADE)
+// a_occlusion_fade_ref_time.x: occlusion fade reference time
+// a_occlusion_fade_ref_time.y: occlusion fade state -- bit 0 is the target (0 occluded, 1 not occluded),
+// bit 1 marks the fade as settled, in which case x is ignored entirely
+in highp ivec2 a_occlusion_fade_ref_time;
+#endif
+#if defined(OCCLUSION_QUERIES) && defined(LEGACY_PLACEMENT_FADE)
 in float a_occlusion_query_opacity;
 #endif
 
@@ -102,6 +110,9 @@ uniform vec3 u_camera_forward;
 uniform float u_zoom_transition;
 uniform vec3 u_ecef_origin;
 uniform mat4 u_tile_matrix;
+// Set when the CPU has already projected a_projected_pos (line labels, variable anchors), including the
+// globe-to-mercator blend. A uniform rather than a define so these draws share the globe shader variant.
+uniform bool u_projected_pos_on_viewport;
 #endif
 
 out vec2 v_tex_a;
@@ -123,14 +134,6 @@ uniform mat4 u_light_matrix_1;
 out highp vec4 v_pos_light_view_0;
 out highp vec4 v_pos_light_view_1;
 out highp float v_depth;
-#endif
-
-/// Maximum size of UBO (uniform buffer object).
-///
-/// Specs guarantees a minimum of 16KB, but some devices support larger UBOs,
-/// and this value can be set at runtime based on device capabilities.
-#ifndef MAX_UBO_SIZE_VEC4
-#define MAX_UBO_SIZE_VEC4 1024u
 #endif
 
 /// Symbol paint properties header size (in vec4 units).
@@ -169,7 +172,7 @@ uniform highp float u_spp_z_offset;
 uniform lowp vec2 u_spp_translate_rotation;
 
 /// Fractional part of the current render zoom used to derive every data-driven property's
-/// zoom-interpolation factor from its packed [zm, zM] range (see zoomFactor()).
+/// zoom-interpolation factor from its packed [zm, zM] range (see zoomFactor() in _prelude_ubo_properties.glsl).
 uniform highp float u_spp_zoom_fraction;
 
 /// Per-feature index used to look up the feature's data-driven paint property block in
@@ -218,13 +221,14 @@ out lowp float v_halo_blur;
 out lowp float v_emissive_strength;
 #endif
 
-/// Zoom-interpolation factor from a property's stored [zm, zM] range. Clamped to [0, 1]: unlike
-/// the old per-frame floor(renderZoom) fraction, u_spp_zoom_fraction is now the offset from the
-/// bucket's own (fixed) floor zoom, so it isn't bounded to [0, 1) by construction — a tile can
-/// keep rendering many zoom levels away from where its bucket was built (overscaling).
-float zoomFactor(float zm, float zM) {
-    if (zm == zM) return u_spp_zoom_fraction - zm >= 0.0 ? 1.0 : 0.0;
-    return clamp((u_spp_zoom_fraction - zm) / (zM - zm), 0.0, 1.0);
+/// Returns the component of a uvec4 at the given index.
+///
+/// Implemented with explicit swizzles to avoid old Adreno driver bugs with
+/// dynamic vector component indexing.
+uint uvec4At(uvec4 v, uint index) {
+    return (index == 0u) ? v.x :
+           (index == 1u) ? v.y :
+           (index == 2u) ? v.z : v.w;
 }
 
 /// Read a data-driven color property: slot 0 always packs [minRG, minBA, maxRG, maxBA]. When
@@ -238,17 +242,7 @@ vec4 readColor(uint base, bool isDataDriven, uint offsetVec4, uint dzr, vec2 hea
     vec4 value = u_spp_properties.properties[base + offsetVec4];
     vec2 blockZoom = u_spp_properties.properties[base + offsetVec4 + dzr].xy;
     vec2 zr = mix(headerZoom, blockZoom, float(dzr));
-    return unpack_mix_color(value, zoomFactor(zr.x, zr.y));
-}
-
-/// Returns the component of a uvec4 at the given index.
-///
-/// Implemented with explicit swizzles to avoid old Adreno driver bugs with
-/// dynamic vector component indexing.
-uint uvec4At(uvec4 v, uint index) {
-    return (index == 0u) ? v.x :
-           (index == 1u) ? v.y :
-           (index == 2u) ? v.z : v.w;
+    return unpack_mix_color(value, zoomFactor(zr.x, zr.y, u_spp_zoom_fraction));
 }
 
 /// Read a data-driven scalar property: one vec4 slot packing [min, max, zm, zM].
@@ -256,7 +250,7 @@ uint uvec4At(uvec4 v, uint index) {
 float readScalar(uint base, bool isDataDriven, uint offsetVec4, float fallbackValue) {
     if (!isDataDriven) return fallbackValue;
     vec4 slot = u_spp_properties.properties[base + offsetVec4];
-    return unpack_mix_vec2(slot.xy, zoomFactor(slot.z, slot.w));
+    return unpack_mix_vec2(slot.xy, zoomFactor(slot.z, slot.w, u_spp_zoom_fraction));
 }
 
 /// Read the data-driven translate property: slot 0 packs [tx_min, ty_min, tx_max, ty_max]. When
@@ -269,7 +263,7 @@ vec2 readTranslate(uint base, bool isDataDriven, uint offsetVec4, uint dzr) {
     if (!isDataDriven) return vec2(0.0);
     vec4 value = u_spp_properties.properties[base + offsetVec4];
     vec2 blockZoom = u_spp_properties.properties[base + offsetVec4 + dzr].xy;
-    float t = zoomFactor(blockZoom.x, blockZoom.y) * float(dzr);
+    float t = zoomFactor(blockZoom.x, blockZoom.y, u_spp_zoom_fraction) * float(dzr);
     return mix(value.xy, value.zw, t);
 }
 
@@ -309,6 +303,20 @@ SymbolPaintProperties readSymbolPaintProperties() {
 vec2 unpack_opacity(uint packedOpacity) {
     return vec2(float(packedOpacity / 2u) / 127.0, float(packedOpacity & 1u));
 }
+
+#ifdef GLOBAL_PLACEMENT_FADE
+// Opacity of a fade at the current time, from its reference time (x) and state (y). Not clamped to [0, 1].
+float fade_ref_time_opacity(highp ivec2 fade_ref_time) {
+    highp int fade_state = fade_ref_time.y;
+    float fade_target = float(fade_state & 1);
+    highp uint fade_elapsed_bits = uint(u_now) - uint(fade_ref_time.x);
+    float fade_elapsed = float(fade_elapsed_bits);
+    if (fade_elapsed_bits >= FADE_TIME_HALF_PERIOD) fade_elapsed -= FADE_TIME_PERIOD;
+    bool fade_settled = (fade_state & 2) != 0;
+    float fade_t = (fade_settled || u_fade_duration == 0.0) ? 1.0 : fade_elapsed / u_fade_duration;
+    return fade_target > 0.5 ? fade_t : 1.0 - fade_t;
+}
+#endif
 
 void main() {
     // Paint property initializations.
@@ -423,12 +431,12 @@ void main() {
 
     vec4 projected_pos;
 #ifdef PROJECTION_GLOBE_VIEW
-#ifdef PROJECTED_POS_ON_VIEWPORT
-    projected_pos = u_label_plane_matrix * vec4(a_projected_pos.xyz + h, 1.0);
-#else
-    vec3 proj_pos = mix_globe_mercator(a_projected_pos.xyz, mercator_pos, u_zoom_transition) + h;
-    projected_pos = u_label_plane_matrix * vec4(proj_pos, 1.0);
-#endif
+    if (u_projected_pos_on_viewport) {
+        projected_pos = u_label_plane_matrix * vec4(a_projected_pos.xyz + h, 1.0);
+    } else {
+        vec3 proj_pos = mix_globe_mercator(a_projected_pos.xyz, mercator_pos, u_zoom_transition) + h;
+        projected_pos = u_label_plane_matrix * vec4(proj_pos, 1.0);
+    }
 #else
     projected_pos = u_label_plane_matrix * vec4(a_projected_pos.xy, h.z, 1.0);
 #endif
@@ -457,15 +465,7 @@ void main() {
 
     float out_fade_opacity = occlusion_fade;
 #ifdef GLOBAL_PLACEMENT_FADE
-    highp int fade_state = a_fade_ref_time.y;
-    float fade_target = float(fade_state & 1);
-    highp uint fade_elapsed_bits = uint(u_now) - uint(a_fade_ref_time.x);
-    float fade_elapsed = float(fade_elapsed_bits);
-    if (fade_elapsed_bits >= FADE_TIME_HALF_PERIOD) fade_elapsed -= FADE_TIME_PERIOD;
-    bool fade_settled = (fade_state & 2) != 0;
-    float fade_t = (fade_settled || u_fade_duration == 0.0) ? 1.0 : fade_elapsed / u_fade_duration;
-    float raw_fade_opacity = fade_target > 0.5 ? fade_t : 1.0 - fade_t;
-    out_fade_opacity = clamp(raw_fade_opacity, 0.0, occlusion_fade);
+    out_fade_opacity = clamp(fade_ref_time_opacity(a_fade_ref_time), 0.0, occlusion_fade);
 #endif
 #ifdef LEGACY_PLACEMENT_FADE
     vec2 fade_opacity = unpack_opacity(a_fade_opacity);
@@ -480,7 +480,14 @@ void main() {
 #endif
 
 #ifdef OCCLUSION_QUERIES
-    float occludedFadeMultiplier = mix(occlusion_opacity, 1.0, a_occlusion_query_opacity);
+    float occlusion_query_opacity = 1.0;
+#ifdef GLOBAL_PLACEMENT_FADE
+    occlusion_query_opacity = clamp(fade_ref_time_opacity(a_occlusion_fade_ref_time), 0.0, 1.0);
+#endif
+#ifdef LEGACY_PLACEMENT_FADE
+    occlusion_query_opacity = a_occlusion_query_opacity;
+#endif
+    float occludedFadeMultiplier = mix(occlusion_opacity, 1.0, occlusion_query_opacity);
     out_fade_opacity *= occludedFadeMultiplier;
 #endif
 
@@ -550,6 +557,11 @@ void main() {
     v_pos_light_view_0 = u_light_matrix_0 * vec4(shd_pos0, 1);
     v_pos_light_view_1 = u_light_matrix_1 * vec4(shd_pos1, 1);
     v_depth = gl_Position.w;
+#endif
+
+    // pos is in label-plane space (CPU-projected for line labels), so fog is evaluated at the tile-space anchor.
+#ifdef FOG
+    v_fog_pos = fog_position(world_pos);
 #endif
 
 #ifdef INDICATOR_CUTOUT

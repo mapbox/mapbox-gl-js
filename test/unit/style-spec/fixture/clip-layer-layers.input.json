@@ -1,0 +1,59 @@
+{
+  "version": 8,
+  "sources": {
+    "eraser": {
+      "type": "geojson",
+      "data": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}
+    }
+  },
+  "layers": [
+    {
+      "id": "valid",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-layers": ["poi", {"featuresetId": "buildings"}, {"featuresetId": "pois", "importId": "basemap"}]
+      }
+    },
+    {
+      "id": "not-an-array",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-layers": "poi"
+      }
+    },
+    {
+      "id": "number-entry",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-layers": [1]
+      }
+    },
+    {
+      "id": "missing-featureset-id",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-layers": [{"importId": "basemap"}]
+      }
+    },
+    {
+      "id": "invalid-import-id",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-layers": [{"featuresetId": "pois", "importId": 1}]
+      }
+    },
+    {
+      "id": "unknown-key",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-layers": [{"featuresetId": "pois", "layerId": "poi"}]
+      }
+    }
+  ]
+}

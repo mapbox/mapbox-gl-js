@@ -77,7 +77,7 @@ export class ImagePosition implements SpritePosition {
         this.stretchX = stretchX;
         this.stretchY = stretchY;
         this.content = content;
-        this.version = version;
+        this.version = version!;
         this.padding = padding;
         this.sdf = sdf;
         this.usvg = usvg;
@@ -108,8 +108,8 @@ export class ImagePosition implements SpritePosition {
 
 function getImageBin(image: StyleImage, padding: number, scale: [number, number] = [1, 1]) {
     // If it's a vector image, we set it's size as the natural one scaled
-    const imageWidth = image.data ? image.data.width : image.width * scale[0];
-    const imageHeight = image.data ? image.data.height : image.height * scale[1];
+    const imageWidth = image.data ? image.data.width : image.width! * scale[0];
+    const imageHeight = image.data ? image.data.height : image.height! * scale[1];
     return {
         x: 0,
         y: 0,
@@ -119,7 +119,7 @@ function getImageBin(image: StyleImage, padding: number, scale: [number, number]
 }
 
 export function getImagePosition(id: StringifiedImageVariant, src: StyleImage, padding: number) {
-    const imageVariant = ImageVariant.parse(id);
+    const imageVariant = ImageVariant.parse(id)!;
     const bin = getImageBin(src, padding, [imageVariant.sx, imageVariant.sy]);
     return {bin, imagePosition: new ImagePosition(bin, src, padding, imageVariant), imageVariant};
 }
@@ -184,20 +184,20 @@ export class ImageAtlasReference {
 }
 
 export default class ImageAtlas {
-    image: RGBAImage;
+    image: RGBAImage | null;
     iconPositions: ImagePositionMap;
     patternPositions: ImagePositionMap;
     haveRenderCallbacks: ImageId[];
-    uploaded: boolean | null | undefined;
     lut: LUT | null;
+    requiresMipMaps: boolean;
     contentDescriptor: AtlasContentDescriptor | null | undefined;
 
-    constructor(icons: StyleImageMap<StringifiedImageVariant>, patterns: StyleImageMap<StringifiedImageVariant>, lut: LUT | null, imageVersions?: ImageVersionsMap, scope: string = '') {
+    constructor(icons: StyleImageMap<StringifiedImageVariant>, patterns: StyleImageMap<StringifiedImageVariant>, lut: LUT | null, imageVersions?: ImageVersionsMap, scope: string = '', mapAlignedIcons: boolean = false) {
         const iconPositions: ImagePositionMap = new Map();
         const patternPositions: ImagePositionMap = new Map();
         this.haveRenderCallbacks = [];
 
-        const bins = [];
+        const bins: Array<Rect> = [];
 
         const enableAtlasCaching = imageVersions !== undefined;
 
@@ -208,58 +208,56 @@ export default class ImageAtlas {
         const sortedIcons = enableAtlasCaching ? sortImagesMap(icons, variantCache) : icons;
         const sortedPatterns = enableAtlasCaching ? sortImagesMap(patterns, variantCache) : patterns;
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         this.addImages(sortedIcons, iconPositions, ICON_PADDING, bins);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         this.addImages(sortedPatterns, patternPositions, PATTERN_PADDING, bins);
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         const {w, h} = potpack(bins);
         const image = new RGBAImage({width: w || 1, height: h || 1});
 
         for (const [id, src] of sortedIcons.entries()) {
-            const bin = iconPositions.get(id).paddedRect;
+            const bin = iconPositions.get(id)!.paddedRect;
             // For SDF icons, we override the RGB channels with white.
             // This is because we read the red channel in the shader and RGB channels will get alpha-premultiplied on upload.
             const overrideRGB = src.sdf;
             // We don't use the LUT here because it's applied on the GPU
-            RGBAImage.copy(src.data, image, {x: 0, y: 0}, {x: bin.x + ICON_PADDING, y: bin.y + ICON_PADDING}, src.data, null, overrideRGB);
+            RGBAImage.copy(src.data!, image, {x: 0, y: 0}, {x: bin.x + ICON_PADDING, y: bin.y + ICON_PADDING}, src.data!, null, overrideRGB);
         }
 
         for (const [id, src] of sortedPatterns.entries()) {
-            const patternPosition = patternPositions.get(id);
+            const patternPosition = patternPositions.get(id)!;
             const bin = patternPosition.paddedRect;
             let padding = patternPosition.padding;
             const x = bin.x + padding,
                 y = bin.y + padding,
-                w = src.data.width,
-                h = src.data.height;
+                w = src.data!.width,
+                h = src.data!.height;
 
             assert(padding > 1);
             padding = padding > 1 ? padding - 1 : padding;
 
-            RGBAImage.copy(src.data, image, {x: 0, y: 0}, {x, y}, src.data, lut);
+            RGBAImage.copy(src.data!, image, {x: 0, y: 0}, {x, y}, src.data!, lut);
             // Add wrapped padding on each side of the image.
             // Leave one pixel transparent to avoid bleeding to neighbouring images
-            RGBAImage.copy(src.data, image, {x: 0, y: h - padding}, {x, y: y - padding}, {width: w, height: padding}, lut); // T
-            RGBAImage.copy(src.data, image, {x: 0, y: 0}, {x, y: y + h}, {width: w, height: padding}, lut); // B
-            RGBAImage.copy(src.data, image, {x: w - padding, y: 0}, {x: x - padding, y}, {width: padding, height: h}, lut); // L
-            RGBAImage.copy(src.data, image, {x: 0,     y: 0}, {x: x + w, y}, {width: padding, height: h}, lut); // R
+            RGBAImage.copy(src.data!, image, {x: 0, y: h - padding}, {x, y: y - padding}, {width: w, height: padding}, lut); // T
+            RGBAImage.copy(src.data!, image, {x: 0, y: 0}, {x, y: y + h}, {width: w, height: padding}, lut); // B
+            RGBAImage.copy(src.data!, image, {x: w - padding, y: 0}, {x: x - padding, y}, {width: padding, height: h}, lut); // L
+            RGBAImage.copy(src.data!, image, {x: 0,     y: 0}, {x: x + w, y}, {width: padding, height: h}, lut); // R
             // Fill corners
-            RGBAImage.copy(src.data, image, {x: w - padding, y: h - padding}, {x: x - padding, y: y - padding}, {width: padding, height: padding}, lut); // TL
-            RGBAImage.copy(src.data, image, {x: 0, y: h - padding}, {x: x + w, y: y - padding}, {width: padding, height: padding}, lut); // TR
-            RGBAImage.copy(src.data, image, {x: 0, y: 0}, {x: x + w, y: y + h}, {width: padding, height: padding}, lut); // BL
-            RGBAImage.copy(src.data, image, {x: w - padding, y: 0}, {x: x - padding, y: y + h}, {width: padding, height: padding}, lut); // BR
+            RGBAImage.copy(src.data!, image, {x: w - padding, y: h - padding}, {x: x - padding, y: y - padding}, {width: padding, height: padding}, lut); // TL
+            RGBAImage.copy(src.data!, image, {x: 0, y: h - padding}, {x: x + w, y: y - padding}, {width: padding, height: padding}, lut); // TR
+            RGBAImage.copy(src.data!, image, {x: 0, y: 0}, {x: x + w, y: y + h}, {width: padding, height: padding}, lut); // BL
+            RGBAImage.copy(src.data!, image, {x: w - padding, y: 0}, {x: x - padding, y: y + h}, {width: padding, height: padding}, lut); // BR
         }
 
         this.lut = lut;
         this.image = image;
         this.iconPositions = iconPositions;
         this.patternPositions = patternPositions;
+        this.requiresMipMaps = patternPositions.size > 0 || (mapAlignedIcons && iconPositions.size > 0);
 
         // Create content descriptor if atlas caching is enabled
         if (enableAtlasCaching) {
-            this.contentDescriptor = new AtlasContentDescriptor(sortedIcons, sortedPatterns, imageVersions, lut, scope, variantCache);
+            this.contentDescriptor = new AtlasContentDescriptor(sortedIcons, sortedPatterns, imageVersions, lut, scope, variantCache, mapAlignedIcons);
         }
     }
 
@@ -279,42 +277,46 @@ export default class ImageAtlas {
         this.haveRenderCallbacks = this.haveRenderCallbacks.filter(id => imageManager.hasImage(id, scope));
         imageManager.dispatchRenderCallbacks(this.haveRenderCallbacks, scope);
 
+        let patched = false;
         for (const imageId of imageManager.getUpdatedImages(scope)) {
             for (const id of this.iconPositions.keys()) {
                 const imageVariant = ImageVariant.parse(id);
-                if (ImageId.isEqual(imageVariant.id, imageId)) {
+                if (ImageId.isEqual(imageVariant!.id, imageId)) {
                     const image = imageManager.getImage(imageId, scope);
                     // We don't use the LUT here because it's applied on the GPU
-                    this.patchUpdatedImage(this.iconPositions.get(id), image, texture, null);
+                    patched = this.patchUpdatedImage(this.iconPositions.get(id), image, texture, null) || patched;
                 }
             }
 
             for (const id of this.patternPositions.keys()) {
                 const imageVariant = ImageVariant.parse(id);
-                if (ImageId.isEqual(imageVariant.id, imageId)) {
+                if (ImageId.isEqual(imageVariant!.id, imageId)) {
                     const image = imageManager.getImage(imageId, scope);
-                    this.patchUpdatedImage(this.patternPositions.get(id), image, texture, lut || this.lut);
+                    patched = this.patchUpdatedImage(this.patternPositions.get(id), image, texture, lut || this.lut) || patched;
                 }
             }
         }
+
+        if (patched && texture.useMipmap) texture.generateMipmap();
     }
 
-    patchUpdatedImage(position: ImagePosition | null | undefined, image: StyleImage | null | undefined, texture: Texture, lut: LUT | null = null) {
-        if (!position || !image) return;
+    patchUpdatedImage(position: ImagePosition | null | undefined, image: StyleImage | null | undefined, texture: Texture, lut: LUT | null = null): boolean {
+        if (!position || !image) return false;
 
-        if (position.version === image.version) return;
+        if (position.version === image.version) return false;
 
-        position.version = image.version;
+        position.version = image.version!;
         const [x, y] = position.tl;
         const overrideRGBWithWhite = position.sdf;
         if (this.lut || overrideRGBWithWhite) {
-            const size = {width: image.data.width, height: image.data.height};
+            const size = {width: image.data!.width, height: image.data!.height};
             const imageToUpload = new RGBAImage(size);
-            RGBAImage.copy(image.data, imageToUpload, {x: 0, y: 0}, {x: 0, y: 0}, size, lut, overrideRGBWithWhite);
-            texture.update(imageToUpload, {position: {x, y}, recreateWhenResize: false});
+            RGBAImage.copy(image.data!, imageToUpload, {x: 0, y: 0}, {x: 0, y: 0}, size, lut, overrideRGBWithWhite);
+            texture.update(imageToUpload, {position: {x, y}, recreateWhenResize: false, generateMipmap: false});
         } else {
-            texture.update(image.data, {position: {x, y}, recreateWhenResize: false});
+            texture.update(image.data!, {position: {x, y}, recreateWhenResize: false, generateMipmap: false});
         }
+        return true;
     }
 
 }
@@ -331,6 +333,9 @@ export class ImageAtlasCache {
     // doing so leaves Texture.texture === null and triggers "no texture bound to target"
     // when the tile later tries to bind during draw.
     private currentFrameAtlases: Set<ImageAtlas>;
+    // Atlases used in the previous frame are likely still visible; evicting one would make its tiles reload (the
+    // pixels are dropped after upload), which with a visible set over budget would keep reloading every frame.
+    private previousFrameAtlases: Set<ImageAtlas>;
 
     constructor(options?: {maxTextureMemoryMB?: number}) {
         this.cache = new Map();
@@ -339,49 +344,49 @@ export class ImageAtlasCache {
         this.textureMemoryUsed = 0;
         this.maxTextureMemory = (options && options.maxTextureMemoryMB ? options.maxTextureMemoryMB : 256) * 1024 * 1024;
         this.currentFrameAtlases = new Set();
+        this.previousFrameAtlases = new Set();
         // Use FinalizationRegistry to clean up cache entries when atlases are garbage collected
         this.finalizationRegistry = new FinalizationRegistry((hash) => {
-            this.cache.delete(hash);
+            // the hash may already point to a newer atlas if this one was evicted
+            if (!this.cache.get(hash)?.deref()) this.cache.delete(hash);
             this.clearExpiredTextures();
         });
     }
 
     beginFrame() {
-        this.currentFrameAtlases.clear();
+        const previous = this.previousFrameAtlases;
+        this.previousFrameAtlases = this.currentFrameAtlases;
+        this.currentFrameAtlases = previous;
+        previous.clear();
     }
 
     /**
      * Calculates GPU memory usage for an atlas texture.
      * Includes base texture memory and mipmap overhead.
      */
-    private calculateTextureMemory(atlas: ImageAtlas): number {
-        if (!atlas.image) return 0;
-
-        const width = atlas.image.width;
-        const height = atlas.image.height;
+    private calculateTextureMemory(atlas: ImageAtlas, [width, height]: [number, number]): number {
         const bytesPerPixel = 4; // RGBA8
         const baseMemory = width * height * bytesPerPixel;
 
         // If mipmaps are used, they add ~33% more memory (geometric series: 1 + 1/4 + 1/16 + ... ≈ 1.33)
-        const hasMipmaps = atlas.patternPositions.size > 0;
-        const mipmapMultiplier = hasMipmaps ? 1.33 : 1;
+        const mipmapMultiplier = atlas.requiresMipMaps ? 1.33 : 1;
 
         return Math.ceil(baseMemory * mipmapMultiplier);
     }
 
     /**
      * Evicts a specific texture from the cache to free GPU memory.
-     * The atlas remains in the CPU cache and can have its texture recreated later.
+     * The atlas pixels are gone at this point, so it also leaves the cache and tiles using it get reloaded.
      */
     private evictTexture(atlas: ImageAtlas) {
         const texture = this.textures.get(atlas);
         if (texture) {
-            const memory = this.calculateTextureMemory(atlas);
+            if (this.isAtlasCached(atlas)) this.cache.delete(atlas.contentDescriptor!.hash);
+            const memory = this.calculateTextureMemory(atlas, texture.size!);
             texture.destroy();
             this.textures.delete(atlas);
             this.textureAccessTimes.delete(atlas);
             this.textureMemoryUsed -= memory;
-            atlas.uploaded = false;
         }
     }
 
@@ -391,12 +396,12 @@ export class ImageAtlasCache {
      */
     private evictTexturesIfNeeded(requiredMemory: number) {
         while (this.textureMemoryUsed + requiredMemory > this.maxTextureMemory && this.textures.size > 0) {
-            // Find least recently used texture, skipping any already handed out this frame.
+            // Find least recently used texture, skipping any handed out this frame or the previous one.
             let lruAtlas: ImageAtlas | null = null;
             let oldestTime = Infinity;
 
             for (const [atlas,] of this.textures.entries()) {
-                if (this.currentFrameAtlases.has(atlas)) continue;
+                if (this.currentFrameAtlases.has(atlas) || this.previousFrameAtlases.has(atlas)) continue;
                 const accessTime = this.textureAccessTimes.get(atlas) || 0;
                 if (accessTime < oldestTime) {
                     oldestTime = accessTime;
@@ -407,7 +412,7 @@ export class ImageAtlasCache {
             if (lruAtlas) {
                 this.evictTexture(lruAtlas);
             } else {
-                // Every cached texture is in use this frame — accept the temporary
+                // Every cached texture is in use this or last frame — accept the temporary
                 // overshoot rather than tear down a texture a tile still references.
                 break;
             }
@@ -466,20 +471,18 @@ export class ImageAtlasCache {
 
         // Create or recreate texture for this atlas
         if (atlas.image) {
-            const textureMemory = this.calculateTextureMemory(atlas);
+            const textureMemory = this.calculateTextureMemory(atlas, [atlas.image.width, atlas.image.height]);
 
             // Evict LRU textures if needed to stay within budget
             this.evictTexturesIfNeeded(textureMemory);
 
-            const hasPattern = !!atlas.patternPositions.size;
-            texture = new Texture(context, atlas.image, format, {useMipmap: hasPattern});
+            texture = new Texture(context, atlas.image, format, {useMipmap: atlas.requiresMipMaps});
             this.textures.set(atlas, texture);
             this.textureMemoryUsed += textureMemory;
 
-            // Note: We keep atlas.image around (unlike GL Native) because:
-            // 1. WebGL context restoration requires image data to recreate textures
-            // 2. Layout property changes may trigger new tile uploads
-            // 3. LRU eviction allows texture recreation when needed
+            // Image updates are patched into the texture directly, so the pixels are never needed again; if
+            // the texture gets evicted, SourceCache reloads the tiles that use the atlas instead.
+            atlas.image = null;
             return texture;
         }
 
@@ -490,18 +493,8 @@ export class ImageAtlasCache {
      * Clears textures for atlases that no longer exist.
      */
     private clearExpiredTextures() {
-        for (const [atlas,] of this.textures.entries()) {
-            // If the atlas is no longer referenced, remove its texture
-            if (!this.isAtlasCached(atlas)) {
-                const texture = this.textures.get(atlas);
-                if (texture) {
-                    const memory = this.calculateTextureMemory(atlas);
-                    texture.destroy();
-                    this.textureMemoryUsed -= memory;
-                }
-                this.textures.delete(atlas);
-                this.textureAccessTimes.delete(atlas);
-            }
+        for (const atlas of this.textures.keys()) {
+            if (!this.isAtlasCached(atlas)) this.evictTexture(atlas);
         }
     }
 
@@ -579,36 +572,31 @@ export class ImageAtlasCache {
     }
 
     /**
-     * Destroys all cached textures (e.g., during WebGL context restoration).
-     * Atlas cache entries are preserved so textures can be recreated.
-     */
-    destroyTextures() {
-        for (const texture of this.textures.values()) {
-            if (texture) {
-                texture.destroy();
-            }
-        }
-        this.textures.clear();
-        this.textureAccessTimes.clear();
-        this.textureMemoryUsed = 0;
-    }
-
-    /**
      * Clears the entire cache, including textures and tracking data.
      */
     clear() {
         // Destroy all textures first
-        for (const texture of this.textures.values()) {
-            if (texture) {
-                texture.destroy();
-            }
-        }
+        for (const texture of this.textures.values()) texture.destroy();
 
         // Clear all caches and tracking
         this.cache.clear();
         this.textures.clear();
         this.textureAccessTimes.clear();
         this.textureMemoryUsed = 0;
+        this.currentFrameAtlases.clear();
+        this.previousFrameAtlases.clear();
+    }
+
+    /**
+     * Drops the textures and cache entries of one style scope, leaving the other scopes' atlases intact: their
+     * pixels are gone after upload, so clearing them would make all their tiles reload.
+     */
+    removeScope(scope: string) {
+        for (const [hash, ref] of this.cache) {
+            const atlas = ref.deref();
+            if (!atlas || atlas.contentDescriptor!.scope === scope) this.cache.delete(hash);
+        }
+        this.clearExpiredTextures();
     }
 }
 

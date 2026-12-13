@@ -101,6 +101,12 @@ float flood_radiance = 0.0;
     float ndotl_unclamped = dot(normal, u_shadow_direction);
     float ndotl = max(0.0, ndotl_unclamped);
     float occlusion = ndotl_unclamped < 0.0 ? 1.0 : shadow_occlusion(ndotl, v_pos_light_view_0, v_pos_light_view_1, 1.0 / gl_FragCoord.w);
+#ifdef RENDER_CUTOFF
+    occlusion *= v_cutoff_opacity;
+    if (v_cutoff_opacity == 0.0) {
+        discard;
+    }
+#endif // RENDER_CUTOFF
 
     // Compute both FE and flood lights separately and interpolate between the two.
     // "litColor" uses pretty much "shadowed_light_factor_normal" as the directional component.
@@ -119,7 +125,7 @@ float flood_radiance = 0.0;
     shadowed_lighting_factor = shadowed_light_factor_normal(normal, v_pos_light_view_0, v_pos_light_view_1, 1.0 / gl_FragCoord.w);
 #endif // RENDER_CUTOFF
     color.rgb = apply_lighting(color.rgb, normal, shadowed_lighting_factor);
-#endif // !FLOOD_LIGHT 
+#endif // !FLOOD_LIGHT
 #else // RENDER_SHADOWS
     color.rgb = apply_lighting(color.rgb, normal);
 #ifdef FLOOD_LIGHT

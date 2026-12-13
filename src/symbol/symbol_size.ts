@@ -91,14 +91,14 @@ export function getSizeData(
 
         // calculate covering zoom stops for zoom-dependent values
         let lower = 0;
-        while (lower < zoomStops.length && zoomStops[lower] <= tileZoom) lower++;
+        while (lower < zoomStops.length && zoomStops[lower]! <= tileZoom) lower++;
         lower = Math.max(0, lower - 1);
         let upper = lower;
-        while (upper < zoomStops.length && zoomStops[upper] < tileZoom + 1) upper++;
+        while (upper < zoomStops.length && zoomStops[upper]! < tileZoom + 1) upper++;
         upper = Math.min(zoomStops.length - 1, upper);
 
-        const minZoom = zoomStops[lower];
-        const maxZoom = zoomStops[upper];
+        const minZoom = zoomStops[lower]!;
+        const maxZoom = zoomStops[upper]!;
 
         // We'd like to be able to use CameraExpression or CompositeExpression in these
         // return types rather than ExpressionSpecification, but the former are not
@@ -138,12 +138,12 @@ export function evaluateSizeForFeature(
     return uSize;
 }
 
-export function evaluateSizeForZoom(sizeData: SizeData, zoom: number, scaleFactor: number = 1): InterpolatedSize {
+export function evaluateSizeForZoom(sizeData: SizeData, zoom: number): InterpolatedSize {
     let uSizeT = 0;
     let uSize = 0;
 
     if (sizeData.kind === 'constant') {
-        uSize = sizeData.layoutSize * scaleFactor;
+        uSize = sizeData.layoutSize;
 
     } else if (sizeData.kind !== 'source') {
         const {interpolationType, minZoom, maxZoom} = sizeData;
@@ -157,9 +157,9 @@ export function evaluateSizeForZoom(sizeData: SizeData, zoom: number, scaleFacto
             Interpolate.interpolationFactor(interpolationType, zoom, minZoom, maxZoom), 0, 1);
 
         if (sizeData.kind === 'camera') {
-            uSize = interpolate(sizeData.minSize, sizeData.maxSize, t) * scaleFactor;
+            uSize = interpolate(sizeData.minSize, sizeData.maxSize, t);
         } else {
-            uSizeT = t * scaleFactor;
+            uSizeT = t;
         }
     }
 

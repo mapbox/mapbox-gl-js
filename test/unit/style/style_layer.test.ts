@@ -7,21 +7,13 @@ import PlacementGroupStyleLayer from '../../../src/style/style_layer/placement_g
 import Color from '../../../src/style-spec/util/color';
 
 import type {SymbolLayerSpecification} from '../../../src';
+import type {LayerSpecification} from '../../../src/style-spec/types';
 
 describe('StyleLayer', () => {
     test('instantiates the correct subclass', () => {
         const layer = createStyleLayer({type: 'fill'});
 
         expect(layer instanceof FillStyleLayer).toBeTruthy();
-    });
-
-    test('assigns each layer instance a distinct runtimeLayerUID, even when ids are reused', () => {
-        const layer = createStyleLayer({id: 'a', type: 'fill'});
-        const otherLayer = createStyleLayer({id: 'b', type: 'fill'});
-        const reAddedLayer = createStyleLayer({id: 'a', type: 'fill'});
-
-        expect(layer.runtimeLayerUID).not.toEqual(otherLayer.runtimeLayerUID);
-        expect(layer.runtimeLayerUID).not.toEqual(reAddedLayer.runtimeLayerUID);
     });
 });
 
@@ -166,6 +158,32 @@ describe('StyleLayer#setPaintProperty', () => {
         layer.setPaintProperty('background-color-transition', null);
 
         expect(layer.getPaintProperty('background-color-transition')).toEqual(undefined);
+    });
+});
+
+describe('StyleLayer#paintVersion', () => {
+    test('changes when a paint property changes', () => {
+        const layer = createStyleLayer({id: 'background', type: 'background'});
+        const version = layer.paintVersion;
+
+        layer.setPaintProperty('background-opacity', 0.5);
+        layer.updateTransitions({transition: {duration: 0}, now: 0});
+
+        expect(layer.paintVersion).not.toEqual(version);
+    });
+
+    test('changes on every recalculation of a transition, including the last one', () => {
+        const layer = createStyleLayer({id: 'background', type: 'background'});
+        layer.setPaintProperty('background-opacity', 0.5);
+        layer.updateTransitions({transition: {duration: 100}, now: 0});
+
+        const versions = [50, 150, 200].map(now => {
+            layer.recalculate({zoom: 0, now});
+            return layer.paintVersion;
+        });
+
+        expect(new Set(versions).size).toEqual(2);
+        expect(versions[2]).toEqual(versions[1]);
     });
 });
 
@@ -510,5 +528,61 @@ describe('StyleLayer#globalPlacementPriorities', () => {
         expect(styleLayer.paint.get('placement-priority').value).toEqual({kind: 'constant', value: 5});
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         expect(styleLayer.paint.get('placement-group').value).toEqual({kind: 'constant', value: 'group'});
+    });
+});
+
+describe('StyleLayer#hasRoadElevation', () => {
+    const create = (layer: LayerSpecification) => {
+        const styleLayer = createStyleLayer(layer);
+        styleLayer.recalculate({zoom: 0, zoomHistory: {}});
+        return styleLayer;
+    };
+
+    const line = (reference?: string) => create({
+        id: 'l',
+        type: 'line',
+        source: 's',
+        layout: reference ? {'line-elevation-reference': reference} : {}
+    });
+
+    test('a line referencing hd-road-markup follows HD road elevation', () => {
+        expect(line('hd-road-markup').hasRoadElevation()).toEqual(true);
+    });
+
+    test.each(['ground', 'sea'])('a line referencing %s does not follow HD road elevation', (reference) => {
+        expect(line(reference).hasRoadElevation()).toEqual(false);
+    });
+
+    test.each(['ground', 'sea'])('a line referencing %s is still elevated', (reference) => {
+        expect(line(reference).hasElevation()).toEqual(true);
+    });
+
+    test('a line without an elevation reference does not follow HD road elevation', () => {
+        expect(line().hasRoadElevation()).toEqual(false);
+    });
+
+    test('a symbol using symbol-z-elevate does not follow HD road elevation', () => {
+        const layer = create({id: 's', type: 'symbol', source: 's', layout: {'symbol-z-elevate': true}});
+        expect(layer.hasRoadElevation()).toEqual(false);
+    });
+
+    test('a symbol referencing hd-road-markup follows HD road elevation', () => {
+        const layer = create({id: 's', type: 'symbol', source: 's', layout: {'symbol-elevation-reference': 'hd-road-markup'}});
+        expect(layer.hasRoadElevation()).toEqual(true);
+    });
+
+    test('a fill referencing hd-road-base follows HD road elevation', () => {
+        const layer = create({id: 'f', type: 'fill', source: 's', layout: {'fill-elevation-reference': 'hd-road-base'}});
+        expect(layer.hasRoadElevation()).toEqual(true);
+    });
+
+    test('a fill without an elevation reference does not follow HD road elevation', () => {
+        const layer = create({id: 'f', type: 'fill', source: 's'});
+        expect(layer.hasRoadElevation()).toEqual(false);
+    });
+
+    test('a circle referencing hd-road-markup follows HD road elevation', () => {
+        const layer = create({id: 'c', type: 'circle', source: 's', layout: {'circle-elevation-reference': 'hd-road-markup'}});
+        expect(layer.hasRoadElevation()).toEqual(true);
     });
 });

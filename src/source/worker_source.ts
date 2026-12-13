@@ -14,6 +14,7 @@ import type {CollisionBoxArray} from '../data/array_types';
 import type DEMData from '../data/dem_data';
 import type {DEMSourceEncoding} from '../data/dem_data';
 import type {GlyphMap} from '../render/glyph_manager';
+import type {LocalGlyphRasterizer} from '../render/local_glyph_rasterizer';
 import type {StyleImageMap} from '../style/style_image';
 import type {PromoteIdSpecification} from '../style-spec/types';
 import type Projection from '../geo/projection/projection';
@@ -75,6 +76,9 @@ export type WorkerSourceVectorTileRequest = WorkerSourceTileRequest & {
     maxZoom: number;
     pixelRatio: number;
     promoteId: PromoteIdSpecification | null | undefined;
+    stableIdField?: 'id' | null;
+    // Whether symbol buckets are laid out for global placement, see SymbolBucket#symbolVariantKeys
+    globalPlacement?: boolean;
     scaleFactor: number;
     showCollisionBoxes: boolean;
     showElevationIdDebug: boolean;
@@ -132,11 +136,11 @@ export type WorkerSourceTiled3dModelRequest = WorkerSourceTileRequest & {
  */
 export type WorkerSourceVectorTileResult = {
     buckets: Array<Bucket>;
-    imageAtlas: ImageAtlas | ImageAtlasReference;
-    glyphAtlasImage: AlphaImage;
-    lineAtlas: LineAtlas;
+    imageAtlas: ImageAtlas | ImageAtlasReference | null;
+    glyphAtlasImage: AlphaImage | null;
+    lineAtlas: LineAtlas | null;
     featureIndex: FeatureIndex;
-    collisionBoxArray: CollisionBoxArray;
+    collisionBoxArray: CollisionBoxArray | null;
     hasTunnelGeometry?: boolean;
     // True when any transferred bucket carries an HD extension (elevated roads, etc.).
     // Main uses this flag to know whether to await the HD module before deserializing
@@ -150,9 +154,9 @@ export type WorkerSourceVectorTileResult = {
     brightness: number;
     headers?: Headers;
     // Only used for benchmarking:
-    glyphMap?: GlyphMap;
-    iconMap?: StyleImageMap<StringifiedImageVariant>;
-    glyphPositions?: GlyphPositions;
+    glyphMap?: GlyphMap | null;
+    iconMap?: StyleImageMap<StringifiedImageVariant> | null;
+    glyphPositions?: GlyphPositions | null;
     frcCoveragePolygons?: FrcCoveragePolygons;
     hasDeferredRoadStructure?: boolean;
     parsedElevationFeatures?: ElevationFeature[];
@@ -200,12 +204,14 @@ export interface WorkerSource {
      * back to the main thread for rendering. Resolves with:
      * `{ buckets, featureIndex, collisionIndex, rawTileData}`.
      */
-    loadTile: (params: WorkerSourceTileRequest) => Promise<unknown>;
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- method syntax is bivariant, so each source can narrow the request type
+    loadTile(params: WorkerSourceTileRequest): Promise<unknown>;
     /**
      * Re-parses a tile that has already been loaded. Yields the same data as
      * {@link WorkerSource#loadTile}.
      */
-    reloadTile: (params: WorkerSourceTileRequest) => Promise<unknown>;
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- see loadTile
+    reloadTile(params: WorkerSourceTileRequest): Promise<unknown>;
     /**
      * Aborts loading a tile that is in progress.
      */
@@ -241,8 +247,8 @@ export type WorkerSourceOptions = {
     tileProvider?: TileProvider<ArrayBuffer | ImageBitmap>;
     brightness?: number;
     worldview?: string;
-    maxUniformBufferBindings?: number;
     maxUniformBlockSizeDwords?: number;
+    localGlyphs?: LocalGlyphRasterizer;
 };
 
 export interface WorkerSourceConstructor {

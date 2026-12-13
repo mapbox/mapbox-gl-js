@@ -7,9 +7,10 @@
       "operations": [
         ["wait"]
       ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "skip - to be ported https://mapbox.atlassian.net/browse/MAPSNAT-1924"}
-      ]
+      "image-threshold": [
+        {"platform-tag-contains": "native-android", "threshold": 0.0004}
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4297"]
     }
   },
   "center": [

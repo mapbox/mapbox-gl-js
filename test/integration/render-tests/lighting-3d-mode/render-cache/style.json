@@ -2,6 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4295"],
       "spriteFormat": "raster",
       "width": 512,
       "height": 512,
@@ -10,6 +11,12 @@
           "setStyle",
           "local://styles/chicago.json"
         ],
+        ["wait"],
+        ["removeLayer", "poi_label"],
+        ["removeLayer", "road_major_label"],
+        ["removeLayer", "place_label_other"],
+        ["removeLayer", "place_label_city"],
+        ["removeLayer", "country_label"],
         [
           "setZoom",
           13
@@ -56,9 +63,6 @@
         [
           "wait"
         ]
-      ],
-      "ignore-metrics": [
-        {"platform-tag-contains": "native", "reason": "Flaky network metrics"}
       ]
     }
   },

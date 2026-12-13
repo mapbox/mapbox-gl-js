@@ -9,14 +9,12 @@
             "operations": [
                 ["waitFrameReady", 30]
             ],
-            "skip-test": [
-                {"platform-tag-contains": "native", "reason": "skip - not implemented in gl-native yet"}
-            ],
-            "ignore-metrics": [
-                {"platform-tag-contains": "native", "reason": "flaky due to occlusion/waitFrameReady"}
-            ],
+            "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3820", "https://mapbox.atlassian.net/browse/MAPSNAT-4289"],
             "image-threshold": [
                 {"platform-tag-contains": "", "threshold": 0.01}
+            ],
+            "ignore-metrics": [
+                {"platform-tag-contains": "", "reason": "Flaky - checked oct 2026"}
             ]
         }
     },

@@ -1,0 +1,48 @@
+{
+  "description": [
+    "A stretchable vector image with a content box, fitted to text with icon-text-fit both, at icon-size 1 (left) and 2 (right).",
+    "The image is rasterized at the drawn size, so its stretch zones and content box must scale with it:",
+    "the right frame has the same corners, edges and padding as the left one, at twice the size."
+  ],
+  "version": 8,
+  "metadata": {"test": {"width": 116, "height": 52}},
+  "camera": {"camera-projection": "orthographic"},
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {"size": 1},
+            "geometry": {"type": "Point", "coordinates": [-25, 0]}
+          },
+          {
+            "type": "Feature",
+            "properties": {"size": 2},
+            "geometry": {"type": "Point", "coordinates": [20, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "sprite": "local://sprites/stretch",
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "fitted",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "text-field": "ABC",
+        "text-size": 10,
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "icon-image": "nine-part-content",
+        "icon-text-fit": "both",
+        "icon-size": ["get", "size"]
+      }
+    }
+  ],
+  "center": [2.8125, 0.0]
+}

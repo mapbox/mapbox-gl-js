@@ -1,5 +1,5 @@
 import {test, expect} from '../../util/vitest';
-import writePbf from '../../../src/source/vector_tile_to_pbf';
+import writePbf, {restoreJsonValues} from '../../../src/source/vector_tile_to_pbf';
 import {PbfReader} from 'pbf';
 import {VectorTile} from '@mapbox/vector-tile';
 
@@ -44,4 +44,21 @@ test('does not encode empty rings', () => {
         const tile = new VectorTile(new PbfReader(buf));
         tile.layers.test.feature(0).loadGeometry();
     }).not.toThrowError();
+});
+
+test('restoreJsonValues parses back stringified arrays and objects but not plain strings', () => {
+    const point = {type: 4, x: 0, y: 0} as const;
+    const features: Feature[] = [
+        {...point, id: 1, tags: {values: [0, 'red'], nested: {a: 1}}},
+        // the same text as the stringified array, stored as a string
+        {...point, id: 2, tags: {values: '[0,"red"]', nested: 'plain'}}
+    ];
+    const buf = writePbf({test: features});
+    const layers = new VectorTile(new PbfReader(buf)).layers;
+    restoreJsonValues(layers, buf.buffer as ArrayBuffer);
+
+    expect([layers.test.feature(0).properties, layers.test.feature(1).properties]).toEqual([
+        {values: [0, 'red'], nested: {a: 1}},
+        {values: '[0,"red"]', nested: 'plain'}
+    ]);
 });

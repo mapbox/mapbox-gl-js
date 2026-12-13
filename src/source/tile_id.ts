@@ -25,11 +25,10 @@ export class CanonicalTileID {
 
     isChildOf(parent: CanonicalTileID): boolean {
         const zDifference = this.z - parent.z;
-        // We're first testing for z == 0, to avoid a 32 bit shift, which is undefined.
-        return parent.z === 0 || (
-            parent.z < this.z &&
+        return parent.z < this.z && (
+            parent.z === 0 || (
                 parent.x === (this.x >> zDifference) &&
-                parent.y === (this.y >> zDifference));
+                parent.y === (this.y >> zDifference)));
     }
 
     // given a list of urls, choose a url template and return a tile URL
@@ -37,7 +36,7 @@ export class CanonicalTileID {
         const bbox = getTileBBox(this.x, this.y, this.z);
         const quadkey = getQuadkey(this.z, this.x, this.y);
 
-        return urls[(this.x + this.y) % urls.length]
+        return urls[(this.x + this.y) % urls.length]!
             .replace('{prefix}', (this.x % 16).toString(16) + (this.y % 16).toString(16))
             .replace(/{z}/g, String(this.z))
             .replace(/{x}/g, String(this.x))
@@ -114,13 +113,7 @@ export class OverscaledTileID {
             // We can't be a child if we're in a different world copy
             return false;
         }
-        const zDifference = this.canonical.z - parent.canonical.z;
-        // We're first testing for z == 0, to avoid a 32 bit shift, which is undefined.
-        return parent.overscaledZ === 0 || (
-            parent.overscaledZ < this.overscaledZ &&
-                parent.canonical.z < this.canonical.z &&
-                parent.canonical.x === (this.canonical.x >> zDifference) &&
-                parent.canonical.y === (this.canonical.y >> zDifference));
+        return parent.overscaledZ < this.overscaledZ && this.canonical.isChildOf(parent.canonical);
     }
 
     children(sourceMaxZoom: number): Array<OverscaledTileID> {

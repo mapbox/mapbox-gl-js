@@ -7,6 +7,10 @@ import toEvaluationFeature from '../evaluation_feature';
 import EvaluationParameters from '../../style/evaluation_parameters';
 import TriangleGridIndex from '../../util/triangle_grid_index';
 import Point from "@mapbox/point-geometry";
+import {FillLayoutArray} from '../array_types';
+import {fillLayoutAttributes} from './fill_attributes';
+import SegmentVector from '../segment';
+import {TriangleIndexArray} from '../index_array_type';
 
 import type {CanonicalTileID, UnwrappedTileID} from '../../source/tile_id';
 import type {
@@ -26,6 +30,9 @@ import type {SpritePositions} from '../../util/image';
 import type {TypedStyleLayer} from '../../style/style_layer/typed_style_layer';
 import type {ImageId} from '../../style-spec/expression/types/image_id';
 import type {GlobalProperties} from '../../style-spec/expression';
+import type {ClipGeometry} from '../../render/stencil_clip';
+
+const EARCUT_MAX_RINGS = 500;
 
 class ClipBucket implements Bucket {
     index: number;
@@ -37,8 +44,10 @@ class ClipBucket implements Bucket {
     hasPattern: boolean;
 
     footprints: Array<Footprint>;
+    // Only uploaded when the clip layer clips raster or custom layers
+    clipGeometry: ClipGeometry | null;
 
-    worldview: string;
+    worldview: string | undefined;
     hasAppearances: boolean | null;
 
     constructor(options: BucketParameters<ClipStyleLayer>) {
@@ -50,9 +59,14 @@ class ClipBucket implements Bucket {
 
         this.stateDependentLayerIds = this.layers.filter((l) => l.isStateDependent()).map((l) => l.id);
         this.footprints = [];
+        this.clipGeometry = null;
 
         this.worldview = options.worldview;
         this.hasAppearances = null;
+    }
+
+    getClipFootprints(): Array<Footprint> {
+        return this.footprints;
     }
 
     updateFootprints(id: UnwrappedTileID, footprints: Array<TileFootprint>) {
@@ -74,11 +88,12 @@ class ClipBucket implements Bucket {
     populate(features: Array<IndexedFeature>, options: PopulateParameters, canonical: CanonicalTileID, tileTransform: TileTransform) {
         const bucketFeatures: BucketFeature[] = [];
 
+        const globalProperties = new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors});
         for (const {feature, id, index, sourceLayerIndex} of features) {
-            const needGeometry = this.layers[0]._featureFilter.needGeometry;
+            const needGeometry = this.layers[0]!._featureFilter.needGeometry;
             const evaluationFeature = toEvaluationFeature(feature, needGeometry);
 
-            if (!this.layers[0]._featureFilter.filter(new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors}), evaluationFeature, canonical))
+            if (!this.layers[0]!._featureFilter.filter(globalProperties, evaluationFeature, canonical))
                 continue;
 
             const bucketFeature: BucketFeature = {
@@ -98,8 +113,7 @@ class ClipBucket implements Bucket {
             const {geometry, index, sourceLayerIndex} = bucketFeature;
 
             this.addFeature(bucketFeature, geometry, index, canonical, {}, options.availableImages, options.brightness);
-            const feature = features[index].feature;
-            options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
+            options.featureIndex.insert(geometry, index, sourceLayerIndex, this.index);
         }
     }
 
@@ -108,20 +122,57 @@ class ClipBucket implements Bucket {
     }
 
     uploadPending(): boolean {
-        return false;
+        return !this.clipGeometry && this.footprints.length > 0 && this.layers.some(layer => layer.needsStencilGeometry);
     }
 
-    upload(_context: Context) {
+    upload(context: Context) {
+        if (!this.uploadPending()) return;
+
+        const {layoutVertexArray, indexArray, segments} = this.createGeometryArrays();
+        this.clipGeometry = {
+            layoutVertexBuffer: context.createVertexBuffer(layoutVertexArray, fillLayoutAttributes.members),
+            indexBuffer: context.createIndexBuffer(indexArray),
+            segments
+        };
     }
 
     update(_states: FeatureStates, _vtLayer: VectorTileLayer, _availableImages: ImageId[], _imagePositions: SpritePositions, _layers: ReadonlyArray<TypedStyleLayer>, _isBrightnessChanged: boolean, _brightness?: number | null) {
     }
 
     destroy() {
+        if (!this.clipGeometry) return;
+        this.clipGeometry.layoutVertexBuffer.destroy();
+        this.clipGeometry.indexBuffer.destroy();
+        this.clipGeometry.segments.destroy();
+        this.clipGeometry = null;
+    }
+
+    createGeometryArrays(): {layoutVertexArray: FillLayoutArray; indexArray: TriangleIndexArray; segments: SegmentVector} {
+        const layoutVertexArray = new FillLayoutArray();
+        const indexArray = new TriangleIndexArray();
+        const segments = new SegmentVector();
+
+        for (const {vertices, indices} of this.footprints) {
+            const numVertices = vertices.length / 2;
+            const segment = segments.prepareSegment(numVertices, layoutVertexArray, indexArray);
+            const firstVertex = segment.vertexLength;
+
+            for (let i = 0; i < vertices.length; i += 2) {
+                layoutVertexArray.emplaceBack(vertices[i]!, vertices[i + 1]!);
+            }
+            for (let i = 0; i < indices.length; i += 3) {
+                indexArray.emplaceBack(firstVertex + indices[i]!, firstVertex + indices[i + 1]!, firstVertex + indices[i + 2]!);
+            }
+
+            segment.vertexLength += numVertices;
+            segment.primitiveLength += indices.length / 3;
+        }
+
+        return {layoutVertexArray, indexArray, segments};
     }
 
     addFeature(feature: BucketFeature, geometry: Array<Array<Point>>, index: number, canonical: CanonicalTileID, imagePositions: SpritePositions, _availableImages: ImageId[] = [], _brightness?: number | null) {
-        for (const polygon of classifyRings(geometry, 2)) {
+        for (const polygon of classifyRings(geometry, EARCUT_MAX_RINGS)) {
             const points: Array<Point> = [];
             const flattened = [];
             const holeIndices = [];
@@ -139,25 +190,23 @@ class ClipBucket implements Bucket {
                 }
 
                 for (let i = 0; i < ring.length; i++) {
-                    flattened.push(ring[i].x);
-                    flattened.push(ring[i].y);
-                    points.push(ring[i]);
+                    flattened.push(ring[i]!.x);
+                    flattened.push(ring[i]!.y);
+                    points.push(ring[i]!);
 
-                    min.x = Math.min(min.x, ring[i].x);
-                    min.y = Math.min(min.y, ring[i].y);
-                    max.x = Math.max(max.x, ring[i].x);
-                    max.y = Math.max(max.y, ring[i].y);
+                    min.x = Math.min(min.x, ring[i]!.x);
+                    min.y = Math.min(min.y, ring[i]!.y);
+                    max.x = Math.max(max.x, ring[i]!.x);
+                    max.y = Math.max(max.y, ring[i]!.y);
                 }
             }
 
-            // earcut library lacks proper type definitions
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-            const indices = earcut(flattened, holeIndices) as number[];
+            const indices = new Uint32Array(earcut(flattened, holeIndices));
             assert(indices.length % 3 === 0);
 
             const grid = new TriangleGridIndex(points, indices, 8, 256);
             this.footprints.push({
-                vertices: points,
+                vertices: new Float64Array(flattened),
                 indices,
                 grid,
                 min,
@@ -167,6 +216,6 @@ class ClipBucket implements Bucket {
     }
 }
 
-register(ClipBucket, 'ClipBucket', {omit: ['layers']});
+register(ClipBucket, 'ClipBucket', {omit: ['layers', 'clipGeometry']});
 
 export default ClipBucket;

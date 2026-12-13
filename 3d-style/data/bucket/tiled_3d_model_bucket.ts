@@ -8,6 +8,7 @@ import {clamp} from '../../../src/util/util';
 import {DEMSampler} from '../../../src/terrain/elevation';
 import {ZoomConstantExpression} from '../../../src/style-spec/expression/index';
 import {Aabb} from '../../../src/util/primitives';
+import EXTENT from '../../../src/style-spec/data/extent';
 import {vec3, mat4} from 'gl-matrix';
 import deepEqual from '../../../src/style-spec/util/deep_equal';
 import featureFilter, {type FeatureFilter} from '../../../src/style-spec/feature_filter/index';
@@ -22,7 +23,6 @@ import type {EvaluationFeature} from '../../../src/data/evaluation_feature';
 import type Context from '../../../src/gl/context';
 import type {FilterSpecification, ProjectionSpecification} from '../../../src/style-spec/types';
 import type Painter from '../../../src/render/painter';
-import type {vec4} from 'gl-matrix';
 import type {ITerrainRenderer} from '../../../src/render/terrain_plugin';
 import type FeatureIndex from '../../../src/data/feature_index';
 import type GridIndex from '../../../src/symbol/grid_index';
@@ -32,8 +32,9 @@ import type {FeatureState, GlobalProperties} from '../../../src/style-spec/expre
 import type {PossiblyEvaluatedValue} from '../../../src/style/properties';
 import type {ImageId} from '../../../src/style-spec/expression/types/image_id';
 
-const lookup = new Float32Array(512 * 512);
-const passLookup = new Uint8Array(512 * 512);
+// DEM flattening scratch, allocated on first use since only the main thread with terrain needs it
+let lookup: Float32Array | undefined;
+let passLookup: Uint8Array | undefined;
 
 const heightQueryAabbMinScratch: [number, number, number] = [0, 0, 0];
 const heightQueryAabbMaxScratch: [number, number, number] = [0, 0, 0];
@@ -70,38 +71,36 @@ function addAABBsToGridIndex(node: ModelNode, key: number, grid: GridIndex) {
 
 assert(PartNames.length === MODEL_PART_COUNT, 'the part style block must have one entry per part the tiler can tag');
 
+type Tiled3dModelEvaluationFeature = Omit<EvaluationFeature, 'id' | 'properties'> & {
+    readonly id: string;
+    properties: {height: number; part?: typeof PartNames[number]};
+};
+
 export class Tiled3dModelFeature {
-    feature: EvaluationFeature;
-    evaluatedColor: Array<vec4>;
-    evaluatedRMEA: Array<vec4>;
+    feature: Tiled3dModelEvaluationFeature;
     evaluatedTranslation: [number, number, number];
     evaluatedScale: [number, number, number];
     hiddenByReplacement: boolean;
     hasTranslucentParts!: boolean;
     node: ModelNode;
     aabb: Aabb;
-    emissionHeightBasedParams: Array<[number, number, number, number, number]>;
-    // The evaluated fields above, laid out as the shader's ModelPartStyleUniform block.
+    // Evaluated per-part paint, laid out as the shader's ModelPartStyleUniform block.
     partStyle: Float32Array;
+    // Emissive strength of a model without feature data, which has no part style.
+    emissiveStrength: number;
     partStyleUBO: ModelPartStyleUBO | null;
     needsPartStyleUBO: boolean;
     cameraCollisionOpacity: number;
     targetLod: number;
     state: FeatureState | null;
+    // BVH heights by tile coordinate, filled on the main thread by getHeightAtTileCoord, so never transferred
+    bvhHeightLookup: Map<number, number | null> | undefined;
     constructor(node: ModelNode) {
         this.node = node;
-        this.evaluatedRMEA = [[1, 0, 0, 1],
-            [1, 0, 0, 1],   // wall
-            [1, 0, 0, 1],   // door
-            [1, 0, 0, 1],   // roof
-            [0.4, 1, 0, 1], // window
-            [1, 0, 0, 1],   // lamp
-            [1, 0, 0, 1]];  // logo
         this.hiddenByReplacement = false;
         this.evaluatedTranslation = [0, 0, 0];
         this.evaluatedScale = [1, 1, 1];
-        this.evaluatedColor = [];
-        this.emissionHeightBasedParams = [];
+        this.emissiveStrength = 0;
         this.partStyle = new Float32Array(MODEL_PART_STYLE_FLOATS);
         this.partStyleUBO = null;
         this.needsPartStyleUBO = false;
@@ -230,7 +229,7 @@ class Tiled3dModelBucket implements Bucket {
         const layers = withStateUpdates ? this.stateDependentLayers : this.layers;
         if (!deepEqual(states, this.states)) {
             for (const layer of layers) {
-                this.evaluate(layer, states);
+                this.evaluate(layer, states, withStateUpdates);
             }
         }
         this.states = structuredClone(states);
@@ -312,55 +311,48 @@ class Tiled3dModelBucket implements Bucket {
         }
     }
 
-    evaluate(layer: ModelStyleLayer, states?: FeatureStates) {
+    evaluate(layer: ModelStyleLayer, states?: FeatureStates, isFeatureStateDelta: boolean = false) {
         const nodesInfo = this.getNodesInfo();
+        const canonical = this.id.canonical;
+        const changedIds = isFeatureStateDelta && states ? new Set(Object.keys(states)) : null;
         for (const nodeInfo of nodesInfo) {
             if (!nodeInfo.node.meshes) continue;
             const evaluationFeature = nodeInfo.feature;
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+            if (changedIds && !changedIds.has(String(evaluationFeature.id))) continue;
             const state = states && states[evaluationFeature.id];
             if (deepEqual(state, nodeInfo.state)) continue;
-            nodeInfo.state = structuredClone(state);
-            const hasFeatures = nodeInfo.node.meshes && nodeInfo.node.meshes[0].hasFeatureData;
-            const canonical = this.id.canonical;
+            nodeInfo.state = structuredClone(state)!;
+            const hasFeatures = nodeInfo.node.meshes[0]!.hasFeatureData;
             nodeInfo.hasTranslucentParts = false;
 
             if (hasFeatures) {
                 for (let i = 0; i < PartNames.length; i++) {
                     const part = PartNames[i];
-                    if (part.length) {
+                    if (part!.length) {
                         evaluationFeature.properties['part'] = part;
                     }
 
-                    const color = layer.paint.get('model-color').evaluate(evaluationFeature, state, canonical).toPremultipliedRenderColor(null);
+                    const color = layer.paint.get('model-color').evaluate(evaluationFeature, state!, canonical).toPremultipliedRenderColor(null);
 
-                    const colorMixIntensity = layer.paint.get('model-color-mix-intensity').evaluate(evaluationFeature, state, canonical);
-                    nodeInfo.evaluatedColor[i] = [color.r, color.g, color.b, colorMixIntensity];
+                    writePartStyle(nodeInfo.partStyle, i * 16, color,
+                        layer.paint.get('model-color-mix-intensity').evaluate(evaluationFeature, state!, canonical),
+                        layer.paint.get('model-roughness').evaluate(evaluationFeature, state!, canonical),
+                        // metallic is not styled; only windows are metallic
+                        part === 'window' ? 1 : 0,
+                        layer.paint.get('model-emissive-strength').evaluate(evaluationFeature, state!, canonical),
+                        layer.paint.get('model-height-based-emissive-strength-multiplier').evaluate(evaluationFeature, state!, canonical));
 
-                    nodeInfo.evaluatedRMEA[i][0] = layer.paint.get('model-roughness').evaluate(evaluationFeature, state, canonical);
-                    // For the first version metallic is not styled
-
-                    nodeInfo.evaluatedRMEA[i][2] = layer.paint.get('model-emissive-strength').evaluate(evaluationFeature, state, canonical);
-                    nodeInfo.evaluatedRMEA[i][3] = color.a;
-
-                    nodeInfo.emissionHeightBasedParams[i] = layer.paint.get('model-height-based-emissive-strength-multiplier').evaluate(evaluationFeature, state, canonical);
-
-                    if (!nodeInfo.hasTranslucentParts && color.a < 1.0) {
-                        nodeInfo.hasTranslucentParts = true;
-                    }
+                    if (color.a < 1) nodeInfo.hasTranslucentParts = true;
                 }
                 delete evaluationFeature.properties['part'];
             } else {
-
-                nodeInfo.evaluatedRMEA[0][2] = layer.paint.get('model-emissive-strength').evaluate(evaluationFeature, state, canonical);
+                nodeInfo.emissiveStrength = layer.paint.get('model-emissive-strength').evaluate(evaluationFeature, state!, canonical);
             }
 
-            nodeInfo.evaluatedTranslation = layer.paint.get('model-translation').evaluate(evaluationFeature, state, canonical);
-            nodeInfo.evaluatedScale = layer.paint.get('model-scale').evaluate(evaluationFeature, state, canonical);
+            nodeInfo.evaluatedTranslation = layer.paint.get('model-translation').evaluate(evaluationFeature, state!, canonical);
+            nodeInfo.evaluatedScale = layer.paint.get('model-scale').evaluate(evaluationFeature, state!, canonical);
 
-            // Last, so the block reflects everything this iteration evaluated.
             if (hasFeatures) {
-                buildPartStyle(nodeInfo);
                 if (nodeInfo.partStyleUBO) {
                     nodeInfo.partStyleUBO.update(nodeInfo.partStyle);
                 } else {
@@ -391,9 +383,9 @@ class Tiled3dModelBucket implements Bucket {
                     continue;
                 }
                 const vertices = node.footprint.vertices;
-                let elevation = dem.getElevationAt(vertices[0].x, vertices[0].y, true, true);
-                for (let i = 1; i < vertices.length; i++) {
-                    elevation = Math.min(elevation, dem.getElevationAt(vertices[i].x, vertices[i].y, true, true));
+                let elevation = dem.getElevationAt(vertices[0]!, vertices[1]!, true, true);
+                for (let i = 2; i < vertices.length; i += 2) {
+                    elevation = Math.min(elevation, dem.getElevationAt(vertices[i]!, vertices[i + 1]!, true, true));
                 }
                 node.elevation = elevation;
             }
@@ -416,7 +408,10 @@ class Tiled3dModelBucket implements Bucket {
         const demRes = dem._dem.dim;
 
         tiles.push(coord.canonical);
-        assert(lookup.length <= demRes * demRes);
+        if (!lookup || lookup.length < demRes * demRes) {
+            lookup = new Float32Array(demRes * demRes);
+            passLookup = new Uint8Array(demRes * demRes);
+        }
 
         let changed = false;
         for (const nodeInfo of this.getNodesInfo()) {
@@ -451,7 +446,7 @@ class Tiled3dModelBucket implements Bucket {
             let maxy = Math.min(maxDem.y + demAtt, demRes - 1);
             for (let y = miny; y <= maxy; ++y) {
                 for (let x = minx; x <= maxx; ++x) {
-                    passLookup[y * demRes + x] = 255;
+                    passLookup![y * demRes + x] = 255;
                 }
             }
 
@@ -462,16 +457,16 @@ class Tiled3dModelBucket implements Bucket {
             let count = 0;
             for (let celly = 0; celly < grid.cellsY; ++celly) {
                 for (let cellx = 0; cellx < grid.cellsX; ++cellx) {
-                    const cell = grid.cells[celly * grid.cellsX + cellx];
-                    if (!cell) {
+                    const cellIdx = celly * grid.cellsX + cellx;
+                    if (grid.cellOffsets[cellIdx] === grid.cellOffsets[cellIdx + 1]) {
                         continue;
                     }
                     const demP = dem.tileCoordToPixel(grid.min.x + cellx / grid.xScale, grid.min.y + celly / grid.yScale);
                     const demPMax = dem.tileCoordToPixel(grid.min.x + (cellx + 1) / grid.xScale, grid.min.y + (celly + 1) / grid.yScale);
                     for (let y = demP.y; y <= Math.min(demPMax.y + 1, demRes - 1); ++y) {
                         for (let x = demP.x; x <= Math.min(demPMax.x + 1, demRes - 1); ++x) {
-                            if (passLookup[y * demRes + x] === 255) {
-                                passLookup[y * demRes + x] = 0;
+                            if (passLookup![y * demRes + x] === 255) {
+                                passLookup![y * demRes + x] = 0;
                                 const height = dem.getElevationAtPixel(x, y);
                                 heightAcc += height;
                                 count++;
@@ -496,7 +491,7 @@ class Tiled3dModelBucket implements Bucket {
             changed = true;
             for (let y = miny; y <= maxy; ++y) {
                 for (let x = minx; x <= maxx; ++x) {
-                    if (passLookup[y * demRes + x] === 0) {
+                    if (passLookup![y * demRes + x] === 0) {
                         lookup[y * demRes + x] = dem._dem.set(x, y, avgHeight);
                     }
                 }
@@ -513,7 +508,7 @@ class Tiled3dModelBucket implements Bucket {
                     for (let x = minx; x <= maxx; ++x) {
                         const indexThis = y * demRes + x;
                         // If DEM pixel is not modified.
-                        if (passLookup[indexThis] === 255) {
+                        if (passLookup![indexThis] === 255) {
                             let maxDiff = 0;
                             let maxDiffAbs = 0;
                             let xoffset = -1;
@@ -521,10 +516,10 @@ class Tiled3dModelBucket implements Bucket {
                             for (let j = -1; j <= 1; ++j) {
                                 for (let i = -1; i <= 1; ++i) {
                                     const index = (y + j) * demRes + x + i;
-                                    if (passLookup[index] >= p) {
+                                    if (passLookup![index]! >= p) {
                                         continue;
                                     }
-                                    const diff = lookup[index];
+                                    const diff = lookup[index]!;
                                     const diffAbs = Math.abs(diff);
                                     if (diffAbs  > maxDiffAbs) {
                                         maxDiff = diff;
@@ -550,7 +545,7 @@ class Tiled3dModelBucket implements Bucket {
                                     next = (parent + child) / 2;
                                 }
                                 lookup[indexThis] = dem._dem.set(x, y, next);
-                                passLookup[indexThis] = p;
+                                passLookup![indexThis] = p;
                             }
                         }
                     }
@@ -570,7 +565,7 @@ class Tiled3dModelBucket implements Bucket {
     getNodesInfo(): Array<Tiled3dModelFeature> {
         if (this.filter) {
             return this.nodesInfo.filter((node) => {
-                return this.filter.filter(new EvaluationParameters(this.id.overscaledZ, {worldview: this.worldview}), node.feature, this.id.canonical);
+                return this.filter!.filter(new EvaluationParameters(this.id.overscaledZ, {worldview: this.worldview}), node.feature, this.id.canonical);
             });
         }
         return this.nodesInfo;
@@ -620,52 +615,54 @@ class Tiled3dModelBucket implements Bucket {
 
         for (const nodeInfo of this.getNodesInfo()) {
             assert(nodeInfo.node.meshes.length > 0);
-            const mesh = nodeInfo.node.meshes[0];
+            const mesh = nodeInfo.node.meshes[0]!;
             const meshAabb = mesh.transformedAabb;
             if (x < meshAabb.min[0] || y < meshAabb.min[1] || x > meshAabb.max[0] || y > meshAabb.max[1]) continue;
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             if (nodeInfo.node.hidden === true) return {height: Infinity, maxHeight: nodeInfo.feature.properties["height"], hidden: false, verticalScale: nodeInfo.evaluatedScale[2]};
 
-            mat4.invert(nodeInverse, nodeInfo.node.globalMatrix);
-            tmpVertex[0] = x;
-            tmpVertex[1] = y;
-            tmpVertex[2] = 0;
-            vec3.transformMat4(tmpVertex, tmpVertex, nodeInverse);
-
             if (nodeInfo.node.meshBVH) {
-                const qx = tmpVertex[0];
-                const qy = tmpVertex[1];
-                heightQueryAabbMinScratch[0] = qx - 1;
-                heightQueryAabbMinScratch[1] = qy - 1;
-                heightQueryAabbMinScratch[2] = -1000;
-                heightQueryAabbMaxScratch[0] = qx + 1;
-                heightQueryAabbMaxScratch[1] = qy + 1;
-                heightQueryAabbMaxScratch[2] = 1000;
-                const height = nodeInfo.node.meshBVH.findHighestPoint(heightQueryAabbMinScratch, heightQueryAabbMaxScratch);
+                // depends only on the node's static geometry, and symbols query the same anchors on every placement
+                const lookupKey = (x + EXTENT) * 4 * EXTENT + (y + EXTENT);
+                nodeInfo.bvhHeightLookup ??= new Map();
+                let height = nodeInfo.bvhHeightLookup.get(lookupKey);
+                if (height === undefined) {
+                    mat4.invert(nodeInverse, nodeInfo.node.globalMatrix);
+                    vec3.transformMat4(tmpVertex, vec3.set(tmpVertex, x, y, 0), nodeInverse);
+                    heightQueryAabbMinScratch[0] = tmpVertex[0] - 1;
+                    heightQueryAabbMinScratch[1] = tmpVertex[1] - 1;
+                    heightQueryAabbMinScratch[2] = -1000;
+                    heightQueryAabbMaxScratch[0] = tmpVertex[0] + 1;
+                    heightQueryAabbMaxScratch[1] = tmpVertex[1] + 1;
+                    heightQueryAabbMaxScratch[2] = 1000;
+                    height = nodeInfo.node.meshBVH.findHighestPoint(heightQueryAabbMinScratch, heightQueryAabbMaxScratch);
+                    nodeInfo.bvhHeightLookup.set(lookupKey, height);
+                }
                 if (height !== null) {
-                    return {height, maxHeight: nodeInfo.feature.properties["height"] as number, hidden: nodeInfo.hiddenByReplacement, verticalScale: nodeInfo.evaluatedScale[2]};
+                    return {height, maxHeight: nodeInfo.feature.properties["height"], hidden: nodeInfo.hiddenByReplacement, verticalScale: nodeInfo.evaluatedScale[2]};
                 }
                 continue;
             }
 
             if (!mesh.heightmap) continue;
 
+            mat4.invert(nodeInverse, nodeInfo.node.globalMatrix);
+            vec3.transformMat4(tmpVertex, vec3.set(tmpVertex, x, y, 0), nodeInverse);
+
             const xCell = ((tmpVertex[0] - mesh.aabb.min[0]) / (mesh.aabb.max[0] - mesh.aabb.min[0]) * HEIGHTMAP_DIM) | 0;
             const yCell = ((tmpVertex[1] - mesh.aabb.min[1]) / (mesh.aabb.max[1] - mesh.aabb.min[1]) * HEIGHTMAP_DIM) | 0;
             const heightmapIndex = Math.min(HEIGHTMAP_DIM - 1, yCell) * HEIGHTMAP_DIM + Math.min(HEIGHTMAP_DIM - 1, xCell);
             const heightValue = mesh.heightmap[heightmapIndex];
-            if (heightValue < 0 && nodeInfo.node.footprint) {
+            if (heightValue! < 0 && nodeInfo.node.footprint) {
                 // unpopulated cell. If it is in the building footprint, return undefined height
                 const candidates: number[] = [];
                 nodeInfo.node.footprint.grid.query(new Point(x, y), new Point(x, y), candidates);
                 if (candidates.length > 0) {
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                     return {height: undefined, maxHeight: nodeInfo.feature.properties["height"], hidden: nodeInfo.hiddenByReplacement, verticalScale: nodeInfo.evaluatedScale[2]};
                 }
                 continue;
             }
             if (nodeInfo.hiddenByReplacement) return; // better luck with the next source
-            return {height: heightValue, maxHeight: nodeInfo.feature.properties["height"] as number, hidden: false, verticalScale: nodeInfo.evaluatedScale[2]};
+            return {height: heightValue, maxHeight: nodeInfo.feature.properties["height"], hidden: false, verticalScale: nodeInfo.evaluatedScale[2]};
         }
     }
 }
@@ -690,61 +687,54 @@ function expressionRequiresReevaluation<T>(e: PossiblyEvaluatedValue<T>, brightn
 // precision, and requires updating the landmark baselines.
 function quantizeLikeLegacyEncoding(style: Float32Array, o: number) {
     // Roughness and metallic were a nibble each, emissive a byte spanning [0, 2], alpha a byte.
-    style[o + 4] = Math.floor(style[o + 4] * 15) * 16 / 255;
-    style[o + 5] = Math.floor(style[o + 5] * 15) * 16 / 255;
-    style[o + 6] = Math.min(Math.floor(style[o + 6] * 127.5 + 0.5), 255) / 255 * 2;
-    style[o + 7] = Math.floor(style[o + 7] * 255) / 255;
+    style[o + 4] = Math.floor(style[o + 4]! * 15) * 16 / 255;
+    style[o + 5] = Math.floor(style[o + 5]! * 15) * 16 / 255;
+    style[o + 6] = Math.min(Math.floor(style[o + 6]! * 127.5 + 0.5), 255) / 255 * 2;
+    style[o + 7] = Math.floor(style[o + 7]! * 255) / 255;
 
     // The two gradient values were a byte each, but were decoded with a 255/256 scale instead of
     // 255/255, so a styled value of 1 read back as 0.99609. That also reproduces the neutral
     // gradient, whose values were both 0xFF.
-    const valueBegin = Math.floor(style[o + 10] * 255) / 256;
-    const valueFinish = Math.floor((style[o + 10] + style[o + 11]) * 255) / 256;
+    const valueBegin = Math.floor(style[o + 10]! * 255) / 256;
+    const valueFinish = Math.floor((style[o + 10]! + style[o + 11]!) * 255) / 256;
     style[o + 10] = valueBegin;
     style[o + 11] = valueFinish - valueBegin;
 }
 
-// Generates the per-part style values, four vec4 each, that the model vertex shader reads as
+// Writes one part's style values, four vec4 at offset o, that the model vertex shader reads as
 // ModelPartStyle.
-function buildPartStyle(nodeInfo: Tiled3dModelFeature) {
-    const style = nodeInfo.partStyle;
-    for (let part = 0; part < PartNames.length; part++) {
-        const colorMix = nodeInfo.evaluatedColor[part];
-        const rmea = nodeInfo.evaluatedRMEA[part];
-        const gradient = nodeInfo.emissionHeightBasedParams[part];
+function writePartStyle(style: Float32Array, o: number, color: {r: number, g: number, b: number, a: number},
+    colorMixIntensity: number, roughness: number, metallic: number, emissive: number, gradient: number[]) {
+    const begin = clamp(gradient[0]!, 0, 1);
+    const finish = clamp(gradient[1]!, 0, 1);
 
-        const begin = clamp(gradient[0], 0, 1);
-        const finish = clamp(gradient[1], 0, 1);
+    style[o] = color.r;
+    style[o + 1] = color.g;
+    style[o + 2] = color.b;
+    style[o + 3] = clamp(colorMixIntensity, 0, 1);
 
-        const o = part * 16;
-        style[o] = colorMix[0];
-        style[o + 1] = colorMix[1];
-        style[o + 2] = colorMix[2];
-        style[o + 3] = clamp(colorMix[3], 0, 1);
+    style[o + 4] = roughness;
+    style[o + 5] = metallic;
+    style[o + 6] = clamp(emissive, 0, 2);
+    style[o + 7] = color.a;
 
-        style[o + 4] = rmea[0];
-        style[o + 5] = rmea[1];
-        style[o + 6] = clamp(rmea[2], 0, 2);
-        style[o + 7] = rmea[3];
-
-        if (begin !== finish) {
-            style[o + 8] = begin;
-            style[o + 9] = finish;
-            style[o + 10] = clamp(gradient[2], 0, 1);
-            style[o + 11] = clamp(gradient[3], 0, 1) - style[o + 10];
-            style[o + 12] = Math.pow(10, clamp(gradient[4], -1, 1));
-        } else {
-            // Flat multiplier of 1 spanning the full mesh height. A zero span would divide by zero
-            // in the shader.
-            style[o + 8] = 0;
-            style[o + 9] = 1;
-            style[o + 10] = 1;
-            style[o + 11] = 0;
-            style[o + 12] = 1;
-        }
-
-        quantizeLikeLegacyEncoding(style, o);
+    if (begin !== finish) {
+        style[o + 8] = begin;
+        style[o + 9] = finish;
+        style[o + 10] = clamp(gradient[2]!, 0, 1);
+        style[o + 11] = clamp(gradient[3]!, 0, 1) - style[o + 10]!;
+        style[o + 12] = Math.pow(10, clamp(gradient[4]!, -1, 1));
+    } else {
+        // Flat multiplier of 1 spanning the full mesh height. A zero span would divide by zero
+        // in the shader.
+        style[o + 8] = 0;
+        style[o + 9] = 1;
+        style[o + 10] = 1;
+        style[o + 11] = 0;
+        style[o + 12] = 1;
     }
+
+    quantizeLikeLegacyEncoding(style, o);
 }
 
 register(Tiled3dModelBucket, 'Tiled3dModelBucket', {omit: ['layers']});

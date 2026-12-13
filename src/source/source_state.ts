@@ -11,6 +11,9 @@ export type LayerFeatureStates = {
     [layer: string]: FeatureStates;
 };
 
+type FeatureDeletions = {[feature: string]: FeatureState | null};
+type LayerFeatureDeletions = {[layer: string]: FeatureDeletions | null};
+
 /**
  * SourceFeatureState manages the state and pending changes
  * to features in a source, separated by source layer.
@@ -23,7 +26,7 @@ export type LayerFeatureStates = {
 class SourceFeatureState {
     state: LayerFeatureStates;
     stateChanges: LayerFeatureStates;
-    deletedStates: LayerFeatureStates;
+    deletedStates: LayerFeatureDeletions;
 
     constructor() {
         // Feature IDs flow in from public API calls like `map.setFeatureState`
@@ -36,33 +39,37 @@ class SourceFeatureState {
         // lookups produce own properties instead.
         this.state = Object.create(null) as LayerFeatureStates;
         this.stateChanges = Object.create(null) as LayerFeatureStates;
-        this.deletedStates = Object.create(null) as LayerFeatureStates;
+        this.deletedStates = Object.create(null) as LayerFeatureDeletions;
     }
 
     updateState(sourceLayer: string, featureId: number | string, newState: FeatureState) {
         const feature = String(featureId);
-        this.stateChanges[sourceLayer] = this.stateChanges[sourceLayer] || Object.create(null) as FeatureStates;
-        this.stateChanges[sourceLayer][feature] = this.stateChanges[sourceLayer][feature] || Object.create(null) as FeatureState;
-        Object.assign(this.stateChanges[sourceLayer][feature], newState);
+        const layerChanges = this.stateChanges[sourceLayer] = this.stateChanges[sourceLayer] || Object.create(null) as FeatureStates;
+        const featureChanges = layerChanges[feature] = layerChanges[feature] || Object.create(null) as FeatureState;
+        Object.assign(featureChanges, newState);
 
-        if (this.deletedStates[sourceLayer] === null) {
-            this.deletedStates[sourceLayer] = Object.create(null) as FeatureStates;
+        const layerDeletions = this.deletedStates[sourceLayer];
+        if (layerDeletions === null) {
+            const deletions = this.deletedStates[sourceLayer] = Object.create(null) as FeatureDeletions;
             for (const ft in this.state[sourceLayer]) {
-                if (ft !== feature) this.deletedStates[sourceLayer][ft] = null;
+                if (ft !== feature) deletions[ft] = null;
             }
-        } else {
-            const featureDeletionQueued = this.deletedStates[sourceLayer] && this.deletedStates[sourceLayer][feature] === null;
-            if (featureDeletionQueued) {
-                this.deletedStates[sourceLayer][feature] = Object.create(null) as FeatureState;
-                for (const prop in this.state[sourceLayer][feature]) {
-                    if (!newState[prop]) this.deletedStates[sourceLayer][feature][prop] = null;
-                }
-            } else {
-                for (const key in newState) {
-                    const deletionInQueue = this.deletedStates[sourceLayer] && this.deletedStates[sourceLayer][feature] && this.deletedStates[sourceLayer][feature][key] === null;
-                    if (deletionInQueue) delete this.deletedStates[sourceLayer][feature][key];
-                }
+            return;
+        }
+        if (!layerDeletions) return;
+
+        const featureDeletions = layerDeletions[feature];
+        if (featureDeletions === null) {
+            const deletions = layerDeletions[feature] = Object.create(null) as FeatureState;
+            for (const prop in this.state[sourceLayer]![feature]) {
+                if (!newState[prop]) deletions[prop] = null;
             }
+            return;
+        }
+        if (!featureDeletions) return;
+
+        for (const key in newState) {
+            if (featureDeletions[key] === null) delete featureDeletions[key];
         }
     }
 
@@ -72,7 +79,7 @@ class SourceFeatureState {
 
         const feature = String(featureId);
 
-        this.deletedStates[sourceLayer] = this.deletedStates[sourceLayer] || Object.create(null) as FeatureStates;
+        this.deletedStates[sourceLayer] = this.deletedStates[sourceLayer] || Object.create(null) as FeatureDeletions;
 
         if (key && featureId !== undefined) {
             if (this.deletedStates[sourceLayer][feature] !== null) {
@@ -83,7 +90,7 @@ class SourceFeatureState {
             const updateInQueue = this.stateChanges[sourceLayer] && this.stateChanges[sourceLayer][feature];
             if (updateInQueue) {
                 this.deletedStates[sourceLayer][feature] = Object.create(null) as FeatureState;
-                for (key in this.stateChanges[sourceLayer][feature]) this.deletedStates[sourceLayer][feature][key] = null;
+                for (key in this.stateChanges[sourceLayer]![feature]) this.deletedStates[sourceLayer][feature][key] = null;
 
             } else {
                 this.deletedStates[sourceLayer][feature] = null;
@@ -93,7 +100,7 @@ class SourceFeatureState {
         }
     }
 
-    getState(sourceLayer: string): FeatureStates;
+    getState(sourceLayer: string, featureId?: undefined): FeatureStates;
     getState(sourceLayer: string, featureId: number | string): FeatureState;
     getState(sourceLayer: string, featureId?: number | string): FeatureState | FeatureStates {
         const base = this.state[sourceLayer] || (Object.create(null) as FeatureStates);
@@ -131,7 +138,7 @@ class SourceFeatureState {
         tile.refreshFeatureState(painter);
     }
 
-    coalesceChanges(tiles: Record<string | number, Tile>, painter: Painter) {
+    coalesceChanges(tiles: Map<number, Tile>, painter?: Painter | null) {
         //track changes with full state objects, but only for features that got modified
         const featuresChanged: LayerFeatureStates = Object.create(null) as LayerFeatureStates;
 
@@ -160,11 +167,11 @@ class SourceFeatureState {
                     const deleteWholeFeatureState = this.deletedStates[sourceLayer][feature] === null;
                     if (deleteWholeFeatureState) this.state[sourceLayer][feature] = Object.create(null) as FeatureState;
                     else if (this.state[sourceLayer][feature]) {
-                        for (const key of Object.keys(this.deletedStates[sourceLayer][feature])) {
+                        for (const key of Object.keys(this.deletedStates[sourceLayer][feature]!)) {
                             delete this.state[sourceLayer][feature][key];
                         }
                     }
-                    layerStates[feature] = this.state[sourceLayer][feature];
+                    layerStates[feature] = this.state[sourceLayer][feature]!;
                 }
             }
 
@@ -177,8 +184,7 @@ class SourceFeatureState {
 
         if (Object.keys(featuresChanged).length === 0) return;
 
-        for (const id in tiles) {
-            const tile = tiles[id];
+        for (const tile of tiles.values()) {
             tile.refreshFeatureState(painter, featuresChanged);
         }
     }

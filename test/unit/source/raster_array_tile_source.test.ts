@@ -24,7 +24,7 @@ function createSource() {
     source.map = {
         triggerRepaint: vi.fn(),
         painter: {_terrain: null},
-        style: {getSourceCache: () => null},
+        style: {getSourceCache: (): null => null},
     } as unknown as MapboxMap;
 
     return source;
@@ -231,6 +231,21 @@ describe('RasterArrayTileSource maxzoom cascade discovery', () => {
 
         expect(source.getDataMaxzoom()).toBe(3);
     });
+
+    test('reload seeds data maxzoom again from the new TileJSON metadata', () => {
+        const source = createSource();
+        vi.spyOn(source, 'load').mockImplementation(() => {});
+        source.onAdd(source.map);
+        source.maxzoom = 5;
+        source.fire(new Event('data', {dataType: 'source', sourceDataType: 'metadata'}));
+        (source as unknown as {_narrowDataMaxzoom: (z: number) => void})._narrowDataMaxzoom(3);
+
+        source.reload();
+        source.maxzoom = 8;
+        source.fire(new Event('data', {dataType: 'source', sourceDataType: 'metadata'}));
+
+        expect(source.getDataMaxzoom()).toBe(8);
+    });
 });
 
 describe('RasterArrayTileSource#collectOverzoomParentTileIDs', () => {
@@ -243,7 +258,7 @@ describe('RasterArrayTileSource#collectOverzoomParentTileIDs', () => {
     test('returns nothing when source has no overzoomed tiles and no dataMaxzoom', () => {
         const source = createSource();
 
-        const result = source.collectOverzoomParentTileIDs({}, []);
+        const result = source.collectOverzoomParentTileIDs(new Map(), []);
         expect(result).toEqual([]);
     });
 
@@ -252,10 +267,10 @@ describe('RasterArrayTileSource#collectOverzoomParentTileIDs', () => {
         const parent = tile(4, 10, 10);
         const child = tile(8, 169, 162, parent);
 
-        const tiles = {
-            [parent.tileID.key]: parent,
-            [child.tileID.key]: child,
-        };
+        const tiles = new Map([
+            [parent.tileID.key, parent],
+            [child.tileID.key, child],
+        ]);
 
         const result = source.collectOverzoomParentTileIDs(tiles, []);
         expect(result).toHaveLength(1);
@@ -269,9 +284,9 @@ describe('RasterArrayTileSource#collectOverzoomParentTileIDs', () => {
         const child = tile(8, 169, 162, parent);
 
         // Note: parent NOT in cache map.
-        const tiles = {
-            [child.tileID.key]: child,
-        };
+        const tiles = new Map([
+            [child.tileID.key, child],
+        ]);
 
         const result = source.collectOverzoomParentTileIDs(tiles, []);
         expect(result).toEqual([]);
@@ -281,9 +296,9 @@ describe('RasterArrayTileSource#collectOverzoomParentTileIDs', () => {
         const source = createSource();
         (source as unknown as {_dataMaxzoom: number})._dataMaxzoom = 4;
         const parent = tile(4, 10, 10);
-        const tiles = {
-            [parent.tileID.key]: parent,
-        };
+        const tiles = new Map([
+            [parent.tileID.key, parent],
+        ]);
 
         const idealTileID = new OverscaledTileID(8, 0, 8, 169, 162);
 
@@ -301,7 +316,7 @@ describe('RasterArrayTileSource#collectOverzoomParentTileIDs', () => {
     test('does not retain parents for ideal tiles at or below dataMaxzoom', () => {
         const source = createSource();
         (source as unknown as {_dataMaxzoom: number})._dataMaxzoom = 4;
-        const tiles = {};
+        const tiles = new Map<number, RasterArrayTile>();
 
         const idealTileID = new OverscaledTileID(4, 0, 4, 10, 10);
 
@@ -442,7 +457,7 @@ describe('RasterArrayTileSource TileJSON integration', () => {
             _refreshExpiredTiles: true,
             style: {clearSource: () => {}},
             painter: {_terrain: null},
-            getWorldview: () => undefined,
+            getWorldview: (): undefined => undefined,
             triggerRepaint: vi.fn(),
         } as unknown as MapboxMap);
 

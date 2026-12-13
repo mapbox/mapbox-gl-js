@@ -11,14 +11,14 @@ import Texture from '../render/texture';
 import {resolveTileProvider, loadTileProvider, processTileJSON} from './tile_provider';
 
 import type {TileProvider} from './tile_provider';
-import type {ISource, SourceEvents, SourceRasterLayer} from './source';
+import type {ISource, SourceEvents} from './source';
+import type {SourceRasterLayer, TileJSON} from '../types/tilejson';
 import type {OverscaledTileID} from './tile_id';
 import type {Map} from '../ui/map';
 import type Dispatcher from '../util/dispatcher';
 import type Tile from './tile';
 import type {Callback} from '../types/callback';
 import type {Cancelable} from '../types/cancelable';
-import type {TileJSON} from '../types/tilejson';
 import type {
     RasterSourceSpecification,
     RasterDEMSourceSpecification,
@@ -97,7 +97,7 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
         this.tileSize = 512;
         this._loaded = false;
 
-        this._options = {type: 'raster', ...options};
+        this._options = {type: 'raster', ...(options as Omit<typeof options, 'type'>)};
         Object.assign(this, pick(options, ['url', 'scheme', 'tileSize']));
     }
 
@@ -119,7 +119,7 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
                     this.rasterLayerIds = this.rasterLayers.map(layer => layer.id);
                 }
 
-                this.tileBounds = TileBounds.fromTileJSON(tileJSON);
+                this.tileBounds = new TileBounds(tileJSON);
                 postTurnstileEvent(tileJSON.tiles);
 
                 // `content` is included here to prevent a race condition where `Style#updateSources` is called
@@ -211,7 +211,7 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
     reload() {
         this.cancelTileJSONRequest();
         const fqid = makeFQID(this.id, this.scope);
-        this.load(() => this.map.style.clearSource(fqid));
+        this.load(() => this.map.style!.clearSource(fqid));
     }
 
     /**
@@ -253,6 +253,48 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
     setUrl(url: string): this {
         this.url = url;
         this._options.url = url;
+        this.reload();
+
+        return this;
+    }
+
+    /**
+     * Sets the source `minzoom` property and re-renders the map.
+     *
+     * @param {number} minzoom The minimum zoom level for which the source has tiles.
+     * @returns {RasterTileSource} Returns itself to allow for method chaining.
+     * @example
+     * map.addSource('source-id', {
+     *     type: 'raster',
+     *     url: 'mapbox://mapbox.satellite'
+     * });
+     *
+     * // Show no tiles from this source below zoom level 4.
+     * map.getSource('source-id').setMinzoom(4);
+     */
+    setMinzoom(minzoom: number): this {
+        this._options.minzoom = minzoom;
+        this.reload();
+
+        return this;
+    }
+
+    /**
+     * Sets the source `maxzoom` property and re-renders the map.
+     *
+     * @param {number} maxzoom The maximum zoom level for which the source has tiles. Above this zoom level, the map overscales the tiles from this level.
+     * @returns {RasterTileSource} Returns itself to allow for method chaining.
+     * @example
+     * map.addSource('source-id', {
+     *     type: 'raster',
+     *     url: 'mapbox://mapbox.satellite'
+     * });
+     *
+     * // Overscale the tiles of zoom level 10 at higher zoom levels.
+     * map.getSource('source-id').setMaxzoom(10);
+     */
+    setMaxzoom(maxzoom: number): this {
+        this._options.maxzoom = maxzoom;
         this.reload();
 
         return this;
@@ -373,7 +415,7 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
 
     unloadTile(tile: Tile, callback?: Callback<undefined>) {
         // Cache the tile texture to avoid re-allocating Textures if they'll just be reloaded
-        if (tile.texture && tile.texture instanceof Texture) {
+        if ((tile.texture && tile.texture instanceof Texture) || tile.demTexture) {
             // Clean everything else up owned by the tile, but preserve the texture.
             // Destroy first to prevent racing with the texture cache being popped.
             tile.destroy(false);
@@ -381,6 +423,9 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
             // Save the texture to the cache
             if (tile.texture && tile.texture instanceof Texture) {
                 this.map.painter.saveTileTexture(tile.texture);
+            }
+            if (tile.demTexture) {
+                this.map.painter.saveTileTexture(tile.demTexture);
             }
         } else {
             tile.destroy();

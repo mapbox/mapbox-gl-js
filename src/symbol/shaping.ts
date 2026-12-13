@@ -5,7 +5,7 @@ import {
     needsRotationInVerticalMode
 } from '../util/script_detection';
 import verticalizePunctuation from '../util/verticalize_punctuation';
-import {plugin as rtlTextPlugin} from '../source/rtl_text_plugin';
+import {rtl} from './rtl_text';
 import ONE_EM from './one_em';
 import {warnOnce} from '../util/util';
 import {GLYPH_PBF_BORDER} from '../style/parse_glyph_pbf';
@@ -80,7 +80,7 @@ class TaggedString {
     static fromFeature(text: Formatted, defaultFontStack: string, pixelRatio: number, textSizeFactor: number = 1): TaggedString {
         const result = new TaggedString();
         for (let i = 0; i < text.sections.length; i++) {
-            const section = text.sections[i];
+            const section = text.sections[i]!;
             if (!section.image) {
                 result.addTextSection(section, defaultFontStack);
             } else {
@@ -95,7 +95,7 @@ class TaggedString {
     }
 
     getSection(index: number): SectionOptions {
-        return this.sections[this.sectionIndex[index]];
+        return this.sections[this.sectionIndex[index]!]!;
     }
 
     getSections(): Array<SectionOptions> {
@@ -103,11 +103,11 @@ class TaggedString {
     }
 
     getSectionIndex(index: number): number {
-        return this.sectionIndex[index];
+        return this.sectionIndex[index]!;
     }
 
     getCodePoint(index: number): number {
-        return this.text.codePointAt(index);
+        return this.text.codePointAt(index)!;
     }
 
     verticalizePunctuation(skipContextChecking: boolean) {
@@ -144,7 +144,7 @@ class TaggedString {
     }
 
     getMaxScale(): number {
-        return this.sectionIndex.reduce((max, index) => Math.max(max, this.sections[index].scale), 0);
+        return this.sectionIndex.reduce((max, index) => Math.max(max, this.sections[index]!.scale), 0);
     }
 
     addTextSection(section: FormattedSection, defaultFontStack: string) {
@@ -205,7 +205,7 @@ function dropUnsupportedImages(input: TaggedString, imagePositions: ImagePositio
     const firstDropped = input.sections.findIndex((section) => isUnsupportedImageSection(section, imagePositions));
     if (firstDropped === -1) return;
 
-    warnOnce(`SDF image ${input.sections[firstDropped].image.id.name} is not supported in text-field`);
+    warnOnce(`SDF image ${input.sections[firstDropped]!.image!.id.name} is not supported in text-field`);
 
     const droppedSections = input.sections.map((section) => isUnsupportedImageSection(section, imagePositions));
 
@@ -213,9 +213,9 @@ function dropUnsupportedImages(input: TaggedString, imagePositions: ImagePositio
     const sectionIndex: Array<number> = [];
     for (let index = 0; index < input.length(); index++) {
         const section = input.sectionIndex[index];
-        if (droppedSections[section]) continue;
+        if (droppedSections[section!]) continue;
         text += input.text[index];
-        sectionIndex.push(section);
+        sectionIndex.push(section!);
     }
     input.text = text;
     input.sectionIndex = sectionIndex;
@@ -251,10 +251,9 @@ function shapeText(
     writingMode: Orientation,
     allowVerticalPlacement: boolean,
     layoutTextSize: number,
-    layoutTextSizeThisZoom: number,
     pixelRatio: number = 1,
     textSizeFactor: number = 1
-): Shaping {
+): Shaping | undefined {
     const logicalInput = TaggedString.fromFeature(text, defaultFontStack, pixelRatio, textSizeFactor);
 
     if (writingMode === WritingMode.vertical) {
@@ -278,12 +277,16 @@ function shapeText(
 
     let lines: Array<TaggedString> = [];
 
+    // An image in a label keeps a fixed pixel size, so its extent in em is measured against a single
+    // reference text size, and both the line breaking and the layout below have to use the same one.
+    // The largest size the bucket can be drawn at is the only safe reference: the size at the bucket zoom
+    // may be zero, or close to it, when `text-size` grows from zero across the zoom range of the tile, and
+    // dividing by it makes the image explode over the whole range the tile is shown at.
     const lineBreaks = determineLineBreaks(logicalInput, spacing, maxWidth, glyphMap, imagePositions, layoutTextSize, textSizeFactor);
 
-    const {processBidirectionalText, processStyledBidirectionalText} = rtlTextPlugin;
-    if (processBidirectionalText && logicalInput.sections.length === 1) {
+    if (rtl && logicalInput.sections.length === 1) {
         // Bidi doesn't have to be style-aware
-        const untaggedLines = processBidirectionalText(logicalInput.toString(), lineBreaks);
+        const untaggedLines = rtl.processBidirectionalText(logicalInput.toString(), lineBreaks);
         for (const line of untaggedLines) {
             const taggedLine = new TaggedString();
             taggedLine.text = line;
@@ -293,9 +296,8 @@ function shapeText(
             }
             lines.push(taggedLine);
         }
-    } else if (processStyledBidirectionalText) {
-        // Need version of mapbox-gl-rtl-text with style support for combining RTL text with formatting
-        const processedLines = processStyledBidirectionalText(logicalInput.text, logicalInput.sectionIndex, lineBreaks);
+    } else if (rtl) {
+        const processedLines = rtl.processStyledBidirectionalText(logicalInput.text, logicalInput.sectionIndex, lineBreaks);
         for (const line of processedLines) {
             const taggedLine = new TaggedString();
             taggedLine.text = line[0];
@@ -321,7 +323,7 @@ function shapeText(
         hasBaseline: false
     };
 
-    shapeLines(shaping, glyphMap, glyphPositions, imagePositions, lines, lineHeight, textAnchor, textJustify, writingMode, spacing, allowVerticalPlacement, layoutTextSizeThisZoom, textSizeFactor);
+    shapeLines(shaping, glyphMap, glyphPositions, imagePositions, lines, lineHeight, textAnchor, textJustify, writingMode, spacing, allowVerticalPlacement, layoutTextSize, textSizeFactor);
 
     if (isEmpty(positionedLines)) return undefined;
 
@@ -375,7 +377,7 @@ function getGlyphAdvance(
 ): number {
     if (!section.image) {
         const positions = glyphMap[section.fontStack];
-        const glyph = positions && positions.glyphs[codePoint];
+        const glyph = positions && positions.glyphs![codePoint];
         if (!glyph) return 0;
         return glyph.metrics.advance * section.scale + spacing;
     } else {
@@ -557,7 +559,7 @@ function shapeLines(shaping: Shaping,
                     writingMode: Orientation,
                     spacing: number,
                     allowVerticalPlacement: boolean,
-                    layoutTextSizeThisZoom: number,
+                    layoutTextSize: number,
                     textSizeFactor: number) {
 
     let x = 0;
@@ -591,7 +593,7 @@ function shapeLines(shaping: Shaping,
 
         const lineMaxScale = line.getMaxScale();
         const maxLineOffset = (lineMaxScale - 1) * ONE_EM;
-        const positionedLine = {positionedGlyphs: [], lineOffset: 0};
+        const positionedLine: PositionedLine = {positionedGlyphs: [], lineOffset: 0};
         shaping.positionedLines[lineIndex] = positionedLine;
         const positionedGlyphs = positionedLine.positionedGlyphs;
         let lineOffset = 0.0;
@@ -645,7 +647,7 @@ function shapeLines(shaping: Shaping,
                 }
                 const glyphData = glyphMap[section.fontStack];
                 if (!glyphData) continue;
-                const glyph = glyphData.glyphs[codePoint];
+                const glyph = glyphData.glyphs![codePoint];
                 if (!glyph) continue;
 
                 metrics = glyph.metrics;
@@ -687,7 +689,7 @@ function shapeLines(shaping: Shaping,
                 // If needed, allow to set scale factor for an image using
                 // alias "image-scale" that could be alias for "font-scale"
                 // when FormattedSection is an image section.
-                sectionScale = sectionScale * ONE_EM / layoutTextSizeThisZoom;
+                sectionScale = sectionScale * ONE_EM / layoutTextSize;
 
                 metrics = {width: scaledWidth,
                     height: scaledHeight,
@@ -702,12 +704,10 @@ function shapeLines(shaping: Shaping,
                     // Based on node-fontnik: 'top = heightAboveBaseline - Ascender'(it is not valid for locally
                     // generated glyph). Since the top is a constant: glyph's borderSize. So if we set image glyph with
                     // 'ascender = height', it means we pull down the glyph under baseline with a distance of glyph's borderSize.
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
                     const imageAscender = metrics.height;
                     glyphOffset = -imageAscender * sectionScale;
 
                 }
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
                 verticalAdvance = metrics.advance;
 
                 // Difference between height of an image and one EM at max line scale.
@@ -718,10 +718,8 @@ function shapeLines(shaping: Shaping,
                 }
             }
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
             positionedGlyphs.push({glyph: codePoint, image, x, y: y + glyphOffset, vertical, scale: sectionScale, localGlyph: metrics.localGlyph, fontStack: section.fontStack, sectionIndex, metrics, rect});
             if (!vertical) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 x += metrics.advance * sectionScale + spacing;
             } else {
                 shaping.verticalizable = true;
@@ -736,11 +734,9 @@ function shapeLines(shaping: Shaping,
             // Justify the line so that its top is aligned with the current height of y, and its horizontal coordinates
             // are justified according to the TextJustifyType
             if (hasBaseline) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                 justifyLine(positionedGlyphs, justify, lineOffset, baselineOffset, lineHeight * lineMaxScale / 2);
             } else {
                 // Scaled line height offset is counted in glyphOffset, so here just use an unscaled line height
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                 justifyLine(positionedGlyphs, justify, lineOffset, 0, lineHeight / 2);
             }
         }
@@ -774,13 +770,13 @@ function justifyLine(positionedGlyphs: Array<PositionedGlyph>,
         return;
     }
     const end = positionedGlyphs.length - 1;
-    const lastGlyph = positionedGlyphs[end];
+    const lastGlyph = positionedGlyphs[end]!;
     const lastAdvance = lastGlyph.metrics.advance * lastGlyph.scale;
     const lineIndent = (lastGlyph.x + lastAdvance) * justify;
 
     for (let j = 0; j <= end; j++) {
-        positionedGlyphs[j].x -= lineIndent;
-        positionedGlyphs[j].y += lineOffset + baselineOffset + halfLineHeight;
+        positionedGlyphs[j]!.x -= lineIndent;
+        positionedGlyphs[j]!.y += lineOffset + baselineOffset + halfLineHeight;
     }
 }
 

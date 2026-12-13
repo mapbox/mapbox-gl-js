@@ -1,0 +1,87 @@
+{
+  "description": "raster-mask with clip-path-exclude where the mask source has no data: the mask source's tiles fail to load and its bounds start at the middle of the image, so the image is drawn in the left half, where the mask source has no data, and nowhere in the right half, where the mask data isn't known.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {
+          "platform-tag-contains": "native",
+          "reason": "not implemented in gl-native yet - MAPSNAT-4548"
+        }
+      ],
+      "height": 256,
+      "width": 256
+    }
+  },
+  "center": [
+    -122.514426,
+    37.562984
+  ],
+  "zoom": 16,
+  "sources": {
+    "image": {
+      "type": "image",
+      "coordinates": [
+        [
+          -122.51596391201019,
+          37.56238816766053
+        ],
+        [
+          -122.51467645168304,
+          37.56410183312965
+        ],
+        [
+          -122.51309394836426,
+          37.563391708549425
+        ],
+        [
+          -122.51423120498657,
+          37.56161849366671
+        ]
+      ],
+      "url": "local://image/0.png"
+    },
+    "mask": {
+      "type": "vector",
+      "tiles": [
+        "asset://missing/{z}/{x}/{y}.pbf"
+      ],
+      "bounds": [
+        -122.51403,
+        -85,
+        180,
+        85
+      ]
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "red"
+      }
+    },
+    {
+      "id": "mask-fill",
+      "type": "fill",
+      "source": "mask",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "lime",
+        "fill-opacity": 0
+      }
+    },
+    {
+      "id": "image",
+      "type": "raster",
+      "source": "image",
+      "paint": {
+        "raster-fade-duration": 0,
+        "raster-mask": "mask-fill",
+        "raster-mask-mode": "clip-path-exclude"
+      }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import ValidationError from '../error/validation_error';
-import {unbundle} from '../util/unbundle_jsonlint';
+import {unbundle, deepUnbundle} from '../util/unbundle_jsonlint';
 import validateArray from './validate_array';
 import validateObject from './validate_object';
 import validateFilter from './validate_filter';
@@ -72,6 +72,11 @@ export default function validateLayer(options: LayerValidatorOptions): Validatio
         } else {
             type = unbundle(parent.type) as string;
         }
+    } else if (type === 'clip' && isObject(layer.layout) && unbundle((layer.layout as Record<string, unknown>)['clip-layer-geometry']) != null) {
+        // The clip polygons come from other layers
+        if (layer.source !== undefined) {
+            errors.push(new ValidationError(key, layer.source, 'a clip layer with "clip-layer-geometry" must not set "source"'));
+        }
     } else if (!(type === 'background' || type === 'sky' || type === 'slot' || type === 'placement-group')) {
         if (!layer.source) {
             errors.push(new ValidationError(key, layer, 'missing required property "source"'));
@@ -103,6 +108,46 @@ export default function validateLayer(options: LayerValidatorOptions): Validatio
                 errors.push(new ValidationError(key, layer, `layer "${layer.id as string}" specifies a line-trim-offset, which requires the GeoJSON source to have \`lineMetrics\` enabled.`));
             } else if (type === 'raster-particle' && sourceType !== 'raster-array') {
                 errors.push(new ValidationError(key, layer.source, `layer "${layer.id as string}" requires a \'raster-array\' source.`));
+            }
+        }
+    }
+
+    if (type === 'raster' && isObject(layer.paint)) {
+        const paint = layer.paint as Record<string, unknown>;
+        const maskId = unbundle(paint['raster-mask']);
+        const importId = unbundle(paint['raster-mask-import']);
+        if (isString(maskId) && maskId) {
+            if (isString(importId) && importId) {
+                // The featureset itself can only be checked once the import has loaded.
+                if (!(style.imports || []).some((i) => unbundle(i.id) === importId)) {
+                    errors.push(new ValidationError(`${key}.paint.raster-mask-import`, paint['raster-mask-import'], `import "${importId}" not found`));
+                }
+            } else {
+                const maskLayer = (style.layers || []).find((l) => unbundle(l.id) === maskId);
+                if (!maskLayer) {
+                    errors.push(new ValidationError(`${key}.paint.raster-mask`, paint['raster-mask'], `layer "${maskId}" not found`));
+                } else if (unbundle(maskLayer.type) !== 'fill') {
+                    errors.push(new ValidationError(`${key}.paint.raster-mask`, paint['raster-mask'], `layer "${maskId}" must be a "fill" layer`));
+                }
+            }
+        }
+    }
+
+    if (type === 'clip' && isObject(layer.layout)) {
+        const rawGeometry = (layer.layout as Record<string, unknown>)['clip-layer-geometry'];
+        const geometry = deepUnbundle(rawGeometry);
+        const geometryKey = `${key}.layout.clip-layer-geometry`;
+        if (isString(geometry)) {
+            const fillLayer = (style.layers || []).find((l) => unbundle(l.id) === geometry);
+            if (!fillLayer) {
+                errors.push(new ValidationError(geometryKey, rawGeometry, `layer "${geometry}" not found`));
+            } else if (unbundle(fillLayer.type) !== 'fill') {
+                errors.push(new ValidationError(geometryKey, rawGeometry, `layer "${geometry}" must be a "fill" layer`));
+            }
+        } else if (isObject(geometry) && isString(geometry.importId)) {
+            // The featureset itself can only be checked once the import has loaded.
+            if (!(style.imports || []).some((i) => unbundle(i.id) === geometry.importId)) {
+                errors.push(new ValidationError(geometryKey, rawGeometry, `import "${geometry.importId}" not found`));
             }
         }
     }

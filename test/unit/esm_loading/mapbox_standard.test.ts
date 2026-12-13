@@ -9,7 +9,7 @@ import {Map, setAccessToken} from '../../../src/index.esm';
 import {LOCALHOST_CI_TOKEN} from '../../util/access_token.js';
 import {HD} from '../../../modules/hd_main_esm';
 import {Standard} from '../../../modules/standard_main_esm';
-import {RasterArray} from '../../../modules/raster_array_main_esm';
+import {RasterUtils} from '../../../modules/raster_utils_main_esm';
 import {makeContainer, settle, waitForLoaded} from './helpers';
 
 test('mapbox standard style loads Standard but not HD or raster-array', {timeout: 30000}, async () => {
@@ -32,7 +32,7 @@ test('mapbox standard style loads Standard but not HD or raster-array', {timeout
         await settle();
         expect(Standard.loaded).toBe(true);
         expect(HD.loaded).toBeUndefined();
-        expect(RasterArray.RasterArrayTileSource).toBeUndefined();
+        expect(RasterUtils.RasterArrayTileSource).toBeUndefined();
     } finally {
         map.remove();
     }

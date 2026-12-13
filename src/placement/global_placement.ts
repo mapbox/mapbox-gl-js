@@ -4,12 +4,14 @@ import {comparePriority} from './global_placement_priority';
 import {VariantPlacementResult} from './placement_debug';
 import {SymbolVariantVisibility} from './types';
 
-import type {GeometryElement} from './geometry';
+import type {Geometry, GeometryElement} from './geometry';
 import type {GlobalPlacementPriority} from './global_placement_priority';
-import type {PlacementDebugSymbol, VariantPlacementResultValue} from './placement_debug';
-import type {PlacementRules} from './placement_rules';
+import type {PlacementDebugSymbol, TileIdentity, VariantPlacementResultValue} from './placement_debug';
+import type {PartPlacementRules, PlacementRules} from './placement_rules';
 import type {SymbolSource} from './symbol_source';
-import type {SymbolId, SymbolVariantId} from './types';
+import type {SymbolVariantId} from './types';
+
+function noOpOnBlocked() {}
 
 /**
  * Collision grid padding (in pixels) around the viewport. Allows symbols in the
@@ -25,62 +27,42 @@ const GRID_CELL_SIZE = 32;
 const INVISIBLE_VARIANTS_COLLISION_PADDING = 1;
 const VISIBLE_VARIANTS_COLLISION_PADDING = 0;
 
-/**
- * Combines `styleLayerId` and `symbolIdOrigin` into a single safe-integer map key.
- * Unlike `symbolId` (which may be up to Number.MAX_SAFE_INTEGER) both
- * inputs here are small and bounded, so we can create a key without hashing
- */
-function layerOriginKey(id: SymbolId): number {
-    assert(id.styleLayerId >= 0 && id.styleLayerId < Number.MAX_SAFE_INTEGER / 2);
-    return id.styleLayerId * 2 + id.symbolIdOrigin;
-}
-
 function symbolVariantIdEquals(a: SymbolVariantId, b: SymbolVariantId): boolean {
-    return a.variantIdx === b.variantIdx &&
-        a.symbolId.styleLayerId === b.symbolId.styleLayerId &&
-        a.symbolId.symbolIdOrigin === b.symbolId.symbolIdOrigin &&
-        a.symbolId.symbolId === b.symbolId.symbolId;
+    return a.symbolId === b.symbolId && a.variantIdx === b.variantIdx;
 }
 
-function symbolIdEquals(a: SymbolId, b: SymbolId): boolean {
-    return a.styleLayerId === b.styleLayerId &&
-        a.symbolIdOrigin === b.symbolIdOrigin &&
-        a.symbolId === b.symbolId;
-}
-
-// layerOriginKey(symbolId) -> symbolId.symbolId -> Set<variantIdx>
-type VariantIdSet = Map<number, Map<number, Set<number>>>;
+// symbolId -> Set<variantIdx>
+type VariantIdSet = Map<number, Set<number>>;
 
 function hasVariantId(set: VariantIdSet, id: SymbolVariantId): boolean {
-    const bySymbolId = set.get(layerOriginKey(id.symbolId));
-    if (!bySymbolId) return false;
-    const byVariantIdx = bySymbolId.get(id.symbolId.symbolId);
+    const byVariantIdx = set.get(id.symbolId);
     return byVariantIdx !== undefined && byVariantIdx.has(id.variantIdx);
 }
 
 function addVariantId(set: VariantIdSet, id: SymbolVariantId) {
-    const key = layerOriginKey(id.symbolId);
-    let bySymbolId = set.get(key);
-    if (!bySymbolId) {
-        bySymbolId = new Map();
-        set.set(key, bySymbolId);
-    }
-    let byVariantIdx = bySymbolId.get(id.symbolId.symbolId);
+    let byVariantIdx = set.get(id.symbolId);
     if (!byVariantIdx) {
         byVariantIdx = new Set();
-        bySymbolId.set(id.symbolId.symbolId, byVariantIdx);
+        set.set(id.symbolId, byVariantIdx);
     }
     byVariantIdx.add(id.variantIdx);
 }
+
+type PartInfo = {
+    geometry: Geometry;
+    rules: PartPlacementRules;
+};
 
 type SymbolInfo = {
     priority: GlobalPlacementPriority;
     source: SymbolSource;
     variantId: SymbolVariantId;
-    // Streamed in via addGeometry() between startSymbolVariantProcessing() and
-    // finishVariantProcessing().
-    geometry: Array<GeometryElement>;
+    // Streamed in via addSymbolVariantPart() between startSymbolVariantProcessing() and
+    // finishVariantProcessing(). Never empty once finishVariantProcessing() has kept the entry.
+    parts: Array<PartInfo>;
     placementRules: PlacementRules;
+    tileID: TileIdentity;
+    featureId?: string | number;
 };
 
 /**
@@ -102,7 +84,7 @@ type SymbolInfo = {
  * placement.startSymbolSourceProcessing(source);
  * for (const symbolVariant of symbolVariants) {
  *     placement.startSymbolVariantProcessing(...);
- *     for (const geometryElement of symbolVariant.geometry) placement.addGeometry(geometryElement);
+ *     for (const part of symbolVariant.parts) placement.addSymbolVariantPart(part.geometry, part.rules);
  *     placement.finishVariantProcessing();
  * }
  * placement.finishSourceProcessing();
@@ -113,25 +95,26 @@ export class GlobalPlacement {
     _grid: CollisionGrid<SymbolVariantId> | null;
     _timestamp: number;
     _symbols: Array<SymbolInfo>;
-    _ignoredSymbolVariantIds: VariantIdSet;
     // If set, this variant's onlyIfPlaced must be one of these to be eligible for placement.
     // Only ids actually referenced by an onlyIfPlaced rule are tracked here.
     _onlyIfPlacedReferencedIds: VariantIdSet;
     _placedVariantIds: VariantIdSet;
-    // layerOriginKey(symbolId) -> Set<symbolId.symbolId>
-    _placedSymbolIds: Map<number, Set<number>>;
+    // symbolId -> the variantIdx that won placement
+    _placedSymbolIds: Map<number, number>;
     _processingSource: SymbolSource | null;
-    // The variant currently streaming geometry in is always the last entry of _symbols.
+    // The variant currently streaming parts in is always the last entry of _symbols.
     _variantProcessingStarted: boolean;
     _collectDebugData: boolean;
     _debugSymbols: Array<PlacementDebugSymbol>;
+    // Scratch, valid only for the duration of one _placeSymbolVariant() call. Only ever written
+    // when _collectDebugData is true.
+    _lastBlockedBy: SymbolVariantId | undefined;
 
     constructor() {
         this._runStarted = false;
         this._grid = null;
         this._timestamp = 0;
         this._symbols = [];
-        this._ignoredSymbolVariantIds = new Map();
         this._onlyIfPlacedReferencedIds = new Map();
         this._placedVariantIds = new Map();
         this._placedSymbolIds = new Map();
@@ -139,6 +122,11 @@ export class GlobalPlacement {
         this._variantProcessingStarted = false;
         this._collectDebugData = false;
         this._debugSymbols = [];
+        this._lastBlockedBy = undefined;
+    }
+
+    isCollectingDebugData(): boolean {
+        return this._collectDebugData;
     }
 
     startPlacement(timestamp: number, screenWidth: number, screenHeight: number, collectDebugData: boolean = false) {
@@ -152,7 +140,6 @@ export class GlobalPlacement {
         }
         this._timestamp = timestamp;
         this._symbols = [];
-        this._ignoredSymbolVariantIds.clear();
         this._onlyIfPlacedReferencedIds.clear();
         this._placedVariantIds.clear();
         this._placedSymbolIds.clear();
@@ -168,19 +155,8 @@ export class GlobalPlacement {
         return this._timestamp;
     }
 
-    _hasPlacedSymbol(id: SymbolId): boolean {
-        const bySymbolId = this._placedSymbolIds.get(layerOriginKey(id));
-        return bySymbolId !== undefined && bySymbolId.has(id.symbolId);
-    }
-
-    _addPlacedSymbol(id: SymbolId) {
-        const key = layerOriginKey(id);
-        let bySymbolId = this._placedSymbolIds.get(key);
-        if (!bySymbolId) {
-            bySymbolId = new Set();
-            this._placedSymbolIds.set(key, bySymbolId);
-        }
-        bySymbolId.add(id.symbolId);
+    _addPlacedSymbol(id: SymbolVariantId) {
+        this._placedSymbolIds.set(id.symbolId, id.variantIdx);
     }
 
     startSymbolSourceProcessing(source: SymbolSource) {
@@ -190,45 +166,50 @@ export class GlobalPlacement {
         this._processingSource = source;
     }
 
-    startSymbolVariantProcessing(variantId: SymbolVariantId, priority: GlobalPlacementPriority, placementRules: PlacementRules) {
+    startSymbolVariantProcessing(variantId: SymbolVariantId, priority: GlobalPlacementPriority, placementRules: PlacementRules, tileID: TileIdentity, featureId?: string | number) {
         const source = this._processingSource;
         if (!source) throw new Error('Attempt to start a symbol variant processing outside of symbol source processing');
         if (this._variantProcessingStarted) throw new Error('Attempt to begin a symbol variant processing before finishing the previous one');
 
-        this._symbols.push({priority, source, variantId, geometry: [], placementRules});
+        this._symbols.push({priority, source, variantId, parts: [], placementRules, tileID, featureId});
 
-        const rules = placementRules.collisionRules;
-        if (rules) {
-            if (rules.symbolVariantToIgnoreCollisionWith) addVariantId(this._ignoredSymbolVariantIds, rules.symbolVariantToIgnoreCollisionWith);
-            if (rules.onlyIfPlaced) {
-                assert(!symbolIdEquals(rules.onlyIfPlaced.symbolId, variantId.symbolId));
-                addVariantId(this._onlyIfPlacedReferencedIds, rules.onlyIfPlaced);
-            }
+        if (placementRules.onlyIfPlaced) {
+            assert(placementRules.onlyIfPlaced.symbolId !== variantId.symbolId);
+            addVariantId(this._onlyIfPlacedReferencedIds, placementRules.onlyIfPlaced);
         }
 
         this._variantProcessingStarted = true;
     }
 
-    // Adds one geometry element to the variant started by startSymbolVariantProcessing(). Geometry
-    // is expressed in logical (device-independent) screen pixels, the same space as startPlacement's
-    // screenWidth/screenHeight.
-    addGeometry(geometryElement: GeometryElement) {
-        if (!this._variantProcessingStarted) throw new Error('Attempt to add geometry outside of symbol variant processing');
-        this._symbols.at(-1)!.geometry.push(geometryElement);
+    /**
+     * Adds one part of the variant started by startSymbolVariantProcessing(): a piece of geometry
+     * with the rules it is placed by.
+     *
+     * All the parts of a variant are placed as a whole: if any of them fails its rules, none of them
+     * is shown. Parts of one variant never collide with each other.
+     *
+     * Geometry is expressed in logical (device-independent) screen pixels, the same space as
+     * startPlacement's screenWidth/screenHeight, and must not be empty. It is stored by reference,
+     * so callers must not mutate it afterwards.
+     */
+    addSymbolVariantPart(geometry: Geometry, rules: PartPlacementRules) {
+        if (!this._variantProcessingStarted) throw new Error('Attempt to add a symbol variant part outside of symbol variant processing');
+        if (geometry.length === 0) throw new Error('Attempt to add a symbol variant part without geometry');
+        this._symbols.at(-1)!.parts.push({geometry, rules});
     }
 
-    finishVariantProcessing() {
+    finishVariantProcessing(fadeDuration: number) {
         if (!this._variantProcessingStarted) throw new Error('Attempt to finish a symbol variant processing that was not started');
         this._variantProcessingStarted = false;
 
         const symbol = this._symbols.at(-1)!;
-        if (symbol.geometry.length === 0) {
-            // A begun variant can receive no geometry (every element culled, or dynamically generated
+        if (symbol.parts.length === 0) {
+            // A begun variant can receive no part (every element culled, or dynamically generated
             // geometry that turns out empty). It cannot be placed, so a currently-visible variant has to
             // be hidden here: finishPlacementRun never sees a dropped symbol and would otherwise leave it
             // visible forever without any collision box in the grid.
             if (symbol.priority.symbolVariantVisibility === SymbolVariantVisibility.VARIANT_VISIBLE) {
-                symbol.source.hideSymbolVariant(symbol.variantId, this._timestamp);
+                symbol.source.hideSymbolVariant(symbol.variantId, this._timestamp, fadeDuration);
             }
             this._symbols.pop();
         }
@@ -238,42 +219,61 @@ export class GlobalPlacement {
         this._processingSource = null;
     }
 
-    _placeSymbolVariant(symbol: SymbolInfo): VariantPlacementResultValue {
+    _placeSymbolVariant(symbol: SymbolInfo, collisionPadding: number): VariantPlacementResultValue {
         const grid = this._grid!;
-        const wasVisible = symbol.priority.symbolVariantVisibility === SymbolVariantVisibility.VARIANT_VISIBLE;
 
-        if (this._hasPlacedSymbol(symbol.variantId.symbolId)) {
+        this._lastBlockedBy = undefined;
+
+        const winningVariantIdx = this._placedSymbolIds.get(symbol.variantId.symbolId);
+        if (winningVariantIdx !== undefined) {
+            if (this._collectDebugData) this._lastBlockedBy = {symbolId: symbol.variantId.symbolId, variantIdx: winningVariantIdx};
             return VariantPlacementResult.OTHER_VARIANT_PLACED;
         }
 
-        const collisionRules = symbol.placementRules.collisionRules;
-        if (collisionRules) {
-            const onlyIfPlaced = collisionRules.onlyIfPlaced;
-            if (onlyIfPlaced && !hasVariantId(this._placedVariantIds, onlyIfPlaced)) {
-                return VariantPlacementResult.DEPENDENCY_NOT_PLACED;
-            }
+        const onlyIfPlaced = symbol.placementRules.onlyIfPlaced;
+        if (onlyIfPlaced && !hasVariantId(this._placedVariantIds, onlyIfPlaced)) {
+            return VariantPlacementResult.DEPENDENCY_NOT_PLACED;
+        }
 
+        const onBlocked = this._collectDebugData ? (data: SymbolVariantId) => { this._lastBlockedBy = data; } : noOpOnBlocked;
+
+        // The variant is placed as a whole, so we do not want to insert its parts right away: inserted
+        // parts would collide with the parts checked after them.
+        let anyPartChecked = false;
+        let anyCheckedPartInGrid = false;
+        for (const part of symbol.parts) {
+            const collisionRules = part.rules.collisionRules;
+            if (!collisionRules) continue;
+            anyPartChecked = true;
             const ignoreVariantId = collisionRules.symbolVariantToIgnoreCollisionWith;
             const intersectionResult = grid.intersects(
-                symbol.geometry,
-                wasVisible ? VISIBLE_VARIANTS_COLLISION_PADDING : INVISIBLE_VARIANTS_COLLISION_PADDING,
-                (data) => ignoreVariantId !== undefined && symbolVariantIdEquals(data, ignoreVariantId)
+                part.geometry,
+                collisionPadding,
+                (data) => ignoreVariantId !== undefined && symbolVariantIdEquals(data, ignoreVariantId),
+                onBlocked
             );
-            if (intersectionResult === 'outside-of-grid') return VariantPlacementResult.OUT_OF_BOUNDS;
             if (intersectionResult === 'intersects') return VariantPlacementResult.COLLIDED;
+            if (intersectionResult === 'does-not-intersect') anyCheckedPartInGrid = true;
         }
+        // Out of bounds only if the whole variant is: a part inside the grid keeps the rest of it placeable.
+        if (anyPartChecked && !anyCheckedPartInGrid) return VariantPlacementResult.OUT_OF_BOUNDS;
 
-        if (symbol.placementRules.insertIntoCollisionGrid) {
-            const data = hasVariantId(this._ignoredSymbolVariantIds, symbol.variantId) ? symbol.variantId : undefined;
-            // insert() only fails when every element lies outside the grid
-            // gl-native has a geometry cap and can also return TooManyGeometries but we don't have that in GL JS
-            if (!grid.insert(symbol.geometry, data)) return VariantPlacementResult.OUT_OF_BOUNDS;
+        let anyPartInserted = false;
+        let anyPartNotInserted = false;
+        for (const part of symbol.parts) {
+            if (!part.rules.insertIntoCollisionGrid) continue;
+            // insert() only fails when every element lies outside the grid.
+            // gl-native has a geometry cap and can also return TooManyGeometries but we don't have that in GL JS.
+            if (grid.insert(part.geometry, symbol.variantId)) anyPartInserted = true;
+            else anyPartNotInserted = true;
         }
+        // A variant whose parts all opt out of the grid is placed without ever touching it.
+        if (anyPartNotInserted && !anyPartInserted) return VariantPlacementResult.OUT_OF_BOUNDS;
 
         return VariantPlacementResult.PLACED;
     }
 
-    finishPlacementRun() {
+    finishPlacementRun(fadeDuration: number) {
         if (!this._runStarted) throw new Error('Attempt to finish a placement run that was not started');
         this._runStarted = false;
 
@@ -283,22 +283,40 @@ export class GlobalPlacement {
 
         for (const symbol of this._symbols) {
             const wasVisible = symbol.priority.symbolVariantVisibility === SymbolVariantVisibility.VARIANT_VISIBLE;
+            const collisionPadding = wasVisible ? VISIBLE_VARIANTS_COLLISION_PADDING : INVISIBLE_VARIANTS_COLLISION_PADDING;
 
-            const status = this._placeSymbolVariant(symbol);
+            const status = this._placeSymbolVariant(symbol, collisionPadding);
             const visible = status === VariantPlacementResult.PLACED;
 
             if (visible) {
-                this._addPlacedSymbol(symbol.variantId.symbolId);
+                this._addPlacedSymbol(symbol.variantId);
                 if (hasVariantId(this._onlyIfPlacedReferencedIds, symbol.variantId)) addVariantId(this._placedVariantIds, symbol.variantId);
             }
 
             if (wasVisible !== visible) {
-                if (visible) symbol.source.showSymbolVariant(symbol.variantId, timestamp);
-                else symbol.source.hideSymbolVariant(symbol.variantId, timestamp);
+                if (visible) symbol.source.showSymbolVariant(symbol.variantId, timestamp, fadeDuration);
+                else symbol.source.hideSymbolVariant(symbol.variantId, timestamp, fadeDuration);
             }
 
             if (this._collectDebugData) {
-                this._debugSymbols.push({geometry: symbol.geometry, variantId: symbol.variantId, status});
+                // Show the padding the variant would be checked with on the next placement run,
+                // so the debug view doesn't depend on how many runs passed since the variant was hidden.
+                const displayedPadding = visible ? VISIBLE_VARIANTS_COLLISION_PADDING : INVISIBLE_VARIANTS_COLLISION_PADDING;
+                // Parts of a variant are streamed in one after another, so their geometry elements
+                // are recorded in that same order here.
+                const elements: Array<GeometryElement> = [];
+                for (const part of symbol.parts) elements.push(...part.geometry);
+                this._debugSymbols.push({
+                    geometry: elements,
+                    collisionPadding: displayedPadding,
+                    variantId: symbol.variantId,
+                    tileID: symbol.tileID,
+                    featureId: symbol.featureId,
+                    placementRules: symbol.placementRules,
+                    partPlacementRules: symbol.parts.map((part) => part.rules),
+                    status,
+                    blockedBy: this._lastBlockedBy,
+                });
             }
         }
     }

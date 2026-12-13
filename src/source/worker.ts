@@ -4,9 +4,8 @@ import VectorTileWorkerSource from './vector_tile_worker_source';
 import RasterDEMTileWorkerSource from './raster_dem_tile_worker_source';
 import GeoJSONWorkerSource from './geojson_worker_source';
 import * as Standard from '../../modules/standard_worker';
-import * as RasterArrayWorker from '../../modules/raster_array_worker';
+import * as RasterUtilsWorker from '../../modules/raster_utils_worker';
 import assert from '../style-spec/util/assert';
-import {plugin as globalRTLTextPlugin, rtlPluginStatus} from './rtl_text_plugin';
 import {enforceCacheSizeLimit} from '../util/tile_request_cache';
 // `LRUCache` is used eagerly on the main thread but only lazily on the worker (via the MRT
 // decoder), which puts it in its own tiny chunk. Referencing it from the worker entry folds
@@ -18,10 +17,11 @@ import {getProjection} from '../geo/projection/index';
 import {isWorker} from '../util/util';
 import config from '../util/config';
 import {loadTileProvider} from './tile_provider';
+import {LocalGlyphRasterizer} from '../render/local_glyph_rasterizer';
+import offscreenCanvasSupported from '../util/offscreen_canvas_supported';
 
 import type Projection from '../geo/projection/projection';
 import type {ImageId} from '../style-spec/expression/types/image_id';
-import type {RtlTextPlugin} from './rtl_text_plugin';
 import type {MainInbox, WorkerInbox} from '../util/actor_messages';
 import type RasterArrayTileWorkerSource from './raster_array_tile_worker_source';
 import type {WorkerSourceType, WorkerSource, WorkerSourceConstructor, WorkerSourceRequest} from './worker_source';
@@ -37,11 +37,6 @@ type WorkerScopeRegistry<T> = Record<string, Record<string, T>>;
  * WorkerSources grouped by mapId, style scope, sourceType, and sourceId.
  */
 type WorkerSourceRegistry = WorkerScopeRegistry<Record<string, Record<string, WorkerSource>>>;
-
-type RTLParsingListener = {
-    resolve: (value: boolean) => void;
-    reject: (err: Error) => void;
-};
 
 /**
  * @private
@@ -59,10 +54,9 @@ export default class MapWorker {
     isSpriteLoaded: WorkerScopeRegistry<boolean>;
     referrer: string | null | undefined;
     brightness: number | null | undefined;
-    maxUniformBufferBindings: number | null | undefined;
     maxUniformBlockSizeDwords: number | null | undefined;
     worldview: string | undefined;
-    rtlPluginParsingListeners: Array<RTLParsingListener>;
+    localGlyphs: Record<number, LocalGlyphRasterizer>;
 
     constructor(self: Worker) {
         PerformanceUtils.measure('workerEvaluateScript');
@@ -73,7 +67,7 @@ export default class MapWorker {
         this.availableImages = {};
         this.availableModels = {};
         this.isSpriteLoaded = {};
-        this.rtlPluginParsingListeners = [];
+        this.localGlyphs = {};
 
         this.projections = {};
         this.defaultProjection = getProjection({name: 'mercator'});
@@ -89,25 +83,6 @@ export default class MapWorker {
 
         // [mapId][scope][sourceType][sourceName] => worker source instance
         this.workerSources = {};
-
-        // The RTL text plugin self-registers here during module eval.
-        this.self.registerRTLTextPlugin = (rtlTextPlugin: RtlTextPlugin) => {
-            if (globalRTLTextPlugin.isParsed()) {
-                throw new Error('RTL text plugin already registered.');
-            }
-            globalRTLTextPlugin.setState({
-                pluginStatus: rtlPluginStatus.parsed,
-                pluginURL: globalRTLTextPlugin.getPluginURL()
-            });
-            globalRTLTextPlugin['applyArabicShaping'] = rtlTextPlugin.applyArabicShaping;
-            globalRTLTextPlugin['processBidirectionalText'] = rtlTextPlugin.processBidirectionalText;
-            globalRTLTextPlugin['processStyledBidirectionalText'] = rtlTextPlugin.processStyledBidirectionalText;
-
-            for (const {resolve} of this.rtlPluginParsingListeners) {
-                resolve(true);
-            }
-            this.rtlPluginParsingListeners = [];
-        };
     }
 
     clearCaches(mapId: number, _params: WorkerInbox['clearCaches']['params']) {
@@ -116,6 +91,7 @@ export default class MapWorker {
         delete this.availableModels[mapId];
         delete this.workerSources[mapId];
         delete this.isSpriteLoaded[mapId];
+        delete this.localGlyphs[mapId];
     }
 
     checkIfReady(_mapId: number, _params: WorkerInbox['checkIfReady']['params']) {
@@ -164,7 +140,7 @@ export default class MapWorker {
         for (const workerSource in this.workerSources[mapId][scope]) {
             const ws = this.workerSources[mapId][scope][workerSource];
             for (const source in ws) {
-                ws[source].availableImages = images;
+                ws[source]!.availableImages = images;
             }
         }
     }
@@ -183,7 +159,7 @@ export default class MapWorker {
         for (const workerSource in this.workerSources[mapId][scope]) {
             const ws = this.workerSources[mapId][scope][workerSource];
             for (const source in ws) {
-                ws[source].availableModels = models;
+                ws[source]!.availableModels = models;
             }
         }
     }
@@ -197,9 +173,11 @@ export default class MapWorker {
         Object.assign(config, params.config);
 
         if (params.contextOptions) {
-            const {maxBindingPoints, maxUniformBlockSizeDwords} = params.contextOptions;
-            this.maxUniformBufferBindings = maxBindingPoints;
-            this.maxUniformBlockSizeDwords = maxUniformBlockSizeDwords;
+            this.maxUniformBlockSizeDwords = params.contextOptions.maxUniformBlockSizeDwords;
+        }
+
+        if (params.localGlyphs && offscreenCanvasSupported()) {
+            this.localGlyphs[mapId] = new LocalGlyphRasterizer(params.localGlyphs);
         }
     }
 
@@ -250,11 +228,11 @@ export default class MapWorker {
     // concurrently — `import()` is module-cached.
     async ensureRasterArrayWorkerSource(): Promise<void> {
         if (this.workerSourceTypes['raster-array']) return;
-        await RasterArrayWorker.prepareRasterArray();
-        if (!RasterArrayWorker.RasterArrayTileWorkerSource) {
+        await RasterUtilsWorker.prepareRasterUtils();
+        if (!RasterUtilsWorker.RasterArrayTileWorkerSource) {
             throw new Error('Could not load raster-array module for "raster-array" source.');
         }
-        this.workerSourceTypes['raster-array'] = RasterArrayWorker.RasterArrayTileWorkerSource;
+        this.workerSourceTypes['raster-array'] = RasterUtilsWorker.RasterArrayTileWorkerSource;
     }
 
     async decodeRasterArray(mapId: number, params: WorkerInbox['decodeRasterArray']['params']): Promise<WorkerInbox['decodeRasterArray']['result']> {
@@ -336,41 +314,6 @@ export default class MapWorker {
         return null;
     }
 
-    async syncRTLPluginState(_mapId: number, state: WorkerInbox['syncRTLPluginState']['params']): Promise<WorkerInbox['syncRTLPluginState']['result']> {
-        if (globalRTLTextPlugin.isParsed()) {
-            return true;
-        }
-        if (globalRTLTextPlugin.isParsing()) {
-            return new Promise((resolve, reject) => {
-                this.rtlPluginParsingListeners.push({resolve, reject});
-            });
-        }
-
-        globalRTLTextPlugin.setState(state);
-        const pluginURL = globalRTLTextPlugin.getPluginURL();
-        if (!globalRTLTextPlugin.isLoaded() || globalRTLTextPlugin.isParsed() || globalRTLTextPlugin.isParsing()) {
-            return false;
-        }
-
-        globalRTLTextPlugin.setState({pluginStatus: rtlPluginStatus.parsing, pluginURL});
-        try {
-            await import(/* webpackIgnore: true */ /* @vite-ignore */ pluginURL);
-            if (globalRTLTextPlugin.isParsed()) {
-                // registerRTLTextPlugin (the only path to `parsed`) already resolved
-                // and cleared the waiting listeners during import eval.
-                return true;
-            }
-            return new Promise<boolean>((resolve, reject) => {
-                this.rtlPluginParsingListeners.push({resolve, reject});
-            });
-        } catch (e: unknown) {
-            globalRTLTextPlugin.setState({pluginStatus: rtlPluginStatus.error, pluginURL});
-            for (const {reject} of this.rtlPluginParsingListeners) reject(e as Error);
-            this.rtlPluginParsingListeners = [];
-            throw e;
-        }
-    }
-
     getAvailableImages(mapId: number, scope: string): ImageId[] {
         if (!this.availableImages[mapId]) {
             this.availableImages[mapId] = {};
@@ -443,21 +386,21 @@ export default class MapWorker {
                 layerIndex: this.getLayerIndex(mapId, scope),
                 availableImages: this.getAvailableImages(mapId, scope),
                 availableModels: this.getAvailableModels(mapId, scope),
-                isSpriteLoaded: this.isSpriteLoaded[mapId][scope],
+                isSpriteLoaded: this.isSpriteLoaded[mapId][scope]!,
                 tileProvider,
-                brightness: this.brightness,
+                brightness: this.brightness!,
                 worldview: this.worldview,
-                maxUniformBufferBindings: this.maxUniformBufferBindings,
-                maxUniformBlockSizeDwords: this.maxUniformBlockSizeDwords,
+                maxUniformBlockSizeDwords: this.maxUniformBlockSizeDwords!,
+                localGlyphs: this.localGlyphs[mapId],
             });
         } else if (tileProvider) {
             // Reload (e.g. setUrl/setTiles) re-broadcasts loadTileProvider with
             // a fresh provider instance; update the existing worker source so it
             // doesn't keep using the stale provider with stale options.
-            workerSources[mapId][scope][type][source].tileProvider = tileProvider;
+            workerSources[mapId][scope][type][source]!.tileProvider = tileProvider;
         }
 
-        return workerSources[mapId][scope][type][source];
+        return workerSources[mapId][scope][type][source]!;
     }
 
     enforceCacheSizeLimit(_mapId: number, limit: WorkerInbox['enforceCacheSizeLimit']['params']) {

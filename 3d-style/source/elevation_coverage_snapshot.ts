@@ -29,6 +29,7 @@ export function compareCoverageTiles(a: ElevationCoverageTile, b: ElevationCover
 
 export class ElevationCoverageSnapshot implements IElevationCoverageSnapshot {
     tiles: ElevationCoverageTile[];
+    _hasTunnels: boolean | undefined;
 
     constructor(tiles: ElevationCoverageTile[] = []) {
         this.tiles = tiles;
@@ -47,8 +48,8 @@ export class ElevationCoverageSnapshot implements IElevationCoverageSnapshot {
     equals(other: ElevationCoverageTile[]): boolean {
         if (this.tiles.length !== other.length) return false;
         for (let i = 0; i < this.tiles.length; ++i) {
-            const a = this.tiles[i];
-            const b = other[i];
+            const a = this.tiles[i]!;
+            const b = other[i]!;
             if (a.sourceFQID !== b.sourceFQID ||
                 a.tileId.z !== b.tileId.z || a.tileId.x !== b.tileId.x || a.tileId.y !== b.tileId.y ||
                 a.generation !== b.generation) {
@@ -60,6 +61,13 @@ export class ElevationCoverageSnapshot implements IElevationCoverageSnapshot {
 
     empty(): boolean {
         return this.tiles.length === 0;
+    }
+
+    hasTunnels(): boolean {
+        if (this._hasTunnels === undefined) {
+            this._hasTunnels = this.tiles.some((tile) => tile.features.some((feature) => feature.heightRange.min < 0.0));
+        }
+        return this._hasTunnels;
     }
 }
 

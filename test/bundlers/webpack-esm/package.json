@@ -6,11 +6,11 @@
     "build": "webpack --mode=development && cp index.html dist/"
   },
   "devDependencies": {
-    "@babel/core": "^8.0.5",
-    "@babel/preset-env": "^8.0.5",
+    "@babel/core": "^8.1.5",
+    "@babel/preset-env": "^8.1.5",
     "babel-loader": "^10.0.0",
-    "webpack": "^5.110.3",
-    "webpack-cli": "^7.2.3"
+    "webpack": "^5.113.0",
+    "webpack-cli": "^7.3.1"
   },
   "browserslist": {
     "development": [

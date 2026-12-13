@@ -12,7 +12,7 @@ import type Dispatcher from '../../src/util/dispatcher';
 import type {Map as MapboxMap} from '../../src/ui/map';
 import type {Callback} from '../../src/types/callback';
 import type {ISource, SourceEvents} from '../../src/source/source';
-import type {ColorSpecification, ModelMaterialOverrideSpecification, ModelNodeOverrideSpecification, ModelSourceModelSpecification, ModelSourceModelsSpecification, ModelSourceSpecification} from '../../src/style-spec/types';
+import type {ColorSpecification, ModelMaterialOverridesSpecification, ModelNodeOverridesSpecification, ModelSourceModelSpecification, ModelSourceModelsSpecification, ModelSourceSpecification} from '../../src/style-spec/types';
 
 type ModelSourceModelInfo = {
     modelSpec: ModelSourceModelSpecification;
@@ -100,8 +100,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
     }
 
     private async loadGLTFFromURI(uri: string, signal?: AbortSignal): Promise<GLTF> {
-        const request = await this.map._requestManager.transformRequest(uri, ResourceType.Model, signal);
-        return loadGLTF(request, signal);
+        return loadGLTF(uri, (url) => this.map._requestManager.transformRequest(url, ResourceType.Model, signal), signal);
     }
 
     private async loadModel(modelId: string, modelSpec: ModelSourceModelSpecification, signal: AbortSignal): Promise<void> {
@@ -135,7 +134,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
         const loadPromises: Promise<void>[] = [];
 
         for (const modelId in this._options.models) {
-            const modelSpec = this._options.models[modelId];
+            const modelSpec = this._options.models[modelId]!;
 
             const existingInfo = this._modelsInfo.get(modelId);
             if (existingInfo && existingInfo.model) {
@@ -171,7 +170,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
         const colorValue = colorSpec as number[] | string | undefined;
         if (colorValue === undefined) return undefined;
         if (Array.isArray(colorValue)) {
-            return [colorValue[0], colorValue[1], colorValue[2]];
+            return [colorValue[0]!, colorValue[1]!, colorValue[2]!];
         }
         const convertedColor = Color.parse(colorValue);
         if (convertedColor) {
@@ -212,7 +211,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
         }
     }
 
-    private static convertNodeOverrides(model: Model, overrides: ModelNodeOverrideSpecification) {
+    private static convertNodeOverrides(model: Model, overrides: ModelNodeOverridesSpecification) {
         // Legacy support: Previously, 'nodeOverrides' allowed both direct property overrides and specifying
         // node names to be overridden via feature states. The latter is now handled explicitly with 'nodeOverrideNames'.
         // This block maintains compatibility with older styles.
@@ -223,7 +222,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
             }
             return;
         }
-        Object.entries(overrides).forEach(([key, value]) => {
+        Object.entries(overrides).forEach(([key, value]: [string, Record<string, unknown>]) => {
 
             const nodeOverride: NodeOverride = {
                 orientation: [0, 0, 0],
@@ -248,7 +247,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
         });
     }
 
-    private static convertMaterialOverrides(model: Model, overrides: ModelMaterialOverrideSpecification) {
+    private static convertMaterialOverrides(model: Model, overrides: ModelMaterialOverridesSpecification) {
         // Legacy support: Previously, 'materialOverrides' allowed both direct property overrides and specifying
         // material names to be overridden via feature states. The latter is now handled explicitly with 'materialOverrideNames'.
         // This block maintains compatibility with older styles.
@@ -261,7 +260,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
         }
         Object.entries(overrides).forEach(([key, value]) => {
 
-            const modelColor = ModelSource.arrayFromColorSpecification(value['model-color'] as ColorSpecification | undefined);
+            const modelColor = ModelSource.arrayFromColorSpecification(value['model-color']);
             const materialOverride: MaterialOverride = {
                 color: modelColor !== undefined ? new Color(modelColor[0], modelColor[1], modelColor[2]) : new Color(1, 1, 1),
                 colorMix: 0,
@@ -269,17 +268,17 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
                 opacity: 1.0
             };
 
-            const modelColorMixIntensity = value['model-color-mix-intensity'] as number;
+            const modelColorMixIntensity = value['model-color-mix-intensity'];
             if (modelColorMixIntensity !== undefined) {
                 materialOverride.colorMix = modelColorMixIntensity;
             }
 
-            const modelEmissiveStrength = value['model-emissive-strength'] as number;
+            const modelEmissiveStrength = value['model-emissive-strength'];
             if (modelEmissiveStrength !== undefined) {
                 materialOverride.emissionStrength = modelEmissiveStrength;
             }
 
-            const modelOpacity = value['model-opacity'] as number;
+            const modelOpacity = value['model-opacity'];
             if (modelOpacity !== undefined) {
                 materialOverride.opacity = modelOpacity;
             }
@@ -325,7 +324,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
     reload() {
         this.cancelModelRequests();
         const fqid = makeFQID(this.id, this.scope);
-        this.map.style.clearSource(fqid);
+        this.map.style!.clearSource(fqid);
         this.models = [];
         this._modelsInfo.clear();
         // eslint-disable-next-line @typescript-eslint/no-floating-promises
@@ -357,7 +356,7 @@ class ModelSource extends Evented<SourceEvents> implements ISource {
         for (const modelId in modelSpecs) {
             const modelSpec = modelSpecs[modelId];
             const entry = this._modelsInfo.get(modelId);
-            if (entry && entry.modelSpec.uri === modelSpec.uri) {
+            if (entry && entry.modelSpec.uri === modelSpec!.uri) {
                 updatedModelsInfo.set(modelId, entry);
             }
         }

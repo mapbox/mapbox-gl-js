@@ -1,5 +1,168 @@
 ## Unreleased
 
+- Fix `model-scale` with an x or y scale other than 1 moving 3D landmarks away from their center.
+- Fix `queryRenderedFeatures` reporting wrong positions for 3D landmarks, and missing landmarks that use `model-translation`.
+- Fix `queryRenderedFeatures` and tap interactions returning 3D landmarks for points in empty space near a building, and in the wrong order when landmarks overlap.
+- Fix `fill-extrusion-pattern-cross-fade` causing extra shader compilation and not being applied on some tiles with shadows enabled.
+- Fix fill-extrusion buildings hidden by a `clip` layer still being returned by `queryRenderedFeatures`.
+- Fix a GPU memory leak in fill-extrusion layers with `fill-extrusion-line-width`.
+- Fix `getImageData` error breaks style loading.
+- Fix an error thrown when rendering line, symbol, or 3D model layers after the WebGL context is lost in Safari.
+- Fix `mapboxgl.supported()` throwing when the browser blocks reading canvas pixels.
+- Fix stretchable vector icons being cut incorrectly with `icon-text-fit` when `icon-size` or the scale factor is not 1.
+- Fix globe symbol size during the globe-to-Mercator transition.
+- Fix an uncaught error when the map is removed or the style is replaced while a `color-theme` is still loading.
+- Add `DragPanHandler#getInertiaOptions` and `DragPanHandler#setInertiaOptions` to read and set the drag-pan inertia options without enabling the handler.
+- Fix data-driven paint properties that read GeoJSON array or object properties falling back to their default value after runtime map updates.
+- Breaking: `queryRenderedFeatures` and `querySourceFeatures` now return GeoJSON array and object property values as arrays and objects instead of JSON strings.
+- Add experimental `clip-layer-layers`, `clip-layer-mode` and `clip-layer-fallback` properties to `clip` layers, to choose which layers are clipped, whether content inside or outside the clip polygons is removed, and whether affected content is shown while the clip data loads.
+- Add support for clipping `raster` and `custom` layers with `clip` layers (experimental).
+- **Breaking (experimental API):** `CustomLayerInterface#renderToTile` now receives `CustomLayerRenderParameters` as its 3rd argument, and `emissiveMode` moved into it. Read `renderParameters.emissiveMode` instead of the 3rd argument.
+- Add experimental `clip-layer-geometry` property to `clip` layers, to clip with the polygons of existing `fill` layers or featuresets instead of a separate source.
+- Fix `clip` layers ignoring all but the largest hole of their source polygons.
+
+## 3.37.0
+
+### Features and improvements ✨
+
+- Improve initial load performance for maps using Mapbox Standard, `streets-v12`, `streets-v11`, `light-v11` or `dark-v11` style by precompiling the shaders.
+- Compile fewer shader variants when shadows are disabled and for symbols on the globe.
+- Add `Map#setTransition` and `Map#getTransition` to change the style transition at runtime, and `Map#setFadeDuration` and `Map#getFadeDuration` to change the label fade duration at runtime.
+- Add the experimental `@mapbox/mapbox-gl-webmcp` plugin for exposing a live Map to browser agents through WebMCP.
+- Optimize rain fragment shader.
+
+### Bug fixes 🐞
+
+- Fix UMD bundle compatibility with bundlers lowering spread or async syntax (e.g., Angular's esbuild).
+- Fix `setData` and `updateData` calls made while a GeoJSON source is still loading data being applied as the wrong kind of update, which could discard or wrongly merge features.
+- Fix GeoJSON sources occasionally showing outdated features after `setData` or `updateData` is called several times in quick succession.
+- Fix light/camera/zoom-dependent config re-evaluation.
+- Fix terrain and hillshade tiles occasionally rendering flat when a raster source with tiles of the same size is also on the map.
+- Fix icon sizes, symbol appearances, SDF icon halos and global placement with scale factor being ignored or applied twice.
+- Fix feature state changes on line layers draped over terrain not being rendered until the camera moves.
+- Fix `setFog`, `setTerrain`, `setRain` and `setSnow` resetting the style transition duration to zero.
+- Fix a faint seam between repeats of a `line-pattern` image, and pattern images being slightly squeezed along the line.
+- Fix fill-extrusion layers being hidden behind elevated raster layers at low pitch when terrain is disabled.
+- Fix custom sources occasionally showing an outdated tile image after `update()` is called several times in quick succession.
+- Fix style validation reporting a missing `glyphs` property for text in fragment styles and in the embedded `data` of imports.
+- Fix `model-color` so `model` layers that use the property look slightly different.
+- Fix devtools serialization for duplicate entries.
+
+## 3.35.5
+
+## 3.35.4
+
+## 3.36.1
+
+## 3.36.0
+
+### Features and improvements ✨
+
+- Apply fog to symbols with `icon-pitch-alignment` or `text-pitch-alignment` set to `map`.
+- Add experimental `Map#startPerformanceStatisticsCollection` and `Map#stopPerformanceStatisticsCollection` to collect render time, render pass and layer timings, and draw call counters.
+- Remove unreachable shader code from the bundle.
+
+### Bug fixes 🐞
+
+- Fix clean-up of telemetry classes.
+- Fix map-aligned icons (such as road and one-way arrows) shimmering at high pitch.
+- Fix the docs and the warning for `Map#getFreeCameraOptions` and `Map#setFreeCameraOptions`, which said that free camera does not support the globe projection.
+- Fix raster array sampling on Android.
+- Fix HD road rendering in vector tiles with an extent other than 8192.
+- Fix a line-dasharray of [] to consistently draw a solid line.
+- Fix order-dependent symbol and fill-extrusion border rendering.
+- Fix a performance regression where fill layers were re-uploaded every frame, which was especially slow with many feature states.
+- Fix fill extrusion ground effect vertex & fragment shaders attribute mismatch.
+- Fix scale factor being applied twice to symbols with zoom- and data-dependent `text-size` or `icon-size` between zoom stops.
+
+## 3.35.3
+
+## 3.35.2
+
+## 3.35.1
+
+- Fix map-aligned icons (such as road and oneway arrows) shimmering at high pitch.
+
+## 3.35.0
+
+### Features and improvements ✨
+
+- Improve map load performance on lower zooms via faster polygon triangulation.
+- Add `setMinzoom` and `setMaxzoom` methods to vector and raster tile sources, which change the zoom range of a source after it is added.
+- Apply fog to symbols with `icon-pitch-alignment` or `text-pitch-alignment` set to `map`.
+- Introduce cross-tile fade state support for global placement.
+- Release tiles after fade completes for sources from imported styles.
+
+### Bug fixes 🐞
+
+- Fix `transformRequest` headers missing from requests for glTF buffers and textures.
+- Fix `Map#setGlyphsUrl` not changing the glyphs of labels that are already loaded.
+- Fix the setters of `raster-array` and `model` sources that throw an error before a layer uses the source.
+- Fix zoom-step `line-dasharray` disappearing on some tiles.
+- Fix zero-length cap in SVG not being drawn in various browsers.
+- Fix thin lines fading and flickering at high pitch.
+- Revert fix line geometry: clamp fake-round join anchor on short segments.
+- Fix a thin unlit line in the fill-extrusion flood light at very sharp polygon corners.
+- Fix visibility of the logo control based on imported source.
+
+## 3.34.4
+
+## 3.34.3
+
+- Apply fog to symbols with `icon-pitch-alignment` or `text-pitch-alignment` set to `map`.
+
+## 3.34.2
+
+## 3.34.1
+
+### Features and improvements ✨
+
+- Improve performance on map views with CJK glyphs by moving CJK rasterization offscreen.
+- Improve tile load performance via optimization of style property values recalculation.
+- Improve rendering performance via per-frame main thread work optimizations.
+- Add support of *-ignore-placement and *-allow-overlap in global placement.
+- Add `raster-mask` and `raster-mask-mode` paint properties so a raster layer can be clipped to, or excluded from, the geometry of a fill layer
+
+
+### Bug fixes 🐞
+
+- Fix coverage stencil marks including polygons for other road classes, which hid roads that should stay visible.
+- Fix imported styles silently rendering nothing when the import fires a non-fatal error while loading.
+- Fix raster tiles occasionally showing the image of a different tile after zooming or panning on a slow network.
+- Fix `building` layer filters that use `distance`, `within` or `worldview` dropping buildings.
+- Fix a sudden camera jump at the end of long `flyTo` camera animations.
+- Fix 0 fadeDuration symbol placement offset.
+- Fix `projection` documentation incorrectly stating that custom layers are not supported on globe.
+- Fix per-feature symbol/line paint value update based on light changes.
+
+## 3.33.0
+
+### Breaking changes ⚠️
+
+- Right-to-left text (such as Arabic and Hebrew) is now supported out of the box, loading a small WebAssembly module the first time it appears on the map. `setRTLTextPlugin`, `getRTLTextPluginStatus` and the `PluginStatus` type are removed.
+- The base size of icons in the `text-field` property is now calculated at the tile zoom level with the largest text size. As a result, the icons can be smaller when the text size depends on the zoom level.
+
+### Features and improvements ✨
+
+- Improve memory use & map load time, especially for 3D layers.
+- Improve line rendering performance by using a uniform instead of a shader permutation for `line-dasharray`.
+- Add support for offsetting a control from its corner via `map.addControl(control, {position, offset: {x, y}})`.
+- Improve 3D Lanes map load performance.
+- Avoid placing parent-tile symbols when using the global placement.
+- Extend global placement debug info.
+
+### Bug fixes 🐞
+
+- Fix a severe performance regression when updating data-driven line layers with `setPaintProperty`.
+- Fix a rendering issue when drawing thousands of data-driven lines and symbols.
+- Fix transparent `building` and `fill-extrusion` layers blending the same pixel twice where they cover the same buildings, making the overlap look more opaque than either layer's opacity asks for.
+- Fix an issue with GeoJSON geometries past longitude -+360 or latitude +-85 rendering incorrectly.
+- Fix map-aligned `icon-rotate` and `text-rotate` not being measured from true north in projections other than Mercator or globe, which misrotated symbols such as crosswalks.
+- Fix collision boxes not matching rotated symbols that use appearances with a layout `icon-rotate` or `text-rotate`.
+- Fix symbol fading not finishing when using global placement.
+
+## 3.32.0
+
 ### Features and improvements ✨
 
 - Slightly improve map load time via more aggressive chunk preloading.
@@ -15,8 +178,13 @@
 
 - Fix `raster-array` chunk loading when unused.
 - Fix `transformRequest` headers and credentials being dropped from PMTiles requests.
+- Fix `transformRequest` headers/credentials being dropped when loading GL model (GLTF) resources.
 - Fix features rendering at the wrong position when a layer uses a `within` filter and the map uses a projection other than Mercator or globe.
 - Fix global placement throwing an error when placing symbols with no text.
+- Fix setting `padding` as a sideeffect in a `preloadOnly` animation.
+- Respect `extra_bounds` on all TileJSON source types.
+- Fix a regression with `map.remove()` where it could retain the map instance in memory.
+- Fix light/fog/snow/rain transitions.
 
 ## 3.31.0
 
@@ -29,7 +197,6 @@
 
 ### Bug fixes 🐞
 
-- Fix `transformRequest` headers/credentials being dropped when loading GL model (GLTF) resources.
 - Fix `removeSource` throwing under globe projection. (h/t @mhayk)
 
 ## 3.30.0

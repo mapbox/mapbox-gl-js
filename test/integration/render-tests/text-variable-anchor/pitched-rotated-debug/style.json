@@ -2,11 +2,9 @@
   "version": 8,
   "metadata": {
     "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4295"],
       "height": 256,
-      "collisionDebug": true,
-      "skip-test": [
-        {"platform-tag-contains": "web", "reason": "Non-deterministiic when rendered in browser"}
-      ]
+      "collisionDebug": true
     }
   },
   "center": [

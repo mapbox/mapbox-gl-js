@@ -1,7 +1,7 @@
 import Point from '@mapbox/point-geometry';
 import {GLYPH_PBF_BORDER} from '../style/parse_glyph_pbf';
 import {ICON_PADDING} from '../render/image_atlas';
-import {SDF_SCALE} from '../render/glyph_manager';
+import {SDF_SCALE} from '../render/local_glyph_rasterizer';
 import {isVerticalClosePunctuation, isVerticalOpenPunctuation} from '../util/verticalize_punctuation';
 import ONE_EM from './one_em';
 
@@ -48,7 +48,7 @@ export type SymbolQuad = {
     texSecondary: TextureCoordinate | null | undefined;
     pixelOffsetTL: Point;
     pixelOffsetBR: Point;
-    writingMode: Shaping['writingMode'];
+    writingMode: Shaping['writingMode'] | undefined;
     glyphOffset: [number, number];
     sectionIndex: number;
     isSDF: boolean;
@@ -74,7 +74,6 @@ export function getIconQuads(
     iconRotate: number,
     isSDFIcon: boolean,
     hasIconTextFit: boolean,
-    iconScale: number = 1,
 ): Array<SymbolQuad> {
     const quads: Array<SymbolQuad> = [];
 
@@ -83,14 +82,19 @@ export function getIconQuads(
     const imageWidth = image.paddedRect.w - 2 * border;
     const imageHeight = image.paddedRect.h - 2 * border;
 
-    const iconWidth = (shapedIcon.right - shapedIcon.left) * iconScale;
-    const iconHeight = (shapedIcon.bottom - shapedIcon.top) * iconScale;
+    const iconWidth = shapedIcon.right - shapedIcon.left;
+    const iconHeight = shapedIcon.bottom - shapedIcon.top;
 
     const stretchX = image.stretchX || [[0, imageWidth]];
     const stretchY = image.stretchY || [[0, imageHeight]];
 
-    const stretchWidth = stretchX.reduce(reduceRanges, 0);
-    const stretchHeight = stretchY.reduce(reduceRanges, 0);
+    const scaleX = image.scale.x / pixelRatio;
+    const scaleY = image.scale.y / pixelRatio;
+    const stretchScaleX = image.stretchX ? scaleX : 1;
+    const stretchScaleY = image.stretchY ? scaleY : 1;
+
+    const stretchWidth = stretchX.reduce(reduceRanges, 0) * stretchScaleX;
+    const stretchHeight = stretchY.reduce(reduceRanges, 0) * stretchScaleY;
     const fixedWidth = imageWidth - stretchWidth;
     const fixedHeight = imageHeight - stretchHeight;
 
@@ -104,29 +108,32 @@ export function getIconQuads(
     let fixedContentHeight = fixedHeight;
 
     if (image.content && hasIconTextFit) {
-        const content = image.content;
-        stretchOffsetX = sumWithinRange(stretchX, 0, content[0]);
-        stretchOffsetY = sumWithinRange(stretchY, 0, content[1]);
-        stretchContentWidth = sumWithinRange(stretchX, content[0], content[2]);
-        stretchContentHeight = sumWithinRange(stretchY, content[1], content[3]);
-        fixedOffsetX = content[0] - stretchOffsetX;
-        fixedOffsetY = content[1] - stretchOffsetY;
-        fixedContentWidth = content[2] - content[0] - stretchContentWidth;
-        fixedContentHeight = content[3] - content[1] - stretchContentHeight;
+        const contentLeft = image.content[0] * scaleX;
+        const contentTop = image.content[1] * scaleY;
+        const contentRight = image.content[2] * scaleX;
+        const contentBottom = image.content[3] * scaleY;
+        stretchOffsetX = sumWithinRange(stretchX, stretchScaleX, 0, contentLeft);
+        stretchOffsetY = sumWithinRange(stretchY, stretchScaleY, 0, contentTop);
+        stretchContentWidth = sumWithinRange(stretchX, stretchScaleX, contentLeft, contentRight);
+        stretchContentHeight = sumWithinRange(stretchY, stretchScaleY, contentTop, contentBottom);
+        fixedOffsetX = contentLeft - stretchOffsetX;
+        fixedOffsetY = contentTop - stretchOffsetY;
+        fixedContentWidth = contentRight - contentLeft - stretchContentWidth;
+        fixedContentHeight = contentBottom - contentTop - stretchContentHeight;
     }
 
     const makeBox = (left: Size, top: Size, right: Size, bottom: Size): SymbolQuad => {
 
-        const leftEm = getEmOffset(left.stretch - stretchOffsetX, stretchContentWidth, iconWidth, shapedIcon.left * iconScale);
+        const leftEm = getEmOffset(left.stretch - stretchOffsetX, stretchContentWidth, iconWidth, shapedIcon.left);
         const leftPx = getPxOffset(left.fixed - fixedOffsetX, fixedContentWidth, left.stretch, stretchWidth);
 
-        const topEm = getEmOffset(top.stretch - stretchOffsetY, stretchContentHeight, iconHeight, shapedIcon.top * iconScale);
+        const topEm = getEmOffset(top.stretch - stretchOffsetY, stretchContentHeight, iconHeight, shapedIcon.top);
         const topPx = getPxOffset(top.fixed - fixedOffsetY, fixedContentHeight, top.stretch, stretchHeight);
 
-        const rightEm = getEmOffset(right.stretch - stretchOffsetX, stretchContentWidth, iconWidth, shapedIcon.left * iconScale);
+        const rightEm = getEmOffset(right.stretch - stretchOffsetX, stretchContentWidth, iconWidth, shapedIcon.left);
         const rightPx = getPxOffset(right.fixed - fixedOffsetX, fixedContentWidth, right.stretch, stretchWidth);
 
-        const bottomEm = getEmOffset(bottom.stretch - stretchOffsetY, stretchContentHeight, iconHeight, shapedIcon.top * iconScale);
+        const bottomEm = getEmOffset(bottom.stretch - stretchOffsetY, stretchContentHeight, iconHeight, shapedIcon.top);
         const bottomPx = getPxOffset(bottom.fixed - fixedOffsetY, fixedContentHeight, bottom.stretch, stretchHeight);
 
         const tl = new Point(leftEm, topEm);
@@ -183,8 +190,8 @@ export function getIconQuads(
             {fixed: 0, stretch: imageWidth + 1},
             {fixed: 0, stretch: imageHeight + 1}));
     } else {
-        const xCuts = stretchZonesToCuts(stretchX, fixedWidth, stretchWidth);
-        const yCuts = stretchZonesToCuts(stretchY, fixedHeight, stretchHeight);
+        const xCuts = stretchZonesToCuts(stretchX, stretchScaleX, fixedWidth, stretchWidth);
+        const yCuts = stretchZonesToCuts(stretchY, stretchScaleY, fixedHeight, stretchHeight);
 
         for (let xi = 0; xi < xCuts.length - 1; xi++) {
             const x1 = xCuts[xi];
@@ -192,7 +199,7 @@ export function getIconQuads(
             for (let yi = 0; yi < yCuts.length - 1; yi++) {
                 const y1 = yCuts[yi];
                 const y2 = yCuts[yi + 1];
-                quads.push(makeBox(x1, y1, x2, y2));
+                quads.push(makeBox(x1!, y1!, x2!, y2!));
             }
         }
     }
@@ -216,19 +223,21 @@ export function getIconQuadsNumber(image: ImagePosition, hasIconTextFit: boolean
     return xCuts * yCuts;
 }
 
-function sumWithinRange(ranges: Array<[number, number]>, min: number, max: number) {
+function sumWithinRange(ranges: Array<[number, number]>, scale: number, min: number, max: number) {
     let sum = 0;
     for (const range of ranges) {
-        sum += Math.max(min, Math.min(max, range[1])) - Math.max(min, Math.min(max, range[0]));
+        sum += Math.max(min, Math.min(max, range[1] * scale)) - Math.max(min, Math.min(max, range[0] * scale));
     }
     return sum;
 }
 
-function stretchZonesToCuts(stretchZones: Array<[number, number]>, fixedSize: number, stretchSize: number) {
+function stretchZonesToCuts(stretchZones: Array<[number, number]>, scale: number, fixedSize: number, stretchSize: number) {
     const cuts = [{fixed: -border, stretch: 0}];
 
-    for (const [c1, c2] of stretchZones) {
-        const last = cuts.at(-1);
+    for (const [zoneStart, zoneEnd] of stretchZones) {
+        const c1 = zoneStart * scale;
+        const c2 = zoneEnd * scale;
+        const last = cuts.at(-1)!;
         cuts.push({
             fixed: c1 - last.stretch,
             stretch: last.stretch
@@ -274,11 +283,11 @@ function getRotateOffset(textOffset: [number, number]) {
 }
 
 function getMidlineOffset(shaping: Shaping, lineHeight: number, previousOffset: number, lineIndex: number) {
-    const currentLineHeight = (lineHeight + shaping.positionedLines[lineIndex].lineOffset);
+    const currentLineHeight = (lineHeight + shaping.positionedLines[lineIndex]!.lineOffset);
     if (lineIndex === 0) {
         return previousOffset + currentLineHeight / 2.0;
     }
-    const aboveLineHeight = (lineHeight + shaping.positionedLines[lineIndex - 1].lineOffset);
+    const aboveLineHeight = (lineHeight + shaping.positionedLines[lineIndex - 1]!.lineOffset);
     return previousOffset + (currentLineHeight + aboveLineHeight) / 2.0;
 }
 
@@ -298,8 +307,7 @@ export function getGlyphQuads(
     textRotate?: number,
     textSizeFactor: number = 1,
 ): Array<SymbolQuad> {
-    const quads = [];
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+    const quads: Array<SymbolQuad> = [];
     if (shaping.positionedLines.length === 0) return quads;
 
     const textRotateValue = textRotate !== undefined ? textRotate : layer.layout.get('text-rotate').evaluate(feature, {});
@@ -316,9 +324,9 @@ export function getGlyphQuads(
     for (let lineIndex = 0; lineIndex < lineCounts; ++lineIndex) {
         const line = shaping.positionedLines[lineIndex];
         currentOffset = getMidlineOffset(shaping, lineHeight, currentOffset, lineIndex);
-        for (const positionedGlyph of line.positionedGlyphs) {
+        for (const positionedGlyph of line!.positionedGlyphs) {
             if (!positionedGlyph.rect) continue;
-            const textureRect = positionedGlyph.rect || {};
+            const textureRect = (positionedGlyph.rect || {});
 
             // The rects have an additional buffer that is not included in their size.
             const glyphPadding = 1.0;
@@ -352,7 +360,7 @@ export function getGlyphQuads(
                 lineOffset = positionedGlyph.image ? halfAdvance - positionedGlyph.metrics.width * positionedGlyph.scale / 2.0 : 0;
             }
 
-            const glyphOffset = alongLine ?
+            const glyphOffset: [number, number] = alongLine ?
                 [positionedGlyph.x + halfAdvance, positionedGlyph.y] :
                 [0, 0];
 
@@ -364,7 +372,7 @@ export function getGlyphQuads(
                 // Vertical POI labels that are rotated 90deg CW and whose glyphs must preserve upright orientation
                 // need to be rotated 90deg CCW. After a quad is rotated, it is translated to the original built-in offset.
                     verticalizedLabelOffset =
-                        [positionedGlyph.x + halfAdvance + rotateOffset[0], positionedGlyph.y + rotateOffset[1] - lineOffset];
+                        [positionedGlyph.x + halfAdvance + rotateOffset[0]!, positionedGlyph.y + rotateOffset[1]! - lineOffset];
                     useRotateOffset = true;
                 } else {
                     builtInOffset =  [positionedGlyph.x + halfAdvance + textOffset[0], positionedGlyph.y + textOffset[1] - lineOffset];
@@ -381,8 +389,8 @@ export function getGlyphQuads(
             let bl: Point;
             let br: Point;
             if (!rotateVerticalGlyph) {
-                const x1 = (metrics.left - rectBuffer) * positionedGlyph.scale - halfAdvance + builtInOffset[0];
-                const y1 = (-metrics.top - rectBuffer) * positionedGlyph.scale + builtInOffset[1];
+                const x1 = (metrics.left - rectBuffer) * positionedGlyph.scale - halfAdvance + builtInOffset[0]!;
+                const y1 = (-metrics.top - rectBuffer) * positionedGlyph.scale + builtInOffset[1]!;
                 const x2 = x1 + paddedWidth;
                 const y2 = y1 + paddedHeight;
 
@@ -415,7 +423,7 @@ export function getGlyphQuads(
                 //   |     |
                 //   |     |
                 // bl ----- br
-                tl = new Point(-halfAdvance + builtInOffset[0], builtInOffset[1]);
+                tl = new Point(-halfAdvance + builtInOffset[0]!, builtInOffset[1]!);
 
                 tl._rotateAround(verticalRotation, center)._add(verticalOffsetCorrection);
 
@@ -474,7 +482,7 @@ export function getGlyphQuads(
                 let center: Point;
                 if (!alongLine) {
                     if (useRotateOffset) {
-                        center = new Point(rotateOffset[0], rotateOffset[1]);
+                        center = new Point(rotateOffset[0]!, rotateOffset[1]!);
                     } else {
                         center = new Point(textOffset[0], textOffset[1]);
                     }
@@ -496,6 +504,5 @@ export function getGlyphQuads(
         }
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
     return quads;
 }

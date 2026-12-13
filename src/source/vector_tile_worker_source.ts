@@ -22,6 +22,7 @@ import type {Cancelable} from '../types/cancelable';
 import type {TileProvider} from './tile_provider';
 import type {ImageId} from '../style-spec/expression/types/image_id';
 import type {StyleModelMap} from '../style/style_mode';
+import type {LocalGlyphRasterizer} from '../render/local_glyph_rasterizer';
 
 /**
  * The {@link WorkerSource} implementation that supports {@link VectorTileSource}.
@@ -44,13 +45,13 @@ class VectorTileWorkerSource extends Evented implements WorkerSource {
     isSpriteLoaded: boolean;
     scheduler?: Scheduler | null;
     brightness?: number | null;
-    maxUniformBufferBindings?: number | null;
     maxUniformBlockSizeDwords?: number | null;
+    localGlyphs?: LocalGlyphRasterizer;
 
     /**
      * @private
      */
-    constructor({actor, layerIndex, availableImages, availableModels, isSpriteLoaded, tileProvider, brightness, maxUniformBufferBindings, maxUniformBlockSizeDwords}: WorkerSourceOptions) {
+    constructor({actor, layerIndex, availableImages, availableModels, isSpriteLoaded, tileProvider, brightness, maxUniformBlockSizeDwords, localGlyphs}: WorkerSourceOptions) {
         super();
         this.actor = actor;
         this.layerIndex = layerIndex;
@@ -64,15 +65,15 @@ class VectorTileWorkerSource extends Evented implements WorkerSource {
         this.isSpriteLoaded = isSpriteLoaded;
         this.scheduler = actor.scheduler;
         this.brightness = brightness;
-        this.maxUniformBufferBindings = maxUniformBufferBindings;
         this.maxUniformBlockSizeDwords = maxUniformBlockSizeDwords;
+        this.localGlyphs = localGlyphs;
     }
 
     /**
      * Loads tile data using the provider if available, otherwise falls back to loadVectorData.
      * @private
      */
-    loadTileData(params: WorkerSourceVectorTileRequest, callback: LoadVectorDataCallback): Cancelable['cancel'] {
+    loadTileData(params: WorkerSourceVectorTileRequest, callback: LoadVectorDataCallback): Cancelable['cancel'] | undefined {
         if (!this.tileProvider) {
             return this.loadVectorData(params, callback);
         }
@@ -84,9 +85,9 @@ class VectorTileWorkerSource extends Evented implements WorkerSource {
     }
 
     async loadTileWithProvider(provider: TileProvider<ArrayBuffer | ImageBitmap>, params: WorkerSourceVectorTileRequest, controller: AbortController, callback: LoadVectorDataCallback) {
-        const {z, x, y} = params.tileID.canonical;
+        const {z, x, y} = params.tileID!.canonical;
         try {
-            const response = await provider.loadTile({z, x, y}, {request: params.request, signal: controller.signal});
+            const response = await provider.loadTile({z, x, y}, {request: params.request!, signal: controller.signal});
 
             if (controller.signal.aborted) return;
 
@@ -111,7 +112,7 @@ class VectorTileWorkerSource extends Evented implements WorkerSource {
             callback(null, {rawData: response.data, headers});
         } catch (err) {
             if (controller.signal.aborted) return;
-            // eslint-disable-next-line @typescript-eslint/no-base-to-string
+
             callback(err instanceof Error ? err : new Error(String(err)));
         }
     }
@@ -159,8 +160,8 @@ class VectorTileWorkerSource extends Evented implements WorkerSource {
         const perf = requestParam && requestParam.collectResourceTiming;
 
         const workerTile = this.loading[uid] = new WorkerTile(params);
-        workerTile.maxUniformBufferBindings = this.maxUniformBufferBindings;
         workerTile.maxUniformBlockSizeDwords = this.maxUniformBlockSizeDwords;
+        workerTile.localGlyphs = this.localGlyphs;
 
         const reload = (err: Error | null, result?: WorkerSourceVectorTileResult | null) => {
             const reloadCallback = workerTile.reloadCallback;
@@ -214,15 +215,13 @@ class VectorTileWorkerSource extends Evented implements WorkerSource {
             return null;
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const resourceTiming: Record<string, any> = {};
+        const resourceTiming: Record<string, unknown> = {};
         if (perf) {
             // Transferring a copy of rawTileData because the worker needs to retain its copy.
             const resourceTimingData = getPerformanceMeasurement(requestParam);
             // it's necessary to eval the result of getEntriesByName() here via parse/stringify
             // late evaluation in the main thread causes TypeError: illegal invocation
             if (resourceTimingData.length > 0) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                 resourceTiming.resourceTiming = JSON.parse(JSON.stringify(resourceTimingData));
             }
         }
@@ -244,7 +243,7 @@ class VectorTileWorkerSource extends Evented implements WorkerSource {
 
         if (loaded && loaded[uid]) {
             return new Promise((resolve, reject) => {
-                const workerTile = loaded[uid];
+                const workerTile = loaded[uid]!;
                 workerTile.updateParameters(params);
                 const done: WorkerSourceVectorTileCallback = (err, data) => {
                     const reloadCallback = workerTile.reloadCallback;

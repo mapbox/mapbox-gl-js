@@ -1,11 +1,12 @@
-import {modelUniformValues, modelDepthUniformValues} from './program/model_program';
-import {ModelTraits, DefaultModelScale, calculateModelMatrix} from '../data/model';
+import {modelLayerUniformValues, modelUniformValues, modelDepthUniformValues} from './program/model_program';
+import {ModelTraits, DefaultModelScale, calculateModelMatrix, tiledModelTileTranslation} from '../data/model';
 import EXTENT from '../../src/style-spec/data/extent';
+import {DebugModule} from '../../modules/debug';
 import StencilMode from '../../src/gl/stencil_mode';
 import ColorMode from '../../src/gl/color_mode';
 import DepthMode from '../../src/gl/depth_mode';
 import CullFaceMode from '../../src/gl/cull_face_mode';
-import {mat4, quat, vec3, vec4} from 'gl-matrix';
+import {mat4, quat, vec3} from 'gl-matrix';
 import {getMetersPerPixelAtLatitude, mercatorZfromAltitude, tileToMeter} from '../../src/geo/mercator_coordinate';
 import TextureSlots from './texture_slots';
 import {convertModelMatrixForGlobe} from '../util/model_util';
@@ -31,6 +32,7 @@ import {lerp} from '../../src/style-spec/util/lerp';
 import type EvaluationParameters from '../../src/style/evaluation_parameters';
 import type Program from '../../src/render/program';
 import type Transform from '../../src/geo/transform';
+import type MercatorCoordinate from '../../src/geo/mercator_coordinate';
 import type ModelBucket from '../data/bucket/model_bucket';
 import type {UniformValues} from '../../src/render/uniform_binding';
 import type {OverscaledTileID} from '../../src/source/tile_id';
@@ -45,9 +47,10 @@ import type {DynamicDefinesType} from '../../src/render/program/program_uniforms
 import type VertexBuffer from '../../src/gl/vertex_buffer';
 import type {CutoffParams} from '../../src/render/cutoff';
 import type {LUT} from "../../src/util/lut";
-import type {ModelUniformsType, ModelDepthUniformsType} from '../render/program/model_program';
+import type {ModelUniformsType, ModelDepthUniformsType, ModelLayerUniformValues} from '../render/program/model_program';
 import type {LightOverrides} from './lights';
 import type {ModelPartStyleUBO} from '../data/bucket/model_part_style_ubo';
+import type {PossiblyEvaluatedPropertyValue} from '../../src/style/properties';
 
 export default drawModels;
 
@@ -58,24 +61,28 @@ export default drawModels;
 const lightingMatrixScratch = new Float64Array(16);
 const normalMatrixScratch = new Float64Array(16);
 const fogMatrixScratch = new Float64Array(16);
-// Per-tile caches used in drawBatchedModels: hold (M * tileMatrix) for the current tile,
+// Per-tile cache used in drawBatchedModels: holds (M * tileMatrix) for the current tile,
 // then per-node we apply translate/scale on top instead of doing a full mat4.multiply.
-const lightingTileMatrix = new Float64Array(16);
 const projTileMatrix = new Float64Array(16);
-// transpose(invert(lightingTileMatrix)). Per node the normal matrix derives from this with a
-// single column scale: translate(t) drops out (upper-3x3 of column 3 is zero for affine M^-T)
-// and the per-node S(s) inverts to a column scale by 1/s. Avoids a per-node mat4.invert.
+// transpose(invert(negCameraPosZScale * tileMatrix)). Per node the normal matrix derives from this
+// with a single column scale: translate(t) drops out (upper-3x3 of column 3 is zero for affine
+// M^-T) and the per-node S(s) inverts to a column scale by 1/s. Avoids a per-node mat4.invert.
 const lightingTileNormalMatrix = new Float64Array(16);
 // Per-mesh scratch holding the light-mesh worldViewProjection, rebuilt from projTileMatrix
 // before each program.draw. Can't share with the lighting/normal/fog scratches — those are
 // all alive at modelUniformValues time.
 const wvpTileScratch = new Float64Array(16);
+const wvpNodeScratch = new Float64Array(16);
+const anchorScratch: vec3 = [0, 0, 0];
 // Per-node column scale applied to lightingTileNormalMatrix: 1/s with a Y-flip baked in.
 const normalScaleScratch: vec3 = [0, 0, 0];
 // Placeholder passed to modelUniformValues for u_normal_matrix in the instanced path;
 // it's either overwritten per instance or unused (shader reads from instance attributes).
 const instancedNormalMatrixPlaceholder = new Float32Array(16);
 const lodNodeCenterScratch: vec3 = [0, 0, 0];
+const frontCutoffMatrix = new Float64Array(16);
+const tileModelMatrixScratch = new Float64Array(16);
+const fogBaseScratch = new Float64Array(16);
 // Passed as cameraPos to modelUniformValues for batched models (camera origin in tile-space
 // is implicitly at zero because tileMatrix already encodes camera translation).
 const zeroCameraPos: [number, number, number] = [0, 0, 0];
@@ -107,11 +114,7 @@ type SortedNode = {
     nodeInfo: Tiled3dModelFeature;
     depth: number;
     opacity: number;
-    wvpForNode: mat4;
-    nodeModelMatrix: mat4;
-    tileModelMatrix: mat4;
-    // Per-node tile-space translation; reused post-sort to rebuild the lighting matrix
-    // from the per-tile cache without doing a full mat4.multiply.
+    // Per-node tile-space translation; reused post-sort to build the node matrices.
     tileTranslation: vec3;
 };
 
@@ -123,12 +126,10 @@ type RenderData = {
     aabb: Aabb;
 };
 
-function fogMatrixForModel(out: mat4, modelMatrix: mat4, transform: Transform): mat4 {
-    // convert model matrix from the default world size to the one used by the fog
-    const scale = transform.cameraWorldSizeForFog / transform.worldSize;
-    mat4.scale(out, transform.worldToFogMatrix, [scale, scale, 1]);
-    mat4.multiply(out, out, modelMatrix);
-    return out;
+// World-to-fog matrix that takes model matrices in the default world size instead of the one used by the fog.
+function fogBaseMatrix(tr: Transform): mat4 {
+    const scale = tr.cameraWorldSizeForFog / tr.worldSize;
+    return mat4.scale(fogBaseScratch, tr.worldToFogMatrix, [scale, scale, 1]);
 }
 
 // Bake a per-tile (M * tileMatrix) into out, then apply the per-node anchor translation and
@@ -245,7 +246,7 @@ function setupMeshDraw(definesValues: Array<string>, dynamicBuffers: Array<Verte
     }
 
     const shadowRenderer = painter.shadowRenderer;
-    if (shadowRenderer) {
+    if (shadowRenderer && shadowRenderer.enabled) {
         definesValues.push('RENDER_SHADOWS');
         if (shadowRenderer.useNormalOffset) {
             definesValues.push('NORMAL_OFFSET');
@@ -253,20 +254,19 @@ function setupMeshDraw(definesValues: Array<string>, dynamicBuffers: Array<Verte
     }
 }
 
-function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLayer, modelParameters: ModelParameters, stencilMode: StencilMode, colorMode: ColorMode) {
+function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLayer, layerValues: ModelLayerUniformValues, modelParameters: ModelParameters, stencilMode: StencilMode, colorMode: ColorMode) {
     const opacity = sortedMesh.modelOpacity;
 
     assert(opacity > 0);
     const context = painter.context;
-    const depthMode = new DepthMode(painter.context.gl.LEQUAL, sortedMesh.isLightMesh ? DepthMode.ReadOnly : DepthMode.ReadWrite, painter.depthRangeFor3D);
+    const depthMode = new DepthMode(context.gl.LEQUAL, sortedMesh.isLightMesh ? DepthMode.ReadOnly : DepthMode.ReadWrite, painter.depthRangeFor3D);
     const tr = painter.transform;
 
     const mesh = sortedMesh.mesh;
     const material = mesh.material;
-    const pbr = material.pbrMetallicRoughness;
     const fog = painter.style.fog;
 
-    if (painter.transform.projection.zAxisUnit === "pixels") {
+    if (tr.projection.zAxisUnit === "pixels") {
         lightingMatrixScratch.set(sortedMesh.nodeModelMatrix);
     } else {
         mat4.multiply(lightingMatrixScratch, modelParameters.zScaleMatrix, sortedMesh.nodeModelMatrix);
@@ -288,11 +288,11 @@ function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLay
     const shadowRenderer = painter.shadowRenderer;
     if (shadowRenderer) { shadowRenderer.useNormalOffset = false; }
 
-    setupMeshDraw((programOptions.defines), dynamicBuffers, mesh, painter, ignoreLut ? null : layer.lut);
+    setupMeshDraw((programOptions.defines!), dynamicBuffers, mesh, painter, ignoreLut ? null : layer.lut);
 
     let fogMatrix: mat4 | null = null;
     if (fog) {
-        fogMatrix = fogMatrixForModel(fogMatrixScratch, sortedMesh.nodeModelMatrix, painter.transform);
+        fogMatrix = mat4.multiply(fogMatrixScratch, fogBaseMatrix(tr), sortedMesh.nodeModelMatrix);
 
         if (tr.projection.name !== 'globe') {
             const min = mesh.aabb.min;
@@ -304,7 +304,7 @@ function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLay
 
     const cutoffParams = getCutoffParams(painter, layer.paint.get('model-cutoff-fade-range'));
     if (cutoffParams.shouldRenderCutoff) {
-        programOptions.defines.push('RENDER_CUTOFF');
+        programOptions.defines!.push('RENDER_CUTOFF');
     }
 
     const program = painter.getOrCreateProgram('model', programOptions);
@@ -314,34 +314,27 @@ function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLay
         lightingMatrixScratch,
         normalMatrixScratch,
         null,
-        painter,
+        layerValues,
         opacity,
-        pbr.baseColorFactor,
-        material.emissiveFactor,
-        pbr.metallicFactor,
-        pbr.roughnessFactor,
         material,
         emissiveStrength,
-        layer,
         undefined,
         undefined,
         sortedMesh.materialOverride,
-        sortedMesh.modelColor,
-        1.0,
-        program.fixedDefines.includes('LIGHTING_3D_MODE'));
+        sortedMesh.modelColor);
 
     painter.uploadCommonUniforms(context, program, null, fogMatrix, cutoffParams, sortedMesh.lightOverrides);
 
     const isShadowPass = painter.renderPass === 'shadow';
 
-    if (!isShadowPass && shadowRenderer) {
+    if (!isShadowPass && shadowRenderer && shadowRenderer.enabled) {
         shadowRenderer.setupShadowsFromMatrix(sortedMesh.nodeModelMatrix, program);
     }
 
     const cullFaceMode = mesh.material.doubleSided ? CullFaceMode.disabled : CullFaceMode.backCCW;
 
     program.draw(painter, context.gl.TRIANGLES, depthMode, stencilMode, colorMode, cullFaceMode,
-            uniformValues, layer.id, mesh.vertexBuffer, mesh.indexBuffer, mesh.segments, layer.paint, painter.transform.zoom,
+            uniformValues, layer.id, mesh.vertexBuffer, mesh.indexBuffer, mesh.segments, layer.paint, tr.zoom,
 
             undefined, dynamicBuffers);
 }
@@ -401,7 +394,7 @@ function prepareMeshes(painter: Painter, node: ModelNode, modelMatrix: mat4, pro
     const worldViewProjection = mat4.multiply([], projectionMatrix, nodeModelMatrix);
     if (node.meshes) {
         for (const mesh of node.meshes) {
-            const materialOverride = materialOverrides.get(mesh.material.name);
+            const materialOverride = materialOverrides.get(mesh.material.name!);
 
             if (materialOverride && materialOverride.opacity <= 0) continue;
 
@@ -447,15 +440,15 @@ function getOrCreateFootprintMesh(painter: Painter, node: ModelNode) {
     const indices = node.footprint.indices;
 
     const vertexArray = new PosArray();
-    vertexArray.reserve(vertices.length);
-    for (const v of vertices) {
-        vertexArray.emplaceBack(v.x, v.y);
+    vertexArray.reserve(vertices.length / 2);
+    for (let i = 0; i < vertices.length; i += 2) {
+        vertexArray.emplaceBack(vertices[i]!, vertices[i + 1]!);
     }
 
     const indexArray = new TriangleIndexArray();
     indexArray.reserve(indices.length);
     for (let i = 0; i < indices.length; i += 3) {
-        indexArray.emplaceBack(indices[i], indices[i + 1], indices[i + 2]);
+        indexArray.emplaceBack(indices[i]!, indices[i + 1]!, indices[i + 2]!);
     }
 
     const vertexBuffer = context.createVertexBuffer(vertexArray, posAttributes.members);
@@ -579,7 +572,7 @@ function drawModels(painter: Painter, sourceCache: SourceCache, layer: ModelStyl
             const noShadowCutoff = 0.65;
 
             if (opacity < noShadowCutoff) {
-                const expression = layer._transitionablePaint._values['model-opacity'].value.expression;
+                const expression = layer.getPaintPropertyValue('model-opacity')!.expression;
                 if (expression instanceof ZoomDependentExpression) {
                     // avoid rendering shadows during fade in / fade out on terrain
                     return;
@@ -628,7 +621,7 @@ function drawModels(painter: Painter, sourceCache: SourceCache, layer: ModelStyl
     const models = modelSource.getModels();
     const modelParametersVector: ModelParameters[] = [];
 
-    const mercCameraPos = painter.transform.getFreeCameraOptions().position;
+    const mercCameraPos = painter.transform.getFreeCameraOptions().position!;
     const cameraPos = vec3.scale([], [mercCameraPos.x, mercCameraPos.y, mercCameraPos.z], painter.transform.worldSize);
     vec3.negate(cameraPos, cameraPos);
     const transparentMeshes: SortedMesh[] = [];
@@ -713,7 +706,7 @@ function drawModels(painter: Painter, sourceCache: SourceCache, layer: ModelStyl
         const sortedIds = Array.from(footprints.keys()).sort();
 
         for (const id of sortedIds) {
-            const {node, mvp} = footprints.get(id);
+            const {node, mvp} = footprints.get(id)!;
             drawFootprint(painter, layer, node, mvp);
         }
     }
@@ -725,6 +718,7 @@ function drawModels(painter: Painter, sourceCache: SourceCache, layer: ModelStyl
 
 function drawSortedMeshes(painter: Painter, layer: ModelStyleLayer, transparentMeshes: Array<SortedMesh>, opaqueMeshes: Array<SortedMesh>, modelParametersVector: Array<ModelParameters>) {
     let needsStencilClear = false;
+    const layerValues = modelLayerUniformValues(painter, layer);
 
     // Render opaque meshes first.
     // The per-feature model-opacity can be less than 1.0 even for opaque meshes.
@@ -732,16 +726,13 @@ function drawSortedMeshes(painter: Painter, layer: ModelStyleLayer, transparentM
     for (const opaqueMesh of opaqueMeshes) {
         if (opaqueMesh.modelOpacity !== 1.0) {
             // If we have layer opacity draw with two passes opaque meshes
-            drawMesh(opaqueMesh, painter, layer, modelParametersVector[opaqueMesh.modelIndex], StencilMode.disabled, ColorMode.disabled);
+            drawMesh(opaqueMesh, painter, layer, layerValues, modelParametersVector[opaqueMesh.modelIndex]!, StencilMode.disabled, ColorMode.disabled);
             needsStencilClear = true;
         }
     }
     for (const opaqueMesh of opaqueMeshes) {
-        if (opaqueMesh.modelOpacity !== 1.0) {
-            drawMesh(opaqueMesh, painter, layer, modelParametersVector[opaqueMesh.modelIndex], painter.stencilModeFor3D(), painter.colorModeForRenderPass());
-        } else {
-            drawMesh(opaqueMesh, painter, layer, modelParametersVector[opaqueMesh.modelIndex], StencilMode.disabled, painter.colorModeForRenderPass());
-        }
+        const stencilMode = opaqueMesh.modelOpacity !== 1.0 ? painter.stencilModeFor3D() : StencilMode.disabled;
+        drawMesh(opaqueMesh, painter, layer, layerValues, modelParametersVector[opaqueMesh.modelIndex]!, stencilMode, painter.colorModeForRenderPass());
     }
 
     if (needsStencilClear) {
@@ -751,23 +742,22 @@ function drawSortedMeshes(painter: Painter, layer: ModelStyleLayer, transparentM
     // Draw transparent sorted meshes
     const additiveBlending = ColorMode.additive;
     for (const transparentMesh of transparentMeshes) {
-        drawMesh(transparentMesh, painter, layer, modelParametersVector[transparentMesh.modelIndex], StencilMode.disabled, transparentMesh.isLightMesh ? additiveBlending : painter.colorModeForRenderPass());
+        drawMesh(transparentMesh, painter, layer, layerValues, modelParametersVector[transparentMesh.modelIndex]!, StencilMode.disabled, transparentMesh.isLightMesh ? additiveBlending : painter.colorModeForRenderPass());
+    }
+
+    if (painter.options.showModelBounds && painter.renderPass === 'translucent' && DebugModule.drawModelBounds) {
+        for (const sortedMesh of opaqueMeshes) DebugModule.drawModelBounds(painter, sortedMesh.mesh.aabb, sortedMesh.worldViewProjection);
+        for (const sortedMesh of transparentMeshes) DebugModule.drawModelBounds(painter, sortedMesh.mesh.aabb, sortedMesh.worldViewProjection);
     }
 }
 
 // If terrain changes, update elevations (baked in translation).
 function updateModelBucketsElevation(painter: Painter, bucket: ModelBucket, bucketTileID: OverscaledTileID): boolean {
-    let exaggeration = painter.terrain ? painter.terrain.exaggeration() : 0;
-    let dem: DEMSampler | null | undefined;
-    if (painter.terrain && exaggeration > 0) {
-        const terrain = painter.terrain;
-        const demTile = terrain.findDEMTileFor(bucketTileID);
-        if (demTile && demTile.dem) {
-            dem = DEMSampler.create(terrain, bucketTileID, demTile);
-        } else {
-            exaggeration = 0;
-        }
-    }
+    const terrain = painter.terrain;
+    let exaggeration = terrain ? terrain.exaggeration() : 0;
+    const demTile = exaggeration > 0 ? terrain!.findDEMTileFor(bucketTileID) : null;
+    const demData = demTile && demTile.dem;
+    if (!demData) exaggeration = 0;
 
     if (exaggeration === 0) {
         bucket.terrainElevationMin = 0;
@@ -775,20 +765,22 @@ function updateModelBucketsElevation(painter: Painter, bucket: ModelBucket, buck
     }
 
     if (exaggeration === bucket.validForExaggeration &&
-        (exaggeration === 0 || (dem && dem._demTile && dem._demTile.tileID === bucket.validForDEMTile.id && dem._dem._timestamp === bucket.validForDEMTile.timestamp))) {
+        (exaggeration === 0 || (demTile!.tileID === bucket.validForDEMTile.id && demData!._timestamp === bucket.validForDEMTile.timestamp))) {
         return false;
     }
+
+    const dem = demData ? DEMSampler.create(terrain!, bucketTileID, demTile) : null;
 
     let elevationMin: number | null | undefined;
     let elevationMax: number | null | undefined;
 
     for (const modelId in bucket.instancesPerModel) {
-        const instances = bucket.instancesPerModel[modelId];
+        const instances = bucket.instancesPerModel[modelId]!;
         assert(instances.instancedDataArray.bytesPerElement === 64);
         for (let i = 0; i < instances.instancedDataArray.length; ++i) {
-            const x = instances.instancedDataArray.float32[i * 16] | 0;
-            const y = instances.instancedDataArray.float32[i * 16 + 1] | 0;
-            const elevation = (dem ? exaggeration * dem.getElevationAt(x, y, true, true) : 0) + instances.instancesEvaluatedElevation[i];
+            const x = instances.instancedDataArray.float32[i * 16]! | 0;
+            const y = instances.instancedDataArray.float32[i * 16 + 1]! | 0;
+            const elevation = (dem ? exaggeration * dem.getElevationAt(x, y, true, true) : 0) + instances.instancesEvaluatedElevation[i]!;
             instances.instancedDataArray.float32[i * 16 + 6] = elevation;
             elevationMin = elevationMin ? Math.min(bucket.terrainElevationMin, elevation) : elevation;
             elevationMax = elevationMax ? Math.max(bucket.terrainElevationMax, elevation) : elevation;
@@ -799,7 +791,7 @@ function updateModelBucketsElevation(painter: Painter, bucket: ModelBucket, buck
     bucket.terrainElevationMax = elevationMax ? elevationMax : 0;
 
     bucket.validForExaggeration = exaggeration;
-    bucket.validForDEMTile = dem && dem._demTile ? {id: dem._demTile.tileID, timestamp: dem._dem._timestamp} : {id: undefined, timestamp: 0};
+    bucket.validForDEMTile = demData ? {id: demTile.tileID, timestamp: demData._timestamp} : {id: undefined, timestamp: 0};
 
     return true;
 }
@@ -823,9 +815,8 @@ const renderData: RenderData = {
     aabb: new Aabb([0, 0, 0], [EXTENT, EXTENT, 0])
 };
 
-function calculateTileZoom(id: OverscaledTileID, tr: Transform): number {
+function calculateTileZoom(id: OverscaledTileID, tr: Transform, cameraPos: MercatorCoordinate): number {
     const tiles = 1 << id.canonical.z;
-    const cameraPos = tr.getFreeCameraOptions().position;
     const elevation = tr.elevation;
 
     // Compute tile zoom from the distance between the camera and
@@ -858,21 +849,22 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
     const tr = painter.transform;
     const isGlobe = tr.projection.name === 'globe';
 
-    const mercCameraPos = tr.getFreeCameraOptions().position;
+    const mercCameraPos = tr.getFreeCameraOptions().position!;
     if (!painter.modelManager) return;
     const modelManager = painter.modelManager;
     layer.modelManager = modelManager;
     const shadowRenderer = painter.shadowRenderer;
 
-    if (!Object.hasOwn(layer._unevaluatedLayout._values, 'model-id')) { return; }
-
-    const modelIdUnevaluatedProperty = layer._unevaluatedLayout._values['model-id'];
+    const modelIdUnevaluatedProperty = layer.getLayoutPropertyValue<string, PossiblyEvaluatedPropertyValue<string>>('model-id')!;
+    if (modelIdUnevaluatedProperty.value === undefined) { return; }
 
     const evaluationParameters = {...layer.layout.get("model-id").parameters} as EvaluationParameters;
 
-    const layerIndex = painter.style.order.indexOf(layer.fqid);
+    const clips = painter.getClipsFor(layer);
+    const clipping = clips ? {clipIndex: painter.clipIndex!, clips} : null;
 
     const layerOpacity = layer.paint.get('model-opacity').constantOr(1.0);
+    const layerValues = modelLayerUniformValues(painter, layer);
 
     for (const coord of coords) {
         const tile = source.getTile(coord);
@@ -885,7 +877,7 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
         }
 
         if (!isGlobe) {
-            const tileZoom = calculateTileZoom(coord, tr);
+            const tileZoom = calculateTileZoom(coord, tr, mercCameraPos);
             evaluationParameters.zoom = tileZoom;
         } else {
             evaluationParameters.zoom = coord.overscaledZ;
@@ -898,7 +890,7 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
         if (painter.renderPass === 'shadow' && shadowRenderer) {
             if (painter.currentShadowCascade === 1 && bucket.isInsideFirstShadowMapFrustum) continue;
 
-            const tileMatrix = tr.calculatePosMatrix(coord.toUnwrapped(), tr.worldSize);
+            const tileMatrix = tr.calculatePosMatrix(coord.toUnwrapped());
             renderData.tileMatrix.set(tileMatrix);
             renderData.shadowTileMatrix.set(shadowRenderer.calculateShadowPassMatrixFromMatrix(tileMatrix));
             renderData.aabb.min = [0, 0, 0];
@@ -915,9 +907,9 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
             mercCameraPos.z * tiles * EXTENT
         ];
 
-        const clippable = painter.conflationActive && Object.keys(bucket.instancesPerModel).length > 0 && painter.style.isLayerClipped(layer, source.getSource());
-        if (clippable) {
-            if (bucket.updateReplacement(coord, painter.replacementSource, layerIndex, layer.scope)) {
+        // Instances hidden by clips that no longer apply have to be revealed again
+        if ((clipping || bucket.activeClips) && Object.keys(bucket.instancesPerModel).length > 0) {
+            if (bucket.updateClipping(coord, clipping)) {
                 bucket.uploaded = false;
                 bucket.upload(painter.context);
             }
@@ -930,9 +922,9 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
 
         for (let modelId in bucket.instancesPerModel) {
             // From effective tile zoom (distance to camera) and calculate model to use.
-            const modelInstances = bucket.instancesPerModel[modelId];
+            const modelInstances = bucket.instancesPerModel[modelId]!;
             if (modelInstances.features.length > 0 && !isGlobe) {
-                modelId = modelIdProperty.evaluate(modelInstances.features[0].feature, {});
+                modelId = modelIdProperty.evaluate(modelInstances.features[0]!.feature, {});
             }
 
             const model = modelManager.getModel(modelId, scope);
@@ -982,7 +974,10 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
                 }
             } else {
                 for (const node of model.nodes) {
-                    drawInstancedNode(painter, layer, node, modelInstances, cameraPos, coord, renderData);
+                    drawInstancedNode(painter, layer, layerValues, node, modelInstances, cameraPos, coord, renderData);
+                }
+                if (painter.options.showModelBounds && painter.renderPass === 'translucent' && DebugModule.drawInstancedModelBounds) {
+                    DebugModule.drawInstancedModelBounds(painter, model.aabb, modelInstances.instancedDataArray, coord);
                 }
             }
         }
@@ -1007,8 +1002,7 @@ function drawVectorLayerModels(painter: Painter, source: SourceCache, layer: Mod
 
 const minimumInstanceCount = 20;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function drawInstancedNode(painter: Painter, layer: ModelStyleLayer, node: ModelNode, modelInstances: any, cameraPos: [number, number, number], coord: OverscaledTileID, renderData: RenderData) {
+function drawInstancedNode(painter: Painter, layer: ModelStyleLayer, layerValues: ModelLayerUniformValues, node: ModelNode, modelInstances: ModelBucket['instancesPerModel'][string], cameraPos: [number, number, number], coord: OverscaledTileID, renderData: RenderData) {
     const context = painter.context;
     const isShadowPass = painter.renderPass === 'shadow';
     const shadowRenderer = painter.shadowRenderer;
@@ -1020,12 +1014,11 @@ function drawInstancedNode(painter: Painter, layer: ModelStyleLayer, node: Model
     if (node.meshes) {
         for (const mesh of node.meshes) {
             const definesValues = isGlobe ? [] : ['MODEL_POSITION_ON_GPU'];
-            const dynamicBuffers = [];
+            const dynamicBuffers: Array<VertexBuffer | null | undefined> = [];
             let program: Program<ModelUniformsType | ModelDepthUniformsType>;
             let uniformValues: UniformValues<ModelUniformsType | ModelDepthUniformsType>;
             let colorMode: ColorMode;
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             const useInstancing = !isGlobe && (modelInstances.instancedDataArray.length > minimumInstanceCount);
 
             if (useInstancing) {
@@ -1043,11 +1036,9 @@ function drawInstancedNode(painter: Painter, layer: ModelStyleLayer, node: Model
             } else {
 
                 const ignoreLut = layer.paint.get('model-color-use-theme').constantOr('default') === 'none';
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                 setupMeshDraw(definesValues, dynamicBuffers, mesh, painter, ignoreLut ? null : layer.lut);
                 program = painter.getOrCreateProgram('model', {defines: (definesValues as DynamicDefinesType[]), overrideFog: affectedByFog});
                 const material = mesh.material;
-                const pbr = material.pbrMetallicRoughness;
                 const layerOpacity = layer.paint.get('model-opacity').constantOr(1.0);
 
                 const emissiveStrength = layer.paint.get('model-emissive-strength').constantOr(0.0);
@@ -1056,23 +1047,13 @@ function drawInstancedNode(painter: Painter, layer: ModelStyleLayer, node: Model
                     node.globalMatrix,
                     instancedNormalMatrixPlaceholder,
                     null,
-                    painter,
+                    layerValues,
                     layerOpacity,
-                    pbr.baseColorFactor,
-                    material.emissiveFactor,
-                    pbr.metallicFactor,
-                    pbr.roughnessFactor,
                     material,
                     emissiveStrength,
-                    layer,
-                    cameraPos,
-                    undefined,
-                    undefined,
-                    undefined,
-                    1.0,
-                    program.fixedDefines.includes('LIGHTING_3D_MODE')
+                    cameraPos
                 );
-                if (shadowRenderer) {
+                if (shadowRenderer && shadowRenderer.enabled) {
                     if (!renderData.shadowUniformsInitialized) {
                         shadowRenderer.setupShadows(coord.toUnwrapped(), program, 'model-tile');
                         renderData.shadowUniformsInitialized = true;
@@ -1087,25 +1068,19 @@ function drawInstancedNode(painter: Painter, layer: ModelStyleLayer, node: Model
 
             painter.uploadCommonUniforms(context, program, coord.toUnwrapped(), null, cutoffParams);
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             assert(modelInstances.instancedDataArray.bytesPerElement === 64);
             const cullFaceMode = mesh.material.doubleSided ? CullFaceMode.disabled : CullFaceMode.backCCW;
             if (useInstancing) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 dynamicBuffers.push(modelInstances.instancedDataBuffer);
                 program.draw(painter, context.gl.TRIANGLES, depthMode, StencilMode.disabled, colorMode, cullFaceMode,
                 uniformValues, layer.id, mesh.vertexBuffer, mesh.indexBuffer, mesh.segments, layer.paint, painter.transform.zoom,
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
                 undefined, dynamicBuffers, modelInstances.instancedDataArray.length);
             } else {
                 const instanceUniform = isShadowPass ? "u_instance" : "u_normal_matrix";
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 for (let i = 0; i < modelInstances.instancedDataArray.length; ++i) {
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-                    uniformValues[instanceUniform] = new Float32Array(modelInstances.instancedDataArray.arrayBuffer, i * 64, 16);
+                    (uniformValues as UniformValues<ModelUniformsType & ModelDepthUniformsType>)[instanceUniform] = new Float32Array(modelInstances.instancedDataArray.arrayBuffer, i * 64, 16);
                     program.draw(painter, context.gl.TRIANGLES, depthMode, StencilMode.disabled, colorMode, cullFaceMode,
                     uniformValues, layer.id, mesh.vertexBuffer, mesh.indexBuffer, mesh.segments, layer.paint, painter.transform.zoom,
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                     undefined, dynamicBuffers);
                 }
             }
@@ -1113,7 +1088,7 @@ function drawInstancedNode(painter: Painter, layer: ModelStyleLayer, node: Model
     }
     if (node.children) {
         for (const child of node.children) {
-            drawInstancedNode(painter, layer, child, modelInstances, cameraPos, coord, renderData);
+            drawInstancedNode(painter, layer, layerValues, child, modelInstances, cameraPos, coord, renderData);
         }
     }
 }
@@ -1125,7 +1100,7 @@ function prepareBatched(painter: Painter, source: SourceCache, layer: ModelStyle
         const tile = source.getTile(coord);
         const bucket = tile.getBucket(layer) as Tiled3dModelBucket | null | undefined;
         if (!bucket) continue;
-        bucket.setFilter(layer.filter);
+        bucket.setFilter(layer.filter!);
         // Conflation
         if (painter.conflationActive) bucket.updateReplacement(coord, painter.replacementSource);
         bucket.evaluateTransform(painter, layer);
@@ -1172,24 +1147,27 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
         return;
     }
 
-    const mercCameraPos = painter.transform.getFreeCameraOptions().position;
+    const mercCameraPos = painter.transform.getFreeCameraOptions().position!;
     const cameraPos = vec3.scale([], [mercCameraPos.x, mercCameraPos.y, mercCameraPos.z], painter.transform.worldSize);
     const negCameraPos = vec3.negate([], cameraPos);
     // compute model parameters matrices
-    const negCameraPosMatrix = mat4.fromTranslation([], negCameraPos);
+    const negCameraPosMatrix = mat4.fromTranslation(new Float64Array(16), negCameraPos);
     const metersPerPixel = getMetersPerPixelAtLatitude(tr.center.lat, tr.zoom);
     const pixelsPerMeter = 1.0 / metersPerPixel;
-    const zScaleMatrix = mat4.fromScaling([], [1.0, 1.0, pixelsPerMeter]);
+    const zScaleMatrix = mat4.fromScaling(new Float64Array(16), [1.0, 1.0, pixelsPerMeter]);
     // Precomputed once so the per-node lighting path can collapse two muls into one:
-    // (negCam * zScale) * tileModelMatrix == negCam * (zScale * tileModelMatrix).
-    const negCameraPosZScaleMatrix = mat4.multiply([], negCameraPosMatrix, zScaleMatrix);
+    // (negCam * zScale) * nodeModelMatrix == negCam * (zScale * nodeModelMatrix).
+    const negCameraPosZScaleMatrix = mat4.multiply(new Float64Array(16), negCameraPosMatrix, zScaleMatrix);
     const layerOpacity = layer.paint.get('model-opacity').constantOr(1.0);
+    const layerValues = modelLayerUniformValues(painter, layer);
+
+    const isShadowPass = painter.renderPass === 'shadow';
+    const layerFogMatrix = fog && !isShadowPass ? fogBaseMatrix(tr) : null;
 
     const depthModeRW = new DepthMode(context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
     const depthModeRO = new DepthMode(context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
 
     const aabb = new Aabb([Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]);
-    const isShadowPass = painter.renderPass === 'shadow';
     const isLightBeamPass = painter.renderPass === 'light-beam';
     const ignoreLut = layer.paint.get('model-color-use-theme').constantOr('default') === 'none';
     const frustum = isShadowPass && shadowRenderer ? shadowRenderer.getCurrentCascadeFrustum() : tr.getFrustum(tr.scaleZoom(tr.worldSize));
@@ -1222,22 +1200,22 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
         const cameraPointTileCoord = new Point(0.0, 0.0);
 
         for (let i = start; i !== end; i += step) {
-            const coord = coords[i];
+            const coord = coords[i]!;
             const tile = source.getTile(coord);
             const bucket = tile.getBucket(layer) as Tiled3dModelBucket | null | undefined;
             if (!bucket || !bucket.uploaded) continue;
 
             let singleCascade = false;
-            if (shadowRenderer) {
+            if (!isShadowPass && shadowRenderer && shadowRenderer.enabled) {
                 singleCascade = shadowRenderer.getMaxCascadeForTile(coord.toUnwrapped()) === 0;
             }
-            const tileMatrix = tr.calculatePosMatrix(coord.toUnwrapped(), tr.worldSize);
+            const tileMatrix = tr.calculatePosMatrix(coord.toUnwrapped());
             const hasMapboxFeatures = !!(bucket.modelTraits & ModelTraits.HasMapboxMeshFeatures);
-            mat4.multiply(lightingTileMatrix, negCameraPosZScaleMatrix, tileMatrix);
             mat4.multiply(projTileMatrix, tr.expandedFarZProjMatrix, tileMatrix);
             // Pre-bake the tile-level normal matrix once. Per-node it just needs a column scale
             // (1/evaluatedScale with a Y-flip baked in) — no per-node mat4.invert.
-            mat4.invert(lightingTileNormalMatrix, lightingTileMatrix);
+            mat4.multiply(lightingTileNormalMatrix, negCameraPosZScaleMatrix, tileMatrix);
+            mat4.invert(lightingTileNormalMatrix, lightingTileNormalMatrix);
             mat4.transpose(lightingTileNormalMatrix, lightingTileNormalMatrix);
             // Per-tile cache of cascade.matrix * tileMatrix; per-node setupShadowsFromTileCache
             // applies translate + maybe scale instead of doing a fresh cascade-mul.
@@ -1252,8 +1230,9 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                 cameraPointTileCoord.y = cameraPosTileCoord[1];
             }
 
+            const tileUnitsPerMeter = 1.0 / tileToMeter(coord.canonical);
             const sortedNodes: Array<SortedNode> = [];
-            bucket.setFilter(layer.filter);
+            bucket.setFilter(layer.filter!);
             for (const nodeInfo of bucket.getNodesInfo()) {
                 if (nodeInfo.hiddenByReplacement) continue;
                 if (!nodeInfo.node.meshes) continue;
@@ -1264,31 +1243,26 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                     elevation = node.elevation * painter.terrain.exaggeration();
                 }
 
-                const calculateNodeAabb = () => {
-                    const localBounds = nodeInfo.aabb;
-                    const min = aabb.min;
-                    const max = aabb.max;
-                    min[0] = localBounds.min[0];
-                    min[1] = localBounds.min[1];
-                    min[2] = localBounds.min[2] + elevation;
-                    max[0] = localBounds.max[0];
-                    max[1] = localBounds.max[1];
-                    max[2] = localBounds.max[2] + elevation;
-                    vec3.transformMat4(min, min, tileMatrix);
-                    vec3.transformMat4(max, max, tileMatrix);
-                    return aabb;
-                };
-                const nodeAabb = calculateNodeAabb();
+                const localBounds = nodeInfo.aabb;
+                const min = aabb.min;
+                const max = aabb.max;
+                min[0] = localBounds.min[0];
+                min[1] = localBounds.min[1];
+                min[2] = localBounds.min[2] + elevation;
+                max[0] = localBounds.max[0];
+                max[1] = localBounds.max[1];
+                max[2] = localBounds.max[2] + elevation;
+                vec3.transformMat4(min, min, tileMatrix);
+                vec3.transformMat4(max, max, tileMatrix);
 
                 const scale = nodeInfo.evaluatedScale;
-                if (scale[0] <= 1 && scale[1] <= 1 && scale[2] <= 1 && nodeAabb.intersects(frustum) === 0) {
+                if (scale[0] <= 1 && scale[1] <= 1 && scale[2] <= 1 && aabb.intersects(frustum) === 0) {
                     // While it is possible to use arbitrary scale for landmarks, it is highly unlikely
                     // and frustum culling optimization could be skipped in that case.
                     continue;
                 }
 
                 if (!isShadowPass) {
-                    const min = nodeAabb.min, max = nodeAabb.max;
                     lodNodeCenterScratch[0] = (min[0] + max[0]) * 0.5;
                     lodNodeCenterScratch[1] = (min[1] + max[1]) * 0.5;
                     lodNodeCenterScratch[2] = (min[2] + max[2]) * 0.5;
@@ -1329,9 +1303,9 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
 
                 if (!isShadowPass && frontCutoffEnabled) {
                     const opacityChangePerFrame = 1.0 / 6.0; // this is not driving animation evaluation, but is updated on change
-                    if (cameraPos[0] > nodeAabb.min[0] && cameraPos[0] < nodeAabb.max[0] &&
-                        cameraPos[1] > nodeAabb.min[1] && cameraPos[1] < nodeAabb.max[1] &&
-                        cameraPos[2] * metersPerPixel < nodeAabb.max[2] &&
+                    if (cameraPos[0] > min[0] && cameraPos[0] < max[0] &&
+                        cameraPos[1] > min[1] && cameraPos[1] < max[1] &&
+                        cameraPos[2] * metersPerPixel < max[2] &&
                         node.footprint && pointInFootprint(cameraPointTileCoord, node.footprint)) {
                         nodeInfo.cameraCollisionOpacity = Math.max(nodeInfo.cameraCollisionOpacity - opacityChangePerFrame, 0.0);
                     } else {
@@ -1339,23 +1313,17 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                     }
                 }
 
-                const tileUnitsPerMeter = 1.0 / tileToMeter(coord.canonical);
-
                 const anchorX = node.anchor ? node.anchor[0] : 0;
                 const anchorY = node.anchor ? node.anchor[1] : 0;
 
-                const tileTranslation: vec3 = [
-                    anchorX * (scale[0] - 1) + nodeInfo.evaluatedTranslation[0] * tileUnitsPerMeter,
-                    anchorY * (scale[1] - 1) + nodeInfo.evaluatedTranslation[1] * tileUnitsPerMeter,
-                    elevation + nodeInfo.evaluatedTranslation[2]];
-                const tileModelMatrix = applyTileTransform(new Float64Array(16), tileMatrix, tileTranslation, scale);
+                const tileTranslation = tiledModelTileTranslation(node, scale, nodeInfo.evaluatedTranslation, tileUnitsPerMeter, elevation);
+                const tileModelMatrix = applyTileTransform(tileModelMatrixScratch, tileMatrix, tileTranslation, scale);
 
-                // keep model and nodemodel matrices separate for rendering door lights
-                const nodeModelMatrix = mat4.multiply([], tileModelMatrix, node.globalMatrix);
-                const wvpForNode = mat4.multiply([], tr.expandedFarZProjMatrix, nodeModelMatrix);
-                // Only the z (depth) component of the projected anchor is used below; computing
-                // the full vec4.transformMat4 would do 3 unused mul-adds and allocate two arrays.
-                const depth = wvpForNode[2] * anchorX + wvpForNode[6] * anchorY + wvpForNode[10] * elevation + wvpForNode[14];
+                // Only the projected depth of the anchor is used for sorting, so transform just the anchor here
+                // and leave the node's full matrices until after culling. The anchor is in tile coordinates.
+                vec3.transformMat4(anchorScratch, vec3.set(anchorScratch, anchorX, anchorY, elevation), tileModelMatrix);
+                const proj = tr.expandedFarZProjMatrix;
+                const depth = proj[2] * anchorScratch[0] + proj[6] * anchorScratch[1] + proj[10] * anchorScratch[2] + proj[14];
 
                 node.hidden = false;
                 let opacity = layerOpacity;
@@ -1376,9 +1344,6 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                     nodeInfo,
                     depth,
                     opacity,
-                    wvpForNode,
-                    nodeModelMatrix,
-                    tileModelMatrix,
                     tileTranslation
                 };
 
@@ -1405,8 +1370,8 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
             }
 
             for (const sortedNode of sortedNodes) {
-                const nodeInfo = sortedNode.nodeInfo;
-                const node = nodeInfo.node;
+                const {nodeInfo, tileTranslation, opacity} = sortedNode;
+                const {node, evaluatedScale} = nodeInfo;
                 // Cascade matrices and shadow texture binds depend on (worldMatrix, normalOffset),
                 // both of which only change between meshes when normalOffset flips. Track the last
                 // value so we can skip the redundant work for subsequent meshes of this node.
@@ -1416,28 +1381,12 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                     const id = node.id || node.name || 'footprint';
                     if (!footprints.has(id)) {
                         // Footprints are consumed after the tile loop, so this needs its own allocation.
-                        const mvp = applyTileTransform(new Float64Array(16), projTileMatrix, sortedNode.tileTranslation, sortedNode.nodeInfo.evaluatedScale);
+                        const mvp = applyTileTransform(new Float64Array(16), projTileMatrix, tileTranslation, evaluatedScale);
                         footprints.set(id, {node, mvp});
                     }
                 }
 
-                // negCameraPosZScale * tileMatrix is precomputed once per tile; rebuild the per-node
-                // lighting matrix on top of it via translate/scale instead of a full mat4.multiply.
-                const evaluatedScale = sortedNode.nodeInfo.evaluatedScale;
-                applyTileTransform(lightingMatrixScratch, lightingTileMatrix, sortedNode.tileTranslation, evaluatedScale);
-
-                // Normal matrix derives from the tile-level transpose-of-inverse with a single column scale:
-                // upper-3x3 of (lightingTileMatrix * T(t) * S(s))^-T equals upper-3x3(lightingTileMatrix^-T) * diag(1/s).
-                // Y-flip is baked into the same scale.
-                normalScaleScratch[0] = 1 / evaluatedScale[0];
-                normalScaleScratch[1] = -1 / evaluatedScale[1];
-                normalScaleScratch[2] = 1 / evaluatedScale[2];
-                mat4.scale(normalMatrixScratch, lightingTileNormalMatrix, normalScaleScratch);
-
-                // lighting matrix should take node.matrix into account
-                mat4.multiply(lightingMatrixScratch, lightingMatrixScratch, node.globalMatrix);
-
-                const emissiveStrength = hasMapboxFeatures ? 0.0 : nodeInfo.evaluatedRMEA[0][2];
+                const emissiveStrength = hasMapboxFeatures ? 0.0 : nodeInfo.emissiveStrength;
 
                 const targetLod = nodeInfo.targetLod;
                 const hasLod = node.lodMeshes && node.lodMeshes.length > 0;
@@ -1447,11 +1396,24 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                     continue;
                 }
 
-                // Hoisted per-node: inputs (nodeModelMatrix, transform, current cascade) are mesh-invariant.
-                const nodeFogMatrix = (!isShadowPass && fog) ?
-                    fogMatrixForModel(fogMatrixScratch, sortedNode.nodeModelMatrix, painter.transform) : null;
+                // Node matrices are mesh-invariant, so they're built once per node; shadow passes need only their own.
+                const nodeModelMatrix = applyTileTransform(tileModelMatrixScratch, tileMatrix, tileTranslation, evaluatedScale);
+                mat4.multiply(nodeModelMatrix, nodeModelMatrix, node.globalMatrix);
+                const nodeFogMatrix = layerFogMatrix ? mat4.multiply(fogMatrixScratch, layerFogMatrix, nodeModelMatrix) : null;
                 const nodeShadowPassMatrix = (isShadowPass && shadowRenderer) ?
-                    shadowRenderer.calculateShadowPassMatrixFromMatrix(sortedNode.nodeModelMatrix) : null;
+                    shadowRenderer.calculateShadowPassMatrixFromMatrix(nodeModelMatrix) : null;
+                if (!isShadowPass) {
+                    mat4.multiply(wvpNodeScratch, tr.expandedFarZProjMatrix, nodeModelMatrix);
+                    mat4.multiply(lightingMatrixScratch, negCameraPosZScaleMatrix, nodeModelMatrix);
+
+                    // Normal matrix derives from the tile-level transpose-of-inverse with a single column scale: with
+                    // L = negCameraPosZScale * tileMatrix, upper-3x3 of (L * T(t) * S(s))^-T equals upper-3x3(L^-T) * diag(1/s).
+                    // Y-flip is baked into the same scale.
+                    normalScaleScratch[0] = 1 / evaluatedScale[0];
+                    normalScaleScratch[1] = -1 / evaluatedScale[1];
+                    normalScaleScratch[2] = 1 / evaluatedScale[2];
+                    mat4.scale(normalMatrixScratch, lightingTileNormalMatrix, normalScaleScratch);
+                }
 
                 const passes = inTransition ? 2 : 1;
                 const useLodWhenNotTransitioning = hasLod && Math.round(targetLod) === 1;
@@ -1459,11 +1421,11 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                     const isLodMeshes = inTransition ? pass === 1 : useLodWhenNotTransitioning;
                     const meshes = isLodMeshes ? node.lodMeshes : node.meshes;
                     const threshold = inTransition ? (isLodMeshes ? -targetLod : 1.0 - targetLod) : 1.0;
-                    for (let i = 0; i < meshes.length; ++i) {
-                        const mesh = meshes[i];
+                    for (let i = 0; i < meshes!.length; ++i) {
+                        const mesh = meshes![i]!;
                         // Light mesh only exists in the primary mesh array, not LOD meshes
                         const isLight = !isLodMeshes && i === node.lightMeshIndex;
-                        let worldViewProjection = sortedNode.wvpForNode;
+                        let worldViewProjection: mat4 = wvpNodeScratch;
                         if (isLight) {
                             if (!isLightBeamPass && !painter.terrain && painter.shadowRenderer) {
                                 if (painter.currentLayer < painter.firstLightBeamLayer) {
@@ -1473,10 +1435,18 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                             }
                             // Lights come in tilespace, so wvp is built from the tile matrix without node transforms.
                             // Scratch is safe to reuse across light meshes — program.draw uploads synchronously.
-                            worldViewProjection = applyTileTransform(wvpTileScratch, projTileMatrix, sortedNode.tileTranslation, sortedNode.nodeInfo.evaluatedScale);
+                            worldViewProjection = applyTileTransform(wvpTileScratch, projTileMatrix, tileTranslation, evaluatedScale);
                         } else if (isLightBeamPass) {
                             continue;
                         }
+
+                        if (isShadowPass) {
+                            if (stats) stats.numRenderedVerticesInShadowPass += mesh.vertexArray.length;
+                            drawShadowCaster(mesh, nodeModelMatrix, painter, layer, nodeShadowPassMatrix!);
+                            continue;
+                        }
+
+                        if (stats) stats.numRenderedVerticesInTransparentPass += mesh.vertexArray.length;
 
                         const programOptions: CreateProgramParams = {
                             defines: []
@@ -1484,38 +1454,25 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                         const dynamicBuffers: (VertexBuffer | null | undefined)[] | undefined = [];
 
                         const useNormalOffset = !!mesh.normalBuffer;
-                        if (!isShadowPass && shadowRenderer) {
+                        if (shadowRenderer) {
                             // setupMeshDraw reads this back to push the NORMAL_OFFSET define.
                             shadowRenderer.useNormalOffset = useNormalOffset;
                         }
 
                         const partStyleUBO = partStyleUBOForMesh(nodeInfo, mesh);
-                        setupMeshDraw((programOptions.defines), dynamicBuffers, mesh, painter, ignoreLut ? null : layer.lut, partStyleUBO);
+                        setupMeshDraw((programOptions.defines!), dynamicBuffers, mesh, painter, ignoreLut ? null : layer.lut, partStyleUBO);
                         if (!hasMapboxFeatures) {
-                            programOptions.defines.push('DIFFUSE_SHADED');
+                            programOptions.defines!.push('DIFFUSE_SHADED');
                         }
 
                         if (singleCascade) {
-                            programOptions.defines.push('SHADOWS_SINGLE_CASCADE');
-                        }
-
-                        if (stats) {
-                            if (!isShadowPass) {
-                                stats.numRenderedVerticesInTransparentPass += mesh.vertexArray.length;
-                            } else {
-                                stats.numRenderedVerticesInShadowPass += mesh.vertexArray.length;
-                            }
-                        }
-
-                        if (isShadowPass) {
-                            drawShadowCaster(mesh, sortedNode.nodeModelMatrix, painter, layer, nodeShadowPassMatrix);
-                            continue;
+                            programOptions.defines!.push('SHADOWS_SINGLE_CASCADE');
                         }
 
                         if (fog && tr.projection.name !== 'globe') {
                             const min = mesh.aabb.min;
                             const max = mesh.aabb.max;
-                            const [minOpacity, maxOpacity] = fog.getOpacityForBounds(nodeFogMatrix, min[0], min[1], max[0], max[1]);
+                            const [minOpacity, maxOpacity] = fog.getOpacityForBounds(nodeFogMatrix!, min[0], min[1], max[0], max[1]);
                             programOptions.overrideFog = minOpacity >= FOG_OPACITY_THRESHOLD || maxOpacity >= FOG_OPACITY_THRESHOLD;
                         }
 
@@ -1524,22 +1481,22 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                         // Handle Texture transform
                         if (material.occlusionTexture && material.occlusionTexture.offsetScale) {
                             occlusionTextureTransform = material.occlusionTexture.offsetScale;
-                            programOptions.defines.push('OCCLUSION_TEXTURE_TRANSFORM');
+                            programOptions.defines!.push('OCCLUSION_TEXTURE_TRANSFORM');
                         }
 
                         if (inTransition) {
-                            programOptions.defines.push('DITHERED_DISCARD');
+                            programOptions.defines!.push('DITHERED_DISCARD');
                         }
 
                         const program = painter.getOrCreateProgram('model', programOptions);
 
-                        if (!isShadowPass && shadowRenderer && shadowRenderer.enabled) {
+                        if (shadowRenderer && shadowRenderer.enabled) {
                             // The shadow matrix does not need to include node transforms,
                             // as shadow_pos will be performing that transform in the shader
                             if (lastShadowsNormalOffset !== useNormalOffset) {
-                                for (let c = 0; c < cascadeTileMatrices.length; c++) {
+                                for (let c = 0; c < cascadeTileMatrices!.length; c++) {
                                     const out = shadowLightMatrices[c] = shadowLightMatrices[c] || new Float64Array(16);
-                                    applyTileTransform(out, cascadeTileMatrices[c], sortedNode.tileTranslation, sortedNode.nodeInfo.evaluatedScale);
+                                    applyTileTransform(out, cascadeTileMatrices![c]!, tileTranslation, evaluatedScale);
                                 }
                                 shadowRenderer.setupShadowsFromCascadeMatrices(shadowLightMatrices, program, useNormalOffset);
                                 lastShadowsNormalOffset = useNormalOffset;
@@ -1561,29 +1518,23 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                                 lightingMatrixScratch,
                                 normalMatrixScratch,
                                 node.globalMatrix,
-                                painter,
-                                sortedNode.opacity,
-                                pbr.baseColorFactor,
-                                material.emissiveFactor,
-                                pbr.metallicFactor,
-                                pbr.roughnessFactor,
+                                layerValues,
+                                opacity,
                                 material,
                                 emissiveStrength,
-                                layer,
                                 zeroCameraPos,
                                 occlusionTextureTransform,
                                 undefined,
                                 undefined,
-                                threshold,
-                                program.fixedDefines.includes('LIGHTING_3D_MODE')
+                                threshold
                         );
 
-                        uniformValues['u_model_mesh_params'] = modelMeshParams(mesh, node, isLight, isLodMeshes);
+                        uniformValues['u_model_mesh_params'] = modelMeshParams(mesh, node, isLight, isLodMeshes!);
                         if (partStyleUBO) {
                             partStyleUBO.bind(context, program.program);
                         }
 
-                        if (!isLight && (nodeInfo.hasTranslucentParts || sortedNode.opacity < 1.0)) {
+                        if (!isLight && (nodeInfo.hasTranslucentParts || opacity < 1.0)) {
 
                             program.draw(painter, context.gl.TRIANGLES, depthModeRW, StencilMode.disabled, ColorMode.disabled, CullFaceMode.backCCW,
                                 uniformValues, layer.id, mesh.vertexBuffer, mesh.indexBuffer, mesh.segments, layer.paint, painter.transform.zoom,
@@ -1591,7 +1542,7 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                                 undefined, dynamicBuffers);
                         }
 
-                        const meshNeedsBlending = isLight || sortedNode.opacity < 1.0 || nodeInfo.hasTranslucentParts;
+                        const meshNeedsBlending = isLight || opacity < 1.0 || nodeInfo.hasTranslucentParts;
                         const colorMode = meshNeedsBlending ? ColorMode.alphaBlended : ColorMode.unblended;
                         const depthMode = !isLight ? depthModeRW : depthModeRO;
                         program.draw(painter, context.gl.TRIANGLES, depthMode, StencilMode.disabled, colorMode, CullFaceMode.backCCW,
@@ -1600,13 +1551,20 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                             undefined, dynamicBuffers);
                     }
                 }
+
+                if (painter.options.showModelBounds && !isShadowPass && !isLightBeamPass && DebugModule.drawModelBounds) {
+                    // Like gl-native, outline each mesh of the most detailed level.
+                    for (let i = 0; i < node.meshes.length; ++i) {
+                        if (i !== node.lightMeshIndex) DebugModule.drawModelBounds(painter, node.meshes[i]!.aabb, wvpNodeScratch);
+                    }
+                }
             }
         }
 
         if (painter._debugParams.show3DModelFootprints && footprints.size > 0) {
             const sortedIds = Array.from(footprints.keys()).sort();
             for (const id of sortedIds) {
-                const {node, mvp} = footprints.get(id);
+                const {node, mvp} = footprints.get(id)!;
                 drawFootprint(painter, layer, node, mvp);
             }
         }
@@ -1679,43 +1637,39 @@ function calculateFrontCutoffOpacity(tileModelMatrix: mat4, tr: Transform, aabb:
         return 1.0;
     }
 
-    const mat = tr.getWorldToCameraMatrix();
-    mat4.multiply(mat, mat, tileModelMatrix);
+    // getWorldToCameraMatrix returns the transform's cached matrix, so it must not be used as the output.
+    const m = mat4.multiply(frontCutoffMatrix, tr.getWorldToCameraMatrix(), tileModelMatrix);
 
     // The cutoff opacity is calculated based on how much below the view the AABB bottom corners are.
-    // For this, we find the AABB points with the highest and lowest y value in the view space.
-    const p = vec4.fromValues(aabb.min[0], aabb.min[1], aabb.min[2], 1.0);
-    let r = vec4.transformMat4(vec4.create(), p, mat);
-    let pMin = r;
-    let pMax = r;
-    p[1] = aabb.max[1];
-    r = vec4.transformMat4(vec4.create(), p, mat);
-    pMin = r[1] < pMin[1] ? r : pMin;
-    pMax = r[1] > pMax[1] ? r : pMax;
-    p[0] = aabb.max[0];
-    r = vec4.transformMat4(vec4.create(), p, mat);
-    pMin = r[1] < pMin[1] ? r : pMin;
-    pMax = r[1] > pMax[1] ? r : pMax;
-    p[1] = aabb.min[1];
-    r = vec4.transformMat4(vec4.create(), p, mat);
-    pMin = r[1] < pMin[1] ? r : pMin;
-    pMax = r[1] > pMax[1] ? r : pMax;
+    // For this, we find the AABB points with the highest and lowest y value in the view space,
+    // keeping only their y and z.
+    const z = aabb.min[2];
+    let minY = Infinity, minZ = 0, maxY = -Infinity, maxZ = 0;
+    for (let i = 0; i < 4; i++) {
+        const x = i < 2 ? aabb.min[0] : aabb.max[0];
+        const y = i === 1 || i === 2 ? aabb.max[1] : aabb.min[1];
+        const ry = m[1] * x + m[5] * y + m[9] * z + m[13];
+        const rz = m[2] * x + m[6] * y + m[10] * z + m[14];
+        if (ry < minY) { minY = ry; minZ = rz; }
+        if (ry > maxY) { maxY = ry; maxZ = rz; }
+    }
 
     const cutoffStartParam = clamp(cutoffParams[0], 0.0, 1.0);
     // 100.0 is used here just because it provides a nice looking maximum value for the fade effect.
     // This value could be increased to allow longer fade ranges.
     const cutoffRangeParam = 100.0 * tr.pixelsPerMeter * clamp(cutoffParams[1], 0.0, 1.0);
     const finalOpacity = clamp(cutoffParams[2], 0.0, 1.0);
-    const cutoffStart = vec4.lerp(vec4.create(), pMin, pMax, cutoffStartParam);
+    const cutoffStartY = lerp(minY, maxY, cutoffStartParam);
+    const cutoffStartZ = lerp(minZ, maxZ, cutoffStartParam);
 
     const fovScale = Math.tan(tr.fovX * 0.5);
     // Lowest y coordinate that's still visible at the depth of the cutoff start point.
-    const yMinLimit = -cutoffStart[2] * fovScale;
+    const yMinLimit = -cutoffStartZ * fovScale;
     if (cutoffRangeParam === 0.0) {
-        return (cutoffStart[1] < -Math.abs(yMinLimit)) ? finalOpacity : 1.0;
+        return (cutoffStartY < -Math.abs(yMinLimit)) ? finalOpacity : 1.0;
     }
 
-    const cutoffFactor = (-Math.abs(yMinLimit) - cutoffStart[1]) / cutoffRangeParam;
+    const cutoffFactor = (-Math.abs(yMinLimit) - cutoffStartY) / cutoffRangeParam;
     const opacity = clamp(lerp(1.0, finalOpacity, cutoffFactor), finalOpacity, 1.0);
 
     return lerp(1.0, opacity, clamp((tr.pitch - fullyOpaquePitch) / (fullyTransparentPitch - fullyOpaquePitch), 0.0, 1.0));

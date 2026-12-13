@@ -68,6 +68,7 @@ export function parseOptions(currentFixture, style, platformTag) {
         ...testMetadata
     };
     delete options['image-threshold']; // handled above; don't let it leak into the options object
+    delete options.tickets; // report-only metadata, not a map option
 
     if (import.meta.env.VITE_SPRITE_FORMAT !== 'null' && !options.spriteFormat) {
         options.spriteFormat = import.meta.env.VITE_SPRITE_FORMAT;
@@ -102,7 +103,7 @@ function addSpriteIconSetExtension(style) {
             addSpriteIconSetExtension(imp.data);
         });
     }
-    
+
 }
 
 async function setupLayout(options) {
@@ -139,8 +140,8 @@ export async function renderMap(style, options, currentTestName) {
         performanceMetricsCollection: false,
         tessellationStep: options.tessellationStep,
         contextCreateOptions: {
-            // Anisotropic filtering is disabled
-            extTextureFilterAnisotropicForceOff: true,
+            // Anisotropic filtering is disabled by default
+            extTextureFilterAnisotropicForceOff: !options.anisotropicTextureFiltering,
             // OES_texture_float_linear is enabled by default
             extTextureFloatLinearForceOff: options.textureFloatLinear === undefined ? false : !options.textureFloatLinear,
             // ordinary instancing is enabled by default, manual is disabled
@@ -156,6 +157,14 @@ export async function renderMap(style, options, currentTestName) {
 
     if (options.spriteFormat && mapRef.current) {
         mapRef.current._spriteFormat = options.spriteFormat;
+    }
+
+    if (mapRef.current) {
+        // Static mode for the global placement algorithm only:
+        // defer placement until every source has finished loading, so the captured frame
+        // cannot be biased by the order tile responses happened to arrive in.
+        const usesGlobalPlacement = options.globalPlacement || options.placementAlgorithm === 'global';
+        mapRef.current._staticMode = Boolean(usesGlobalPlacement && options.staticMode !== false);
     }
 
     if (options.forceEmissiveFallback && mapRef.current) {
@@ -191,6 +200,7 @@ export async function renderMap(style, options, currentTestName) {
     if (options.showLayers3DWireframe) mapRef.current.showLayers3DWireframe = true;
     if (options.showElevationIdDebug) mapRef.current.showElevationIdDebug = true;
     if (options.showPadding) mapRef.current.showPadding = true;
+    if (options.showModelBounds) mapRef.current.showModelBounds = true;
     if (options.collisionDebug) mapRef.current.showCollisionBoxes = true;
     if (options.fadeDuration) mapRef.current._isInitialLoad = false;
 
@@ -205,10 +215,8 @@ export async function renderMap(style, options, currentTestName) {
     // 3. Run the operations on the map
     await applyOperations(mapRef.current, options, currentTestName);
 
-    // 4. Wait until the map is idle and ensure that call stack is empty
-    mapRef.current.repaint = true;
-    // eslint-disable-next-line no-promise-executor-return
-    await new Promise(resolve => requestAnimationFrame(mapRef.current!._requestDomTask.bind(mapRef.current, resolve)));
+    // 4. Request one more frame for one last tail frame to align with GL Native behavior
+    await new Promise(requestAnimationFrame);
 
     return mapRef.current;
 }
@@ -251,19 +259,13 @@ export function getActualImageDataURL(actualImageData, map, {w, h}, options) {
     return map.getCanvas().toDataURL();
 }
 
-export function calculateDiff(actualImageData, expectedImageData, {w, h}, threshold) {
-    // set up Uint8ClampedArray to write diff into
-    const diffImage = new Uint8ClampedArray(w * h * 4);
-
-    // Use pixelmatch to compare actual and expected images and write diff
-    // all inputs must be Uint8Array or Uint8ClampedArray
+export function calculateDiff(actualImageData, expectedImageData, {w, h}, threshold, diffImage?: Uint8ClampedArray) {
+    // all inputs must be Uint8Array or Uint8ClampedArray; the diff is drawn only if diffImage is passed
     const options = {
         threshold,
         checkerboard: false
     };
-    const diff = pixelmatch(actualImageData, expectedImageData, diffImage, w, h, options) / (w * h);
-
-    return {diff, diffImage};
+    return pixelmatch(actualImageData, expectedImageData, diffImage, w, h, options) / (w * h);
 }
 
 export async function getActualImage(style, options, currentTestName) {

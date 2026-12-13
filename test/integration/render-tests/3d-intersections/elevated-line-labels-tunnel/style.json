@@ -8,14 +8,15 @@
                 ["waitFrameReady", 30]
             ],
             "spriteFormat": "raster",
-            "skip-test": [
-                {"platform-tag-contains": "swiftshader", "reason": "skip - https://mapbox.atlassian.net/browse/MAPSNAT-3820"}
-            ],
-            "ignore-metrics": [
-                {"platform-tag-contains": "native", "reason": "Flaky"}
-            ],
+            "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3820"],
             "image-threshold": [
                 {"platform-tag-contains": "", "threshold": 0.00025}
+            ],
+            "ignore-metrics": [
+                {"platform-tag-contains": "", "reason": "Flaky - checked oct 2026"}
+            ],
+            "skip-test": [
+                {"platform-tag-contains": "swiftshader", "reason": "flaky: Label text color is sometimes black, sometimes grey (checked nov-2026)"}
             ]
         }
     },

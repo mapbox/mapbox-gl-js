@@ -22,8 +22,9 @@
   },
   "metadata": {
     "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4343"],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "https://github.com/mapbox/mapbox-gl-native/issues/12747"}
+        {"platform-tag-contains": "native", "reason": "bug: legacy identity functions serialize the color default as rgba instead of the original string (the evaluated result is the same) - MAPSNAT-4343"}
       ]
     }
   }

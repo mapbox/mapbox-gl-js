@@ -16,13 +16,9 @@
         ["wait"],
         ["wait"]
       ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4293"],
       "skip-test": [
-        {"platform-tag-contains": "native-android", "reason": "MAPSNAT-3819: skip to stay within Firebase timout, move to internal tests once available - covered by new LOD counterpart"},
-        {"platform-tag-contains": "native-ios", "reason": "MAPSNAT-3819: skip to stay within Firebase timout, move to internal tests once available - covered by new LOD counterpart"},
-        {"platform-tag-contains": "native-linux", "reason": "skip - size mismatch"}
-      ],
-      "ignore-metrics": [
-        {"platform-tag-contains": "native", "reason": "Flaky, under development"}
+        {"platform-tag-contains": "native-linux", "reason": "bug: renders no image (invalid size for actual image), so no override image is possible (checked oct-2026) - MAPSNAT-4293"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0011}

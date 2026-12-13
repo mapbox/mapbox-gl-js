@@ -8,7 +8,8 @@ import type SourceCache from '../../source/source_cache';
 
 /**
  * Camera parameters passed to {@link CustomLayerInterface#render} and
- * {@link CustomLayerInterface#prerender} as the 8th argument on every call.
+ * {@link CustomLayerInterface#prerender} as the 8th argument on every call, and to
+ * {@link CustomLayerInterface#renderToTile} as the 3rd.
  *
  * The camera comes as a separate view and projection matrix, which the combined
  * `matrix` argument cannot provide. Both are column-major, 16 elements, double precision.
@@ -30,6 +31,13 @@ import type SourceCache from '../../source/source_cache';
  *   space, unit normal. A point `p` faces the camera when `n * p + d >= 0`. `null` outside globe.
  * @property {[number, number] | null} globeCenterInScreenPixels Globe center as `[x, y]` in CSS pixels of the
  *   map container, origin top-left. Under pitch it moves away from the view center. `null` outside globe.
+ * @property {{ref: number, mask: number}} [stencilClip] Set when clip layers clip this layer (experimental). The
+ *   stencil test is set to `gl.stencilFunc(gl.EQUAL, ref, mask)` before the layer renders, so fragments in clipped
+ *   areas are discarded. Layers setting their own stencil state must keep this test, and use only the stencil
+ *   bits outside `mask`.
+ * @property {'dual-source-blending' | 'mrt' | 'mrt-rgba'} [emissiveMode] Passed to `renderToTile` only. How the map is
+ *   tracking draped layers' emissive contribution, and what must be written in addition to the regular color output at
+ *   location `0` (experimental). See {@link CustomLayerInterface#renderToTile}.
  */
 export type CustomLayerRenderParameters = {
     /** Camera-to-clip. `projectionMatrix * viewMatrix` is world-to-clip. */
@@ -57,6 +65,20 @@ export type CustomLayerRenderParameters = {
      * `null` outside globe.
      */
     globeCenterInScreenPixels: readonly [number, number] | null;
+
+    /**
+     * Set when clip layers clip this layer (experimental). The stencil test is set to
+     * `gl.stencilFunc(gl.EQUAL, ref, mask)` before the layer renders, so fragments in clipped areas are discarded.
+     * Layers setting their own stencil state must keep this test, and use only the stencil bits outside `mask`.
+     */
+    stencilClip?: {ref: number; mask: number};
+
+    /**
+     * Passed to `renderToTile` only. How the map is tracking draped layers' emissive contribution, and what must be
+     * written in addition to the regular color output at location `0` (experimental).
+     * See {@link CustomLayerInterface#renderToTile}.
+     */
+    emissiveMode?: CustomLayerRenderEmissiveMode;
 };
 
 type CustomLayerRenderMethod = (
@@ -217,10 +239,10 @@ export type CustomLayerRenderEmissiveMode = undefined | 'dual-source-blending' |
  *         return program;
  *     }
  *
- *     renderToTile(gl, tileId, emissiveMode) {
+ *     renderToTile(gl, tileId, renderParameters) {
  *         // `undefined` and `'dual-source-blending'` both read emissive strength from the
  *         // regular color output's alpha channel, so they share the plain `base` program.
- *         const program = this.programs[emissiveMode] || this.programs.base;
+ *         const program = this.programs[renderParameters.emissiveMode] || this.programs.base;
  *         gl.useProgram(program);
  *         gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
  *         gl.enableVertexAttribArray(program.aPos);
@@ -350,7 +372,7 @@ export type CustomLayerRenderEmissiveMode = undefined | 'dual-source-blending' |
  * @name renderToTile
  * @param {WebGL2RenderingContext} gl The map's gl context.
  * @param {{ z: number, x: number, y: number }} tileId Tile ID to render to.
- * @param {'dual-source-blending' | 'mrt' | 'mrt-rgba'} [emissiveMode] Identifies how the map is currently tracking draped layers' emissive contribution, and what — if anything — must be written in addition to the regular color output at location `0`. See {@link CustomLayerInterface#supportsEmissiveMode}.
+ * @param {CustomLayerRenderParameters} [renderParameters] Additional rendering parameters. Only `stencilClip` and `emissiveMode` apply to tiles. `emissiveMode` identifies how the map is currently tracking draped layers' emissive contribution, and what — if anything — must be written in addition to the regular color output at location `0`. See {@link CustomLayerInterface#supportsEmissiveMode}.
  * - `undefined`: no per-fragment emissive tracking is active. Write only the regular premultiplied color.
  * - `'dual-source-blending'`: same as `undefined`. The color output's alpha channel is itself used as an approximation of emissive strength, so no extra output is required.
  * - `'mrt'`: a second render target with a single `R8` channel is bound at output location `1`. Write an approximation of the fragment's emissive contribution (e.g. alpha weighted by how emissive the fragment is) to its red channel.
@@ -365,7 +387,7 @@ export interface CustomLayerInterface {
     supportsEmissiveMode?: (emissiveMode: CustomLayerRenderEmissiveMode) => boolean;
     render: CustomLayerRenderMethod;
     prerender?: CustomLayerRenderMethod;
-    renderToTile?: (gl: WebGL2RenderingContext, tileId: {z: number, x: number, y: number}, emissiveMode?: CustomLayerRenderEmissiveMode) => void;
+    renderToTile?: (gl: WebGL2RenderingContext, tileId: {z: number, x: number, y: number}, renderParameters?: CustomLayerRenderParameters) => void;
     shouldRerenderTiles?: () => boolean;
     onAdd?: (map: Map, gl: WebGL2RenderingContext) => void;
     onRemove?: (map: Map, gl: WebGL2RenderingContext) => void;

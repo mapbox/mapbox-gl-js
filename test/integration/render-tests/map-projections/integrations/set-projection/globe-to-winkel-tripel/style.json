@@ -80,11 +80,10 @@
         ["setProjection", "winkelTripel"],
         ["wait"]
       ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "skip - https://github.com/mapbox/mapbox-gl-native-internal/issues/2534"}
-      ],
       "image-threshold": [
-        {"platform-tag-contains": "", "threshold": 0.0005}
+        {"platform-tag-contains": "", "threshold": 0.0005},
+        {"platform-tag-contains": "native-android-gl-powervr", "threshold": 0.001},
+        {"platform-tag-contains": "swiftshader", "threshold": 0.001}
       ]
     }
   },

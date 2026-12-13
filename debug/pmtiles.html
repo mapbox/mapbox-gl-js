@@ -17,11 +17,9 @@
     <script type="module">
         import {getAccessToken} from './access_token_generated.js';
 
-        // `?umd` registers the provider against the global `mapboxgl` of the UMD build instead of the
-        // ES module, which resolves the provider URL from the document rather than from this module.
         const useUmd = new URLSearchParams(window.location.search).has('umd');
 
-        let mapboxgl, providerBase;
+        let mapboxgl;
         if (useUmd) {
             await new Promise((resolve, reject) => {
                 const script = document.createElement('script');
@@ -31,13 +29,11 @@
                 document.head.appendChild(script);
             });
             mapboxgl = window.mapboxgl;
-            providerBase = window.location.href;
         } else {
             mapboxgl = await import('../dist/esm-dev/mapbox-gl.js');
-            providerBase = import.meta.url;
         }
 
-        mapboxgl.addTileProvider('pmtiles', new URL('../plugins/mapbox-gl-pmtiles-provider/dist/mapbox-gl-pmtiles-provider.js', providerBase).href);
+        mapboxgl.addTileProvider('pmtiles', '../dist/mapbox-gl-pmtiles-provider.js');
 
         const map = window.map = new mapboxgl.Map({
             accessToken: getAccessToken(),

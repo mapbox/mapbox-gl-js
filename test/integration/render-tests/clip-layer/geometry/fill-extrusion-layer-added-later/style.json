@@ -1,0 +1,171 @@
+{
+  "description": "A clip layer added after its clip-layer-geometry fill layer has loaded still clips with its polygons (the fill layer's tiles are built again to keep them): the eastern extrusion is removed.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {
+          "platform-tag-contains": "native",
+          "reason": "not implemented in gl-native yet - MAPSNAT-4548"
+        }
+      ],
+      "width": 64,
+      "height": 64,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "addLayer",
+          {
+            "id": "eraser",
+            "type": "clip",
+            "layout": {
+              "clip-layer-geometry": "eraser-fill",
+              "clip-layer-layers": [
+                "zones"
+              ]
+            }
+          }
+        ],
+        [
+          "wait"
+        ]
+      ]
+    }
+  },
+  "zoom": 3,
+  "center": [
+    0,
+    0
+  ],
+  "sources": {
+    "zones": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.5,
+                    -1
+                  ],
+                  [
+                    -0.5,
+                    -1
+                  ],
+                  [
+                    -0.5,
+                    1
+                  ],
+                  [
+                    -2.5,
+                    1
+                  ],
+                  [
+                    -2.5,
+                    -1
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.5,
+                    -1
+                  ],
+                  [
+                    2.5,
+                    -1
+                  ],
+                  [
+                    2.5,
+                    1
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    0.5,
+                    -1
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "eraser": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0,
+              -10
+            ],
+            [
+              10,
+              -10
+            ],
+            [
+              10,
+              10
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              0,
+              -10
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "zones",
+      "type": "fill-extrusion",
+      "source": "zones",
+      "paint": {
+        "fill-extrusion-color": "red",
+        "fill-extrusion-height": 10
+      }
+    },
+    {
+      "id": "eraser-fill",
+      "type": "fill",
+      "source": "eraser",
+      "paint": {
+        "fill-opacity": 0
+      }
+    }
+  ]
+}

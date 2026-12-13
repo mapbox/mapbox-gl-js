@@ -1,12 +1,11 @@
-import type Program from './program';
 import type VertexBuffer from '../gl/vertex_buffer';
+import type {AttributeLocator} from '../gl/vertex_buffer';
 import type IndexBuffer from '../gl/index_buffer';
 import type Context from '../gl/context';
-import type {UniformBindings} from './uniform_binding';
 
 class VertexArrayObject {
     context!: Context;
-    boundProgram: Program<UniformBindings> | null | undefined;
+    boundProgram: AttributeLocator | null | undefined;
     boundLayoutVertexBuffer: VertexBuffer | null | undefined;
     boundPaintVertexBuffers: Array<VertexBuffer>;
     boundIndexBuffer: IndexBuffer | null | undefined;
@@ -26,7 +25,7 @@ class VertexArrayObject {
 
     bind(
         context: Context,
-        program: Program<UniformBindings>,
+        program: AttributeLocator,
         layoutVertexBuffer: VertexBuffer,
         paintVertexBuffers: Array<VertexBuffer>,
         indexBuffer: IndexBuffer | null | undefined,
@@ -45,7 +44,9 @@ class VertexArrayObject {
         }
         let dynamicBuffersDiffer = this.boundDynamicVertexBuffers.length !== dynamicVertexBuffers.length;
         for (let i = 0; !dynamicBuffersDiffer && i < dynamicVertexBuffers.length; i++) {
-            if (this.boundDynamicVertexBuffers[i] !== dynamicVertexBuffers[i]) {
+            const a = this.boundDynamicVertexBuffers[i], b = dynamicVertexBuffers[i];
+            // a buffer with the same layout (e.g. per-tile instances of a shared model mesh) is just repointed below
+            if (a !== b && (!a || !b || a.attributes !== b.attributes)) {
                 dynamicBuffersDiffer = true;
             }
         }
@@ -64,9 +65,13 @@ class VertexArrayObject {
             this.freshBind(program, layoutVertexBuffer, paintVertexBuffers, indexBuffer, vertexOffset, dynamicVertexBuffers, vertexAttribDivisorValue);
         } else {
             context.bindVertexArrayOES.set(this.vao);
-            for (const dynamicBuffer of dynamicVertexBuffers) {
+            for (let i = 0; i < dynamicVertexBuffers.length; i++) {
+                const dynamicBuffer = dynamicVertexBuffers[i];
                 if (dynamicBuffer) {
-                    dynamicBuffer.bind();
+                    if (dynamicBuffer !== this.boundDynamicVertexBuffers[i]) {
+                        dynamicBuffer.bind();
+                        dynamicBuffer.setVertexAttribPointers(context.gl, program, vertexOffset);
+                    }
                     if (vertexAttribDivisorValue && dynamicBuffer.instanceCount) {
                         dynamicBuffer.setVertexAttribDivisor(context.gl, program, vertexAttribDivisorValue);
                     }
@@ -75,11 +80,12 @@ class VertexArrayObject {
             if (indexBuffer && indexBuffer.dynamicDraw) {
                 indexBuffer.bind();
             }
+            this.boundDynamicVertexBuffers = dynamicVertexBuffers;
         }
     }
 
     freshBind(
-        program: Program<UniformBindings>,
+        program: AttributeLocator,
         layoutVertexBuffer: VertexBuffer,
         paintVertexBuffers: Array<VertexBuffer>,
         indexBuffer: IndexBuffer | null | undefined,

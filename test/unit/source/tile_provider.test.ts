@@ -5,7 +5,8 @@ import RasterTileSource from '../../../src/source/raster_tile_source';
 import StyleLayerIndex from '../../../src/style/style_layer_index';
 import {isHttpNotFound} from '../../../src/util/ajax';
 import {getProjection} from '../../../src/geo/projection/index';
-import {processTileJSON} from '../../../src/source/tile_provider';
+import {processTileJSON, resolveTileProvider} from '../../../src/source/tile_provider';
+import {version} from '../../../package.json';
 import {RequestManager} from '../../../src/util/mapbox';
 
 import type {TileProvider, TileDataResponse} from '../../../src/source/tile_provider';
@@ -218,4 +219,13 @@ describe('processTileJSON', () => {
         expect((result as Error).message).toBe('TileJSON is missing required "tiles" property');
     });
 
+});
+
+describe('resolveTileProvider', () => {
+    test('defaults pmtiles to the provider file in the versioned GL JS CDN folder', () => {
+        expect(resolveTileProvider({type: 'vector', url: 'https://example.com/a.pmtiles'})).toEqual({
+            name: 'pmtiles',
+            url: `https://api.mapbox.com/mapbox-gl-js/v${version}/mapbox-gl-pmtiles-provider.js`,
+        });
+    });
 });

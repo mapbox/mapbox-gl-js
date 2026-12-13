@@ -1,0 +1,41 @@
+{
+  "description": "Check that a symbol on the far side of the globe is not rendered through the sphere. The near-side point at [0, 0] must show; the near-antipodal point at [175, 0] must be culled.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64,
+      "globalPlacement": true,
+      "collisionDebug": true
+    }
+  },
+  "center": [0, 0],
+  "zoom": 1.5,
+  "projection": {"name": "globe"},
+  "sprite": "local://sprites/sprite",
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0, 0]}},
+          {"type": "Feature", "geometry": {"type": "Point", "coordinates": [145, 0]}}
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "white"}
+    },
+    {
+      "id": "symbol",
+      "type": "symbol",
+      "source": "points",
+      "layout": {"icon-image": "rocket-12"}
+    }
+  ]
+}

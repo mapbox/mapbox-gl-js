@@ -9,9 +9,12 @@ import {getHTML, getDiagnosticsHTML} from './test/util/html_generator.ts';
 import type {DiagnosticInfo} from './test/util/html_generator.ts';
 import type {Plugin} from 'vite';
 
+// Private test data. It has the same folder layout as `test/integration` and is not in the public repository.
+const internalTestDataDir = 'internal/test-data';
+
 export function suiteDirs(name: 'render-tests' | 'query-tests'): string[] {
     const dirs = [`test/integration/${name}`];
-    const internalDir = `internal/test/integration/${name}`;
+    const internalDir = `${internalTestDataDir}/${name}`;
     if (existsSync(internalDir)) dirs.push(internalDir);
     return dirs;
 }
@@ -44,7 +47,7 @@ export function integrationTests({suiteDirs, includeImages}: {suiteDirs: string[
     const virtualModuleId = 'virtual:integration-tests';
     const resolvedVirtualModuleId = `\0${virtualModuleId}`;
 
-    const allRenderTests = {};
+    const allRenderTests: ReturnType<typeof generateFixtureJson> = {};
     for (const dir of suiteDirs) {
         const testFiles = getShardedTests(dir);
         const dirTests = generateFixtureJson(dir, testFiles, includeImages);
@@ -54,7 +57,6 @@ export function integrationTests({suiteDirs, includeImages}: {suiteDirs: string[
             if (allRenderTests[testName]) {
                 throw new Error(
                     `Test name conflict: "${testName}" exists in multiple directories: ` +
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     `"${allRenderTests[testName].path}" and "${testData.path}"`
                 );
             }
@@ -102,10 +104,8 @@ export function setupIntegrationTestsMiddlewares({reportPath}: {reportPath: stri
             const reportFragmentsMap = new Map<number, string>();
             let browserDiagnostics: Partial<DiagnosticInfo> = {};
             staticFolders.forEach((folder) => {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call
                 server.middlewares.use(`/${folder}`, serveStatic(resolve(import.meta.dirname, `test/integration/${folder}`), staticCacheOptions));
-                const internalPath = resolve(import.meta.dirname, `internal/test/integration/${folder}`);
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call
+                const internalPath = resolve(import.meta.dirname, `${internalTestDataDir}/${folder}`);
                 if (existsSync(internalPath)) server.middlewares.use(`/${folder}`, serveStatic(internalPath, staticCacheOptions));
             });
             server.middlewares.use('/report-html/send-fragment', (req, res) => {
@@ -116,10 +116,10 @@ export function setupIntegrationTestsMiddlewares({reportPath}: {reportPath: stri
                 });
 
                 return req.on('end', () => {
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-                    const {id, data} = JSON.parse(body);
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                    reportFragmentsMap.set(id, Buffer.from(data, 'base64').toString());
+                    const fragments = JSON.parse(body) as Array<{id: number; data: string}>;
+                    for (const {id, data} of fragments) {
+                        reportFragmentsMap.set(id, Buffer.from(data, 'base64').toString());
+                    }
                     res.writeHead(200, {'Content-Type': 'application/json'});
                     res.end(JSON.stringify({status: 'ok'}));
                 });
@@ -164,10 +164,9 @@ export function setupIntegrationTestsMiddlewares({reportPath}: {reportPath: stri
                 });
             });
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call
             server.middlewares.use('/mapbox-gl-styles', serveStatic(resolve(import.meta.dirname, 'node_modules/@mapbox/mapbox-gl-styles'), staticCacheOptions));
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call
             server.middlewares.use('/mvt-fixtures', serveStatic(resolve(import.meta.dirname, 'node_modules/@mapbox/mvt-fixtures'), staticCacheOptions));
+            server.middlewares.use('/mapbox-gl-rtl-text', serveStatic(resolve(import.meta.dirname, 'node_modules/@mapbox/mapbox-gl-rtl-text/dist'), staticCacheOptions));
         }
     };
 }
@@ -177,7 +176,6 @@ export function serveDistPlugin(): Plugin {
     return {
         name: 'serve-dist',
         configureServer(server) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call
             server.middlewares.use('/dist', serveStatic(resolve(import.meta.dirname, 'dist')));
         },
     };

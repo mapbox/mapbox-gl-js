@@ -56,7 +56,7 @@ export class FrcCoverageRenderer {
 
         for (const key of this.tileBuffers.keys()) {
             if (!newKeys.has(key)) {
-                const buffers = this.tileBuffers.get(key);
+                const buffers = this.tileBuffers.get(key)!;
                 buffers.vertexBuffer.destroy();
                 buffers.indexBuffer.destroy();
                 for (const seg of buffers.frcLevelSegments) {
@@ -110,7 +110,7 @@ export class FrcCoverageRenderer {
             const holeIndices: number[] = [];
             let vertCount = 0;
             for (let ri = 0; ri < poly.rings.length; ri++) {
-                const ring = poly.rings[ri];
+                const ring = poly.rings[ri]!;
                 if (ring.length < 3) continue;
                 if (ri > 0) holeIndices.push(vertCount);
                 for (const p of ring) {
@@ -120,14 +120,12 @@ export class FrcCoverageRenderer {
                 }
             }
             // Use earcut for proper triangulation (handles concave and multi-ring polygons)
-            // earcut library lacks proper type definitions
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-            const triangles = earcut(flatCoords, holeIndices.length > 0 ? holeIndices : undefined) as number[];
+            const triangles = earcut(flatCoords, holeIndices.length > 0 ? holeIndices : undefined);
             for (let i = 0; i < triangles.length; i += 3) {
                 indexArray.emplaceBack(
-                    polyBaseVertex + triangles[i],
-                    polyBaseVertex + triangles[i + 1],
-                    polyBaseVertex + triangles[i + 2]);
+                    polyBaseVertex + triangles[i]!,
+                    polyBaseVertex + triangles[i + 1]!,
+                    polyBaseVertex + triangles[i + 2]!);
             }
 
             ranges.push({
@@ -147,25 +145,41 @@ export class FrcCoverageRenderer {
             const bit = 1 << frc;
             if ((tile.frcMask & bit) === 0) continue;
 
-            let minIndex = Infinity;
-            let maxIndex = 0;
-            let maxVertex = 0;
-            let found = false;
+            let runIndex = 0;
+            let runEnd = 0;
+            let runVertex = 0;
+            let inRun = false;
+            let segments: SegmentVector | null = null;
+
+            const emit = () => {
+                if (!segments) segments = new SegmentVector();
+                segments.segments.push({
+                    vertexOffset: 0,
+                    primitiveOffset: runIndex,
+                    vertexLength: runVertex,
+                    primitiveLength: runEnd - runIndex,
+                    vaos: {},
+                    sortKey: 0
+                });
+            };
 
             for (const r of ranges) {
-                if ((r.frcMask & bit) === 0) continue;
-                minIndex = Math.min(minIndex, r.indexOffset);
-                maxIndex = Math.max(maxIndex, r.indexOffset + r.indexCount);
-                maxVertex = Math.max(maxVertex, r.vertexOffset + r.vertexCount);
-                found = true;
+                if ((r.frcMask & bit) === 0) {
+                    if (inRun) {
+                        emit();
+                        inRun = false;
+                    }
+                    continue;
+                }
+                if (!inRun) {
+                    runIndex = r.indexOffset;
+                    inRun = true;
+                }
+                runEnd = r.indexOffset + r.indexCount;
+                runVertex = r.vertexOffset + r.vertexCount;
             }
-
-            if (found) {
-                // vertexOffset=0 because indices contain absolute vertex positions.
-                // vertexLength covers all vertices up to the last one referenced.
-                frcLevelSegments[frc] = SegmentVector.simpleSegment(
-                    0, minIndex, maxVertex, maxIndex - minIndex);
-            }
+            if (inRun) emit();
+            if (segments) frcLevelSegments[frc] = segments;
         }
 
         const vertexBuffer = context.createVertexBuffer(vertexArray, posAttributes.members);

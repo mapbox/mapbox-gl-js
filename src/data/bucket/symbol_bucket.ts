@@ -31,7 +31,6 @@ import {SymbolPropertyBinderUBO} from './symbol_property_binder_ubo';
 import ONE_EM from '../../symbol/one_em';
 import Point from '@mapbox/point-geometry';
 import SegmentVector, {type Segment} from '../segment';
-import {ProgramConfigurationSet} from '../program_configuration';
 import {TriangleIndexArray, LineIndexArray} from '../index_array_type';
 import transformText from '../../symbol/transform_text';
 import mergeLines from '../../symbol/mergelines';
@@ -43,20 +42,19 @@ import {VectorTileFeature} from '@mapbox/vector-tile';
 const vectorTileFeatureTypes = VectorTileFeature.types;
 import {verticalizedCharacterMap} from '../../util/verticalize_punctuation';
 import {evaluateSizeForFeature, evaluateSizeForZoom, getSizeData, SIZE_PACK_FACTOR} from '../../symbol/symbol_size';
-import {computeFontScale, getAppearanceIconValues, getAppearanceTextValues, getScaledImageVariant, packSizeForVertex, MAX_PACKED_SIZE} from '../../symbol/symbol_layout_shared';
+import {computeFontScale, getAppearanceIconValues, getAppearanceTextValues, getScaledImageVariant, rotatesInTileSpace, MAX_PACKED_SIZE} from '../../symbol/symbol_layout_shared';
 import {register} from '../../util/web_worker_transfer';
 import EvaluationParameters from '../../style/evaluation_parameters';
 import Formatted from '../../style-spec/expression/types/formatted';
 import ResolvedImage from '../../style-spec/expression/types/resolved_image';
 import {ImageVariant as ImageVariantClass} from '../../style-spec/expression/types/image_variant';
-import {plugin as globalRTLTextPlugin, getRTLTextPluginStatus} from '../../source/rtl_text_plugin';
+import {rtl} from '../../symbol/rtl_text';
 import {resamplePred} from '../../geo/projection/resample';
+import tileTransform, {getNorthOffset} from '../../geo/projection/tile_transform';
 import {tileCoordToECEF, globeToMercatorTransition} from '../../geo/projection/globe_util';
 import {getProjection} from '../../geo/projection/index';
 import {mat4, vec3, vec4} from 'gl-matrix';
 import assert from '../../style-spec/util/assert';
-import {regionsEquals, skipClipping, pointInFootprint, transformPointToTile} from '../../../3d-style/source/replacement_source';
-import {LayerTypeMask} from '../../../3d-style/util/conflation';
 import {clamp, warnOnce, wrap} from '../../util/util';
 import {number as mix} from '../../style-spec/util/interpolate';
 import EXTENT from '../../style-spec/data/extent';
@@ -65,8 +63,8 @@ import {xyTransformMat4} from '../../util/mat4';
 import {Elevation} from '../../terrain/elevation';
 import {getFogOpacityAtTileCoord, FOG_SYMBOL_CLIPPING_THRESHOLD} from '../../style/fog_helpers';
 import {MIN_COLLISION_PERSPECTIVE_RATIO} from '../../geo/projection/projection_util';
-import {SymbolIdOrigin, SymbolPlacementType, SymbolVariantVisibility} from '../../placement/types';
-import {defaultPlacementRules} from '../../placement/placement_rules';
+import {SymbolPlacementType, SymbolVariantVisibility} from '../../placement/types';
+import {defaultPlacementRules, partPlacementRules} from '../../placement/placement_rules';
 import {subgroupOrderForLayerPosition} from '../../placement/symbol_placement_parameters';
 import {type CollisionBoxArray, type CollisionBox, type SymbolInstance, SymbolOrientationArray} from '../array_types';
 import {type SymbolQuad, getIconQuads, getGlyphQuads} from '../../symbol/quads';
@@ -74,7 +72,7 @@ import {FeatureAppearances} from './feature_appearances';
 
 import type {VectorTileLayer} from '@mapbox/vector-tile';
 import type Anchor from '../../symbol/anchor';
-import type {Region, ReplacementSource} from '../../../3d-style/source/replacement_source';
+import type {ActiveClip, LayerClipping, TileClipping} from '../../../3d-style/source/clip_index';
 import type {PossiblyEvaluatedPropertyValue, PropertyValue} from '../../style/properties';
 import type SymbolStyleLayer from '../../style/style_layer/symbol_style_layer';
 import type {Class} from '../../types/class';
@@ -109,11 +107,12 @@ import type {AppearanceProps} from '../../style/appearance_properties';
 import type {FeatureState, GlobalProperties} from '../../style-spec/expression';
 import type ImageManager from '../../render/image_manager';
 import type {AppearanceUpdateResult} from './feature_appearances';
+import type {Geometry} from '../../placement/geometry';
 import type {SymbolSource} from '../../placement/symbol_source';
-import type {SymbolVariantId} from '../../placement/types';
+import type {SymbolVariantId, SymbolVariantVisibilityValue} from '../../placement/types';
 import type {GlobalPlacement} from '../../placement/global_placement';
+import type {TileIdentity} from '../../placement/placement_debug';
 import type {GlobalPlacementPriority} from '../../placement/global_placement_priority';
-import type {SymbolIdRangeAllocator} from '../../placement/symbol_id_range_allocator';
 import type {PlacementGroupOrders} from '../../placement/symbol_placement_parameters';
 import type Transform from '../../geo/transform';
 import type Tile from '../../source/tile';
@@ -161,11 +160,11 @@ type AppearanceIconUpdateContext = {
     featureState: FeatureState;
     availableImages: Array<ImageId>;
     // Icon-specific fields
-    globalProperties: GlobalProperties;
-    iconScaleFactor: number;
+    globalProperties: GlobalProperties | undefined;
     layoutIconOffset: [number, number];
     layoutIconSize: number;
     layoutIconRotate: number;
+    iconRotatesInTileSpace: boolean;
 };
 
 // Per-frame context passed to updateSymbolInstanceTextVertices.
@@ -176,15 +175,11 @@ type AppearanceTextUpdateContext = {
     featureState: FeatureState;
     availableImages: Array<ImageId>;
     // Text-specific fields
-    textScaleFactor: number;
     imageMap: Map<StringifiedImageVariant, StyleImage>;
     layoutTextOffset: [number, number];
     layoutTextSize: number;
     layoutTextRotate: number;
-    layoutMinZoomSize: number;
-    layoutMaxZoomSize: number;
-    layoutTextSizeMinZoom: number;
-    layoutTextSizeMaxZoom: number;
+    textRotatesInTileSpace: boolean;
 };
 
 export type SingleCollisionBox = {
@@ -212,6 +207,32 @@ export type CollisionArrays = {
     iconFeatureIndex?: number;
     verticalIconFeatureIndex?: number;
 };
+
+const createCollisionBox = (): SingleCollisionBox => ({
+    x1: 0, y1: 0, x2: 0, y2: 0, padding: 0, projectedAnchorX: 0, projectedAnchorY: 0, projectedAnchorZ: 0,
+    tileAnchorX: 0, tileAnchorY: 0, elevation: undefined, tileID: undefined
+});
+const scratchTextBox = createCollisionBox();
+const scratchVariantTextBox = createCollisionBox();
+const scratchVerticalTextBox = createCollisionBox();
+const scratchIconBox = createCollisionBox();
+const scratchVerticalIconBox = createCollisionBox();
+const scratchCollisionArrays: CollisionArrays = {};
+
+function readCollisionBox(collisionBoxArray: CollisionBoxArray, index: number, box: SingleCollisionBox): number {
+    const b = collisionBoxArray.get(index);
+    box.x1 = b.x1;
+    box.y1 = b.y1;
+    box.x2 = b.x2;
+    box.y2 = b.y2;
+    box.padding = b.padding;
+    box.projectedAnchorX = b.projectedAnchorX;
+    box.projectedAnchorY = b.projectedAnchorY;
+    box.projectedAnchorZ = b.projectedAnchorZ;
+    box.tileAnchorX = b.tileAnchorX;
+    box.tileAnchorY = b.tileAnchorY;
+    return b.featureIndex;
+}
 
 export type SymbolFeature = {
     sortKey: number | undefined;
@@ -254,8 +275,8 @@ const shaderOpacityAttributes: ReadonlyArray<StructArrayMember> = [
 ];
 
 function addVertex(array: SymbolLayoutArray, tileAnchorX: number, tileAnchorY: number, ox: number, oy: number, tx: number, ty: number, sizeVertex: number[], isSDF: boolean, pixelOffsetX: number, pixelOffsetY: number, minFontScaleX: number, minFontScaleY: number) {
-    const aSizeX = sizeVertex ? Math.min(MAX_PACKED_SIZE, Math.round(sizeVertex[0])) : 0;
-    const aSizeY = sizeVertex ? Math.min(MAX_PACKED_SIZE, Math.round(sizeVertex[1])) : 0;
+    const aSizeX = sizeVertex ? Math.min(MAX_PACKED_SIZE, Math.round(sizeVertex[0]!)) : 0;
+    const aSizeY = sizeVertex ? Math.min(MAX_PACKED_SIZE, Math.round(sizeVertex[1]!)) : 0;
 
     array.emplaceBack(
         // a_pos_offset
@@ -363,6 +384,14 @@ const FADE_TARGET_VISIBLE = 1;
 const FADE_SETTLED = 2;
 const FADE_SETTLED_HIDDEN = FADE_SETTLED;
 
+// Generated symbol ids pack the bucket instance and the symbol's index within it into one number,
+// leaving room for 2^29 bucket instances before exceeding Number.MAX_SAFE_INTEGER.
+const MAX_SYMBOLS_PER_BUCKET = 2 ** 24;
+
+export function generatedSymbolId(bucketInstanceId: number, index: number): number {
+    return bucketInstanceId * MAX_SYMBOLS_PER_BUCKET + index;
+}
+
 function fadeState(target: boolean, settled: boolean): number {
     return (target ? FADE_TARGET_VISIBLE : 0) | (settled ? FADE_SETTLED : 0);
 }
@@ -373,7 +402,140 @@ function evaluateFadeOpacity(refTime: number, target: boolean, settled: boolean,
     return target ? clamp(t, 0, 1) : clamp(1 - t, 0, 1);
 }
 
+// New placement fade state of a set of entries (symbol variants or symbols): the target
+// visibility, the reference time of the fade toward it, whether that fade is still running, and the
+// number of entries whose fade is running
+type FadeTrack = {
+    visible: Uint8Array;
+    refTime: Float64Array;
+    running: Uint8Array;
+    runningCount: number;
+};
+
+function createFadeTrack(length: number): FadeTrack {
+    return {visible: new Uint8Array(length), refTime: new Float64Array(length), running: new Uint8Array(length), runningCount: 0};
+}
+
+function resetFadeTrack(track: FadeTrack) {
+    track.visible.fill(0);
+    track.refTime.fill(0);
+    track.running.fill(0);
+    track.runningCount = 0;
+}
+
+// Starts entry `i` fading toward `visible` from its current opacity, placementRunTimestamp `now`
+// anchoring the new ramp. Returns false, changing nothing, if it is already headed there.
+function startFade(track: FadeTrack, i: number, visible: boolean, now: number, fadeDuration: number): boolean {
+    if (visible === (track.visible[i] === 1)) return false;
+    const settled = track.running[i] === 0;
+    const currentOpacity = evaluateFadeOpacity(track.refTime[i]!, track.visible[i] === 1, settled, now, fadeDuration);
+    track.visible[i] = visible ? 1 : 0;
+    track.refTime[i] = visible ? now - currentOpacity * fadeDuration : now - (1 - currentOpacity) * fadeDuration;
+    track.running[i] = 1;
+    if (settled) track.runningCount++;
+    return true;
+}
+
+// Marks entry `i` settled once its fade is over. Returns whether it did.
+function settleFade(track: FadeTrack, i: number, now: number, fadeDuration: number): boolean {
+    if (track.running[i] === 0 || now - track.refTime[i]! < fadeDuration) return false;
+    track.running[i] = 0;
+    track.runningCount--;
+    return true;
+}
+
+// Moves the state of `source`'s entry `sourceIndex` to `target`'s entry `targetIndex`, which must be
+// hidden and settled, leaving the source hidden and settled
+function moveFade(source: FadeTrack, sourceIndex: number, target: FadeTrack, targetIndex: number): void {
+    assert(target.visible[targetIndex] === 0 && target.running[targetIndex] === 0);
+    target.visible[targetIndex] = source.visible[sourceIndex]!;
+    target.refTime[targetIndex] = source.refTime[sourceIndex]!;
+    target.running[targetIndex] = source.running[sourceIndex]!;
+    target.runningCount += source.running[sourceIndex]!;
+    hideFade(source, sourceIndex);
+}
+
+// Hides entry `i` at once
+function hideFade(track: FadeTrack, i: number): void {
+    track.runningCount -= track.running[i]!;
+    track.visible[i] = 0;
+    track.refTime[i] = 0;
+    track.running[i] = 0;
+}
+
+// Whether entry `i` is on screen: visible or still fading
+function isTrackEntryLive(track: FadeTrack, i: number): boolean {
+    return track.visible[i] !== 0 || track.running[i] !== 0;
+}
+
+// Whether the part of variant `v` in `buffers` is on screen: visible or still fading
+function isPartLive(buffers: SymbolBuffers, v: number): boolean {
+    const part = buffers.variantPartIndex[v]!;
+    return part >= 0 && isTrackEntryLive(buffers.fade, part);
+}
+
+// Moves the fade of the part of `source`'s variant `sourceVariant`, if visible or fading, to that
+// of `target`'s variant `targetVariant` (-1 if it has no match). Called for the variants of a symbol
+// most recently shown first, so a part shared by several variants goes with the one that showed it
+// last: it is dropped if that variant has no match, or if the target's part, shared with another
+// matched variant, already took the fade of a more recently shown one.
+function takePartFade(source: SymbolBuffers, sourceVariant: number, target: SymbolBuffers, targetVariant: number): void {
+    const sourcePart = source.variantPartIndex[sourceVariant]!;
+    if (sourcePart < 0 || !isTrackEntryLive(source.fade, sourcePart)) return;
+    const targetPart = targetVariant >= 0 ? target.variantPartIndex[targetVariant]! : -1;
+    if (targetPart >= 0 && !isTrackEntryLive(target.fade, targetPart)) {
+        moveFade(source.fade, sourcePart, target.fade, targetPart);
+        target._writeFadeState(targetPart);
+    } else {
+        hideFade(source.fade, sourcePart);
+    }
+}
+
+const partSizeScratch = {lowerSize: 0, upperSize: 0};
+
+// The size of the feature of a part, see evaluateSizeForFeature
+function evaluatePartSize(buffers: SymbolBuffers, sizeData: SizeData, size: InterpolatedSize, part: number): number {
+    partSizeScratch.lowerSize = buffers.partSize[2 * part]!;
+    partSizeScratch.upperSize = buffers.partSize[2 * part + 1]!;
+    return evaluateSizeForFeature(sizeData, size, partSizeScratch);
+}
+
+// Scratch for SymbolBucket#takePlacementStateFrom, per variant of the source symbol: the index of
+// its matching target variant (-1 if none)
+let variantMatchScratch = new Int32Array(16);
+
+// Resets the order of the variants [start, end) of a symbol (see SymbolBucket#variantOrder) to their
+// key order, as if none was ever shown
+function resetVariantOrder(order: Uint8Array, start: number, end: number): void {
+    for (let v = start; v < end; v++) order[v] = v - start;
+}
+
+// The part all the variants [start, end) of a symbol share in `buffers`, or -1 if they have none or
+// differ, i.e. the part doesn't depend on the variant
+function sharedVariantPart(buffers: SymbolBuffers, start: number, end: number): number {
+    const part = buffers.variantPartIndex[start]!;
+    for (let v = start + 1; v < end; v++) {
+        if (buffers.variantPartIndex[v] !== part) return -1;
+    }
+    return part;
+}
+
+// The refTime of the buffer's part of the variant if it is visible, 0 otherwise
+function visiblePartRefTime(buffers: SymbolBuffers, variant: number): number {
+    const part = buffers.variantPartIndex[variant]!;
+    return part >= 0 && buffers.fade.visible[part] === 1 ? buffers.fade.refTime[part]! : 0;
+}
+
 const EMPTY_FEATURE_STATE: FeatureState = {};
+const textZOffsetScratch = new ZOffsetVertexArray();
+const iconZOffsetScratch = new ZOffsetVertexArray();
+
+function appendZOffset(array: ZOffsetVertexArray, numVertices: number, value: number) {
+    if (numVertices === 0) return;
+    const start = array.length;
+    array.resize(start + numVertices);
+    array.float32.fill(value, start, start + numVertices);
+}
 
 export class SymbolBuffers {
     layoutVertexArray: SymbolLayoutArray;
@@ -382,7 +544,6 @@ export class SymbolBuffers {
     indexArray: TriangleIndexArray;
     indexBuffer!: IndexBuffer;
 
-    programConfigurations: ProgramConfigurationSet<SymbolStyleLayer>;
     segments: SegmentVector;
 
     dynamicLayoutVertexArray: SymbolDynamicLayoutArray;
@@ -391,9 +552,28 @@ export class SymbolBuffers {
     opacityVertexArray: SymbolOpacityArray;
     opacityVertexBuffer!: VertexBuffer;
 
+    // Global placement only. A part is a text or an icon drawn by the variants of a symbol: a
+    // contiguous run of glyph quads in the buffers. Variants of a symbol may share a part.
+    // Per variant (parallel to SymbolBucket#symbolVariantKeys), its part, or -1 if it has none.
+    variantPartIndex: Int32Array;
+    // Per part: its first vertex and number of vertices
+    partVertexStart: Uint32Array;
+    partVertexCount: Uint32Array;
+    // Per part, two entries: the packed lower and upper size of its feature, see evaluateSizeForFeature
+    partSize: Uint16Array;
+    // Per part: the index in the tile's collisionBoxArray of its collision box
+    partCollisionBoxIndex: Int32Array;
+    // New placement pipeline (see SymbolBucket#addToPlacement). Fade of each part: a part is visible
+    // while any variant referencing it is. Allocated (all hidden) on the first placement run, empty
+    // until then.
+    fade: FadeTrack;
+
     // Global placement's fade state
     fadeVertexArray: SymbolFadeArray;
     fadeVertexBuffer: VertexBuffer | null | undefined;
+    // Inclusive range of fadeVertexArray entries changed since the last upload
+    _minFadeStateChangeIndex: number;
+    _maxFadeStateChangeIndex: number;
 
     zOffsetVertexArray: ZOffsetVertexArray;
     zOffsetVertexBuffer!: VertexBuffer;
@@ -411,28 +591,35 @@ export class SymbolBuffers {
 
     symbolInstanceIndices: number[];
 
-    uboBinder: SymbolPropertyBinderUBO | null;
+    uboBinder: SymbolPropertyBinderUBO;
     featureIdArray: StructArrayLayout1f4;
     featureIdBuffer: VertexBuffer | null;
 
     cachedBatchIndices: number[] | null;
     cachedBatchSegments: Map<number, SegmentVector> | null;
 
-    constructor(programConfigurations: ProgramConfigurationSet<SymbolStyleLayer>) {
+    constructor(uboBinder: SymbolPropertyBinderUBO) {
         this.layoutVertexArray = new SymbolLayoutArray();
         this.indexArray = new TriangleIndexArray();
-        this.programConfigurations = programConfigurations;
         this.segments = new SegmentVector();
         this.dynamicLayoutVertexArray = new SymbolDynamicLayoutArray();
         this.opacityVertexArray = new SymbolOpacityArray();
+        this.variantPartIndex = new Int32Array(0);
+        this.partVertexStart = new Uint32Array(0);
+        this.partVertexCount = new Uint32Array(0);
+        this.partSize = new Uint16Array(0);
+        this.partCollisionBoxIndex = new Int32Array(0);
+        this.fade = createFadeTrack(0);
         this.fadeVertexArray = new SymbolFadeArray();
+        this._minFadeStateChangeIndex = Infinity;
+        this._maxFadeStateChangeIndex = -1;
         this.placedSymbolArray = new PlacedSymbolArray();
         this.iconTransitioningVertexArray = new SymbolIconTransitioningArray();
         this.globeExtVertexArray = new SymbolGlobeExtArray();
         this.zOffsetVertexArray = new ZOffsetVertexArray();
         this.orientationVertexArray = new SymbolOrientationArray();
         this.symbolInstanceIndices = [];
-        this.uboBinder = null;
+        this.uboBinder = uboBinder;
         this.featureIdArray = new StructArrayLayout1f4();
         this.featureIdBuffer = null;
         this.cachedBatchIndices = null;
@@ -475,7 +662,7 @@ export class SymbolBuffers {
             if (!segmentsByBatch.has(batchIndex)) {
                 segmentsByBatch.set(batchIndex, []);
             }
-            segmentsByBatch.get(batchIndex).push(segment);
+            segmentsByBatch.get(batchIndex)!.push(segment);
         }
 
         // Sort batch indices and create SegmentVectors
@@ -540,7 +727,7 @@ export class SymbolBuffers {
         uint16Array[baseOffset + 11] = minFontScaleY;
     }
 
-    upload(context: Context, dynamicIndexBuffer: boolean, upload?: boolean, update?: boolean, createZOffsetBuffer?: boolean, hasAppearances?: boolean) {
+    upload(context: Context, dynamicIndexBuffer: boolean, upload?: boolean, createZOffsetBuffer?: boolean, hasAppearances?: boolean) {
         if (this.isEmpty()) {
             return;
         }
@@ -558,14 +745,14 @@ export class SymbolBuffers {
             if (this.iconTransitioningVertexArray.length > 0) {
                 this.iconTransitioningVertexBuffer = context.createVertexBuffer(this.iconTransitioningVertexArray, iconTransitioningAttributes.members, true);
             }
-            if (this.fadeVertexArray.length > 0) {
-                this.fadeVertexBuffer = context.createVertexBuffer(this.fadeVertexArray, placementFadeAttributes.members, true);
-            }
             if (this.globeExtVertexArray.length > 0) {
                 this.globeExtVertexBuffer = context.createVertexBuffer(this.globeExtVertexArray, symbolGlobeExtAttributes.members, true);
             }
             if (!this.zOffsetVertexBuffer && (this.zOffsetVertexArray.length > 0 || !!createZOffsetBuffer)) {
                 this.zOffsetVertexBuffer = context.createVertexBuffer(this.zOffsetVertexArray, zOffsetAttributes.members, true);
+                // later updateZOffset rebuilds go through a shared scratch, so free the bucket's copy
+                this.zOffsetVertexArray.clear();
+                this.zOffsetVertexArray._trim();
             }
             if (!this.orientationVertexBuffer && this.orientationVertexArray && this.orientationVertexArray.length > 0) {
                 this.orientationVertexBuffer = context.createVertexBuffer(this.orientationVertexArray, orientationAttributes.members, true);
@@ -578,14 +765,42 @@ export class SymbolBuffers {
             if (this.featureIdArray.length > 0) {
                 this.featureIdBuffer = context.createVertexBuffer(this.featureIdArray, featureIdAttributes.members, false);
             }
-        }
-        if (upload || update) {
-            this.programConfigurations.upload(context);
 
-            if (this.uboBinder) {
-                this.uboBinder.upload(context);
-            }
+            this.uboBinder.upload(context);
         }
+        this._uploadFadeState(context);
+    }
+
+    _uploadFadeState(context: Context) {
+        if (this.fadeVertexArray.length > 0 && !this.fadeVertexBuffer) {
+            this.fadeVertexBuffer = context.createVertexBuffer(this.fadeVertexArray, placementFadeAttributes.members, true);
+        } else if (this._maxFadeStateChangeIndex >= 0 && this.fadeVertexBuffer) {
+            this.fadeVertexBuffer.updateData(this.fadeVertexArray, this._minFadeStateChangeIndex, this._maxFadeStateChangeIndex + 1);
+        }
+        this._minFadeStateChangeIndex = Infinity;
+        this._maxFadeStateChangeIndex = -1;
+    }
+
+    // Writes the fade of a part, as `fade` holds it, into each of its vertices (one fade entry per
+    // vertex). The GPU buffer is updated on the next upload, covering every vertex changed since the
+    // previous one.
+    _writeFadeState(part: number): void {
+        if (part < 0 || this.fadeVertexArray.length === 0) return;
+        const vertexStart = this.partVertexStart[part]!;
+        const vertexCount = this.partVertexCount[part]!;
+        if (vertexCount === 0) return;
+        const refTime = this.fade.refTime[part]!;
+        const state = fadeState(this.fade.visible[part] === 1, this.fade.running[part] === 0);
+        for (let i = 0; i < vertexCount; i++) this.fadeVertexArray.emplace(vertexStart + i, refTime, state);
+        this._minFadeStateChangeIndex = Math.min(this._minFadeStateChangeIndex, vertexStart);
+        this._maxFadeStateChangeIndex = Math.max(this._maxFadeStateChangeIndex, vertexStart + vertexCount - 1);
+    }
+
+    // New placement seeds the fade array (see SymbolBucket#_initPlacementOpacities) when it first runs
+    // on the bucket, which can be after the bucket was uploaded; the buffer is created whenever that happens.
+    // Later fade state changes are uploaded in a batch, covering only the changed range.
+    fadeUploadPending(): boolean {
+        return (this.fadeVertexArray.length > 0 && !this.fadeVertexBuffer) || this._maxFadeStateChangeIndex >= 0;
     }
 
     destroy() {
@@ -593,7 +808,6 @@ export class SymbolBuffers {
 
         this.layoutVertexBuffer.destroy();
         this.indexBuffer.destroy();
-        this.programConfigurations.destroy();
         this.segments.destroy();
         this.dynamicLayoutVertexBuffer.destroy();
         this.opacityVertexBuffer.destroy();
@@ -616,9 +830,7 @@ export class SymbolBuffers {
         if (this.featureIdBuffer) {
             this.featureIdBuffer.destroy();
         }
-        if (this.uboBinder) {
-            this.uboBinder.destroy();
-        }
+        this.uboBinder.destroy();
     }
 }
 
@@ -706,6 +918,7 @@ register(CollisionBuffers, 'CollisionBuffers');
  */
 class SymbolBucket implements Bucket, SymbolSource {
     static addDynamicAttributes: typeof addDynamicAttributes;
+    static maxBucketInstanceId: number = 0;
 
     collisionBoxArray: CollisionBoxArray;
     zoom: number;
@@ -727,33 +940,56 @@ class SymbolBucket implements Bucket, SymbolSource {
 
     textSizeData: SizeData;
     iconSizeData: SizeData;
+    textScaleFactor = 1;
+    iconScaleFactor = 1;
 
     glyphOffsetArray!: GlyphOffsetArray;
     lineVertexArray!: SymbolLineVertexArray;
     features!: Array<SymbolFeature>;
     featureAppearanceData: Map<number, AppearanceFeatureData>;
     symbolInstances!: SymbolInstanceArray;
+    // One per symbol, parallel to symbolInstances: the value of the feature's stable id field, or NaN
+    // if it has none or the feature was laid out as more than one symbol. Built in the worker, null
+    // if the source has no stable ids.
+    stableIds: Float64Array | null;
     hasAnySecondaryIcon: boolean;
-    collisionArrays!: Array<CollisionArrays>;
     sortKeyRanges: Array<SortKeyRange>;
-    // New placement pipeline (see addToPlacement). Start of this bucket's generated symbolId range;
-    // assigned on the first placement run and then stable. The variant for symbolInstances[i] uses
-    // symbolId (placementIdRangeStart + i).
-    placementIdRangeStart: number | null;
-    // Current per-instance visibility, fed back into placement next run as
+    // Whether the bucket is laid out for global placement, which builds symbolVariantKeys
+    globalPlacement: boolean;
+    // Global placement only, null otherwise: the key of each placement variant of the symbols (see
+    // symbolVariantKey), which matches the same variant of a symbol across buckets when placement
+    // state is transferred between them. Each variant has an optional text and icon (see
+    // SymbolBuffers#variantPartIndex). The variants of symbol `i` are
+    // [symbolVariantStart[i], symbolVariantStart[i + 1]), in increasing key order; they may share a
+    // text or an icon.
+    symbolVariantKeys: Uint8Array | null;
+    symbolVariantStart: Uint32Array;
+    // Per variant, parallel to symbolVariantKeys and allocated with the placement state: 1 if
+    // placement shows the variant, 0 otherwise. Fed back into placement next run as
     // GlobalPlacementPriority.symbolVariantVisibility so it can detect visible<->hidden transitions
-    // and apply the right collision hysteresis. Parallel to symbolInstances; allocated (all hidden)
-    // alongside placementIdRangeStart.
-    placementVariantVisible: Array<boolean>;
-    placementFadeRefTime: Float64Array;
-    placementFadeRunning: Uint8Array;
-    _fadeDuration: number;
+    // and apply the right collision hysteresis.
+    variantVisible: Uint8Array;
+    // Parallel to symbolVariantKeys and allocated with the placement state: the offsets of the
+    // variants of symbol `i` within [symbolVariantStart[i], symbolVariantStart[i + 1]), most recently
+    // shown first, then the never shown ones in key order. The visible variant, if any, is first.
+    // Tells which variant a fade of a text or icon shared by several of them belongs to (see
+    // takePlacementStateFrom). Offsets fit in a byte, as the keys of a symbol's variants are distinct bytes.
+    variantOrder: Uint8Array;
+    // One flag per symbol, parallel to symbolInstances and allocated with the placement state: 1 if
+    // any variant of the symbol is visible, or if the symbol continues a visible copy from another
+    // tile whose visible variant it lacks (see takePlacementStateFrom). Fed into placement as
+    // SymbolVariantVisibility.SYMBOL_VISIBLE_VARIANT_INVISIBLE for its hidden variants.
+    symbolVisible: Uint8Array;
+    // One flag per symbol, parallel to symbolInstances and allocated with the placement state: 1 if
+    // a rendered descendant tile owns the symbol's anchor, 0 otherwise. Set by
+    // TilePlacementRelationsIndex. This copy feeds no geometry to placement then: the descendant
+    // places the symbol.
+    nonOwnedSymbols: Uint8Array;
     pixelRatio: number;
     tilePixelRatio!: number;
     compareText!: {
         [_: string]: Array<Point>;
     };
-    fadeStartTime: number;
     sortFeaturesByKey: boolean;
     sortFeaturesByY: boolean;
     canOverlap: boolean;
@@ -777,6 +1013,7 @@ class SymbolBucket implements Bucket, SymbolSource {
     hasRTLText: boolean;
     projection: ProjectionSpecification;
     projectionInstance: Projection | null | undefined;
+    tileTransformInstance: TileTransform | null | undefined;
     hasAnyIconTextFit: boolean;
     hasAnyZOffset: boolean;
     symbolInstanceIndexesSortedZOffset!: Array<number>;
@@ -786,14 +1023,14 @@ class SymbolBucket implements Bucket, SymbolSource {
     elevationType: ElevationType;
     hdExt?: SymbolHDExtension;
 
-    activeReplacements: Array<Region>;
-    replacementUpdateTime: number;
+    activeTileClipping: TileClipping | null;
+    activeClips: ReadonlyArray<ActiveClip> | null;
+    clipVersion: number;
 
     worldview: string;
-    localizable: boolean;
-    maxUniformBufferBindings: number | null | undefined;
+    localizable: boolean | undefined;
     maxUniformBlockSizeDwords: number | null | undefined;
-    iconAtlasPositions!: ImagePositionMap;
+    iconAtlasPositions: ImagePositionMap | undefined;
     hasAppearances: boolean | null;
     featureAppearances: FeatureAppearances | null;
 
@@ -811,29 +1048,30 @@ class SymbolBucket implements Bucket, SymbolSource {
         this.fullyClipped = false;
         this.hasAnyIconTextFit = false;
         this.sortKeyRanges = [];
-        this.placementIdRangeStart = null;
-        this.placementVariantVisible = [];
-        this.placementFadeRefTime = new Float64Array(0);
-        this.placementFadeRunning = new Uint8Array(0);
-        this._fadeDuration = 0;
+        this.globalPlacement = !!options.globalPlacement;
+        this.symbolVariantKeys = null;
+        this.symbolVariantStart = new Uint32Array(0);
+        this.variantVisible = new Uint8Array(0);
+        this.variantOrder = new Uint8Array(0);
+        this.symbolVisible = new Uint8Array(0);
+        this.nonOwnedSymbols = new Uint8Array(0);
+        this.stableIds = null;
 
         this.collisionCircleArray = [];
         this.placementInvProjMatrix = mat4.identity([]);
         this.placementViewportMatrix = mat4.identity([]);
 
-        const layer = this.layers[0];
-        const unevaluatedLayoutValues = layer._unevaluatedLayout._values;
+        const layer = this.layers[0]!;
 
-        this.worldview = options.worldview;
+        this.worldview = options.worldview!;
         this.localizable = options.localizable;
-        this.maxUniformBufferBindings = options.maxUniformBufferBindings;
         this.maxUniformBlockSizeDwords = options.maxUniformBlockSizeDwords;
 
-        this.textSizeData = getSizeData(this.zoom, unevaluatedLayoutValues['text-size'], this.worldview, options.availableImages);
+        this.textSizeData = getSizeData(this.zoom, layer.getLayoutPropertyValue('text-size')!, this.worldview, options.availableImages);
 
-        this.iconSizeData = getSizeData(this.zoom, unevaluatedLayoutValues['icon-size'], this.worldview, options.availableImages);
+        this.iconSizeData = getSizeData(this.zoom, layer.getLayoutPropertyValue('icon-size')!, this.worldview, options.availableImages);
 
-        const layout = this.layers[0].layout;
+        const layout = this.layers[0]!.layout;
         const sortKey = layout.get('symbol-sort-key');
         const zOrder = layout.get('symbol-z-order');
 
@@ -862,8 +1100,9 @@ class SymbolBucket implements Bucket, SymbolSource {
 
         this.elevationType = 'none';
 
-        this.activeReplacements = [];
-        this.replacementUpdateTime = 0;
+        this.activeTileClipping = null;
+        this.activeClips = null;
+        this.clipVersion = 0;
         this.hasAnySecondaryIcon = false;
         this.hasAppearances = null;
         this.featureAppearances = null;
@@ -871,7 +1110,7 @@ class SymbolBucket implements Bucket, SymbolSource {
     }
 
     hasAnyAppearanceLayoutProperty(properties: keyof AppearanceProps | (keyof AppearanceProps)[]): boolean {
-        const layer = this.layers[0];
+        const layer = this.layers[0]!;
         const appearances = layer.getAppearances();
         if (!appearances || appearances.length === 0) {
             return false;
@@ -888,19 +1127,8 @@ class SymbolBucket implements Bucket, SymbolSource {
     }
 
     createArrays() {
-        this.text = new SymbolBuffers(
-            new ProgramConfigurationSet(this.layers, {zoom: this.zoom, lut: this.lut}, (property) => {
-                return property.startsWith('text') || property.startsWith('symbol');
-            })
-        );
-        this.icon = new SymbolBuffers(
-            new ProgramConfigurationSet(this.layers, {zoom: this.zoom, lut: this.lut}, (property) => {
-                return property.startsWith('icon') || property.startsWith('symbol');
-            })
-        );
-
-        this.text.uboBinder = new SymbolPropertyBinderUBO(this.layers[0], this.zoom, this.lut, true, '', this.maxUniformBufferBindings, this.maxUniformBlockSizeDwords);
-        this.icon.uboBinder = new SymbolPropertyBinderUBO(this.layers[0], this.zoom, this.lut, false, '', this.maxUniformBufferBindings, this.maxUniformBlockSizeDwords);
+        this.text = new SymbolBuffers(new SymbolPropertyBinderUBO(this.layers[0]!, this.zoom, this.lut, true, '', this.maxUniformBlockSizeDwords));
+        this.icon = new SymbolBuffers(new SymbolPropertyBinderUBO(this.layers[0]!, this.zoom, this.lut, false, '', this.maxUniformBlockSizeDwords));
 
         this.glyphOffsetArray = new GlyphOffsetArray();
         this.lineVertexArray = new SymbolLineVertexArray();
@@ -927,9 +1155,9 @@ class SymbolBucket implements Bucket, SymbolSource {
         evaluationFeature: EvaluationFeature,
         canonical: CanonicalTileID,
         availableImages: Array<ImageId>,
-        iconScaleFactor: number,
         layoutIconSize: number
     ): number {
+        const {iconScaleFactor} = this;
         // If appearance doesn't define icon-size, use layout value
         if (!activeAppearance.hasLayoutProperty('icon-size')) {
             return layoutIconSize * iconScaleFactor;
@@ -964,12 +1192,12 @@ class SymbolBucket implements Bucket, SymbolSource {
     // placement::SymbolSource visibility callbacks, invoked by GlobalPlacement.finishPlacementRun()
     // only when a variant's visibility changes. placementRunTimestamp anchors the new fade ramp --
     // see _setSymbolVariantVisibility.
-    hideSymbolVariant(variantId: SymbolVariantId, placementRunTimestamp: number): void {
-        this._setSymbolVariantVisibility(variantId, false, placementRunTimestamp);
+    hideSymbolVariant(variantId: SymbolVariantId, placementRunTimestamp: number, fadeDuration: number): void {
+        this._setSymbolVariantVisibility(variantId, false, placementRunTimestamp, fadeDuration);
     }
 
-    showSymbolVariant(variantId: SymbolVariantId, placementRunTimestamp: number): void {
-        this._setSymbolVariantVisibility(variantId, true, placementRunTimestamp);
+    showSymbolVariant(variantId: SymbolVariantId, placementRunTimestamp: number, fadeDuration: number): void {
+        this._setSymbolVariantVisibility(variantId, true, placementRunTimestamp, fadeDuration);
     }
 
     // Fills the (until-now-empty) fade buffers with one settled-hidden entry per vertex, matching
@@ -985,45 +1213,242 @@ class SymbolBucket implements Bucket, SymbolSource {
         if (this.hasIconData()) fillHidden(this.icon);
     }
 
-    // Sets the variant's instance to fade toward visible or hidden, recovering the instance index
-    // arithmetically from the generated id. Mirrors the geometry fed in addToPlacement:
-    // the default text placement and the icon.
-    _setSymbolVariantVisibility(variantId: SymbolVariantId, visible: boolean, now: number): void {
-        assert(this.placementIdRangeStart !== null);
-        const index = variantId.symbolId.symbolId - this.placementIdRangeStart;
+    // Sets the variant visible or hidden, recovering its index from the generated id (see
+    // generatedSymbolId), and fades its text and icon toward it. At most one variant of a symbol is
+    // visible: its variants share their placement group and priority, so placement hides the
+    // visible one before it shows another. A text or icon shared by both is then faded out and back
+    // in at the same time, and so stays fully visible.
+    _setSymbolVariantVisibility(variantId: SymbolVariantId, visible: boolean, now: number, fadeDuration: number): void {
+        assert(this._hasPlacementState() && this.symbolVariantKeys);
+        const symbolIndex = variantId.symbolId - this.bucketInstanceId * MAX_SYMBOLS_PER_BUCKET;
+        const variantIndex = this.symbolVariantStart[symbolIndex]! + variantId.variantIdx;
+        assert(variantIndex < this.symbolVariantStart[symbolIndex + 1]!);
+
+        this.variantVisible[variantIndex] = visible ? 1 : 0;
+        this.symbolVisible[symbolIndex] = visible ? 1 : 0;
+        if (visible) {
+            // Move the variant to the front of the symbol's order
+            const start = this.symbolVariantStart[symbolIndex]!;
+            const order = this.variantOrder;
+            let i = start;
+            while (order[i] !== variantId.variantIdx) i++;
+            for (; i > start; i--) order[i] = order[i - 1]!;
+            order[start] = variantId.variantIdx;
+        }
+        this._fadePart(this.text, this.text.variantPartIndex[variantIndex]!, visible, now, fadeDuration);
+        this._fadePart(this.icon, this.icon.variantPartIndex[variantIndex]!, visible, now, fadeDuration);
+    }
+
+    // Starts fading the buffer's part toward `visible`, unless it is already headed there
+    _fadePart(buffer: SymbolBuffers, part: number, visible: boolean, now: number, fadeDuration: number): void {
+        if (part >= 0 && startFade(buffer.fade, part, visible, now, fadeDuration)) {
+            buffer._writeFadeState(part);
+        }
+    }
+
+    _anyVariantVisible(symbolIndex: number): boolean {
+        for (let v = this.symbolVariantStart[symbolIndex]!; v < this.symbolVariantStart[symbolIndex + 1]!; v++) {
+            if (this.variantVisible[v] === 1) return true;
+        }
+        return false;
+    }
+
+    // Whether any variant of the symbol is visible, or its text or icon is visible or fading
+    _isSymbolLive(symbolIndex: number): boolean {
+        for (let v = this.symbolVariantStart[symbolIndex]!; v < this.symbolVariantStart[symbolIndex + 1]!; v++) {
+            if (this.variantVisible[v] === 1 || isPartLive(this.text, v) || isPartLive(this.icon, v)) return true;
+        }
+        return false;
+    }
+
+    hasActiveFade(): boolean {
+        return this.text.fade.runningCount + this.icon.fade.runningCount > 0;
+    }
+
+    // Hides the buffer's part at once
+    _hidePart(buffer: SymbolBuffers, part: number): void {
+        if (part < 0) return;
+        hideFade(buffer.fade, part);
+        buffer._writeFadeState(part);
+    }
+
+    // Marks the fades of the symbol's texts and icons that are over as settled
+    _settleFinishedFades(symbolIndex: number, now: number, fadeDuration: number): void {
+        for (let v = this.symbolVariantStart[symbolIndex]!; v < this.symbolVariantStart[symbolIndex + 1]!; v++) {
+            this._settlePart(this.text, this.text.variantPartIndex[v]!, now, fadeDuration);
+            this._settlePart(this.icon, this.icon.variantPartIndex[v]!, now, fadeDuration);
+        }
+    }
+
+    _settlePart(buffer: SymbolBuffers, part: number, now: number, fadeDuration: number): void {
+        if (part >= 0 && settleFade(buffer.fade, part, now, fadeDuration)) {
+            buffer._writeFadeState(part);
+        }
+    }
+
+    // Whether the placement state is allocated, see ensurePlacementState
+    _hasPlacementState(): boolean {
+        return this.nonOwnedSymbols.length !== 0;
+    }
+
+    // Allocates the placement state (all hidden) on first use: either the first placement run, or
+    // state carried over from a related tile before it (see TilePlacementRelationsIndex).
+    ensurePlacementState(): void {
+        if (this._hasPlacementState()) return;
+        assert(this.symbolInstances.length <= MAX_SYMBOLS_PER_BUCKET);
+        this.text.fade = createFadeTrack(this.text.partVertexStart.length);
+        this.icon.fade = createFadeTrack(this.icon.partVertexStart.length);
+        const variantCount = this.symbolVariantKeys ? this.symbolVariantKeys.length : 0;
+        this.variantVisible = new Uint8Array(variantCount);
+        this.variantOrder = new Uint8Array(variantCount);
+        if (variantCount) this._resetAllVariantOrders();
+        this.symbolVisible = new Uint8Array(this.symbolInstances.length);
+        this.nonOwnedSymbols = new Uint8Array(this.symbolInstances.length);
+        this._initPlacementOpacities();
+    }
+
+    _resetAllVariantOrders(): void {
+        for (let i = 0; i < this.symbolInstances.length; i++) {
+            resetVariantOrder(this.variantOrder, this.symbolVariantStart[i]!, this.symbolVariantStart[i + 1]!);
+        }
+    }
+
+    // Id of the instance that is the same for the symbol in every tile it's laid out in, used to match
+    // it across tiles, or undefined if it has none and has to be matched by its anchor instead.
+    stableIdFor(index: number): number | undefined {
+        if (!this.stableIds) return undefined;
+        assert(index < this.stableIds.length);
+        const id = this.stableIds[index];
+        return Number.isNaN(id) ? undefined : id;
+    }
+
+    // Whether the new placement handles the symbol. It skips the others, so they must never take
+    // placement state from another copy (see TilePlacementRelationsIndex): nothing would settle
+    // the fades they took, and the taken parts would stay on screen without a collision box.
+    isSupportedByNewPlacement(index: number): boolean {
+        const layer = this.layers[0]!;
+        if (layer.appearances && layer.appearances.length > 0) return false;
+        if (layer.layout.get('symbol-placement') !== 'point') return false;
         const instance = this.symbolInstances.get(index);
-
-        const settled = this.placementFadeRunning[index] === 0;
-        const currentOpacity = evaluateFadeOpacity(this.placementFadeRefTime[index], this.placementVariantVisible[index], settled, now, this._fadeDuration);
-        const refTime = visible ? now - currentOpacity * this._fadeDuration : now - (1 - currentOpacity) * this._fadeDuration;
-
-        this.placementVariantVisible[index] = visible;
-        this.placementFadeRefTime[index] = refTime;
-        this.placementFadeRunning[index] = 1;
-
-        this._writeFadeState(index, instance, refTime, fadeState(visible, false));
+        if (instance.hasIconTextFit || instance.numVerticalGlyphVertices > 0) return false;
+        return !(instance.numHorizontalGlyphVertices > 0 && layer.layout.get('text-variable-anchor'));
     }
 
-    // A placed symbol owns a contiguous run of vertices from its vertexStartIndex (4 per glyph
-    // quad, one fade entry per vertex); write the same (refTime, state) into all of them.
-    _writeFadeState(index: number, instance: SymbolInstance, refTime: number, state: number): void {
-        const write = (buffer: SymbolBuffers, placedIndex: number) => {
-            if (placedIndex < 0) return;
-            const placed = buffer.placedSymbolArray.get(placedIndex);
-            const vertexStart = placed.vertexStartIndex;
-            for (let i = 0; i < placed.numGlyphs * 4; i++) buffer.fadeVertexArray.emplace(vertexStart + i, refTime, state);
-            if (buffer.fadeVertexBuffer) buffer.fadeVertexBuffer.updateData(buffer.fadeVertexArray);
-        };
+    // Moves the placement state of `source`'s symbol at `sourceIndex` -- its visibility, the
+    // visibility of its variants and the fades of their texts and icons -- to this bucket's symbol at
+    // `targetIndex`, so the same symbol arriving from another tile (or a relayout) keeps its
+    // visibility and fade progress instead of fading in from hidden. Variants are matched by key, as
+    // the symbol can have different variants in different buckets; a variant with no match here is
+    // dropped. As both copies can share texts and icons between variants differently, the fade of a
+    // text or icon goes with the variant that showed it last. An icon shared by all the variants of
+    // both copies doesn't depend on the variant, so its fade moves as is, matched variants or not.
+    // The symbol's visibility moves as is too: if no variant visible here took it, this copy is
+    // visible with none of its variants until it is fed to placement next (see addToPlacement). The
+    // source copy is hidden at once, without fading out, as this copy now draws the label: fading it
+    // out would show the label twice. Does nothing if neither the symbol, nor a variant matched here,
+    // nor its shared icon is visible or fading in the source copy. Returns whether it moved any state.
+    takePlacementStateFrom(source: SymbolBucket, sourceIndex: number, targetIndex: number): boolean {
+        assert(sourceIndex < source.symbolInstances.length && targetIndex < this.symbolInstances.length);
+        const sourceKeys = source.symbolVariantKeys;
+        const targetKeys = this.symbolVariantKeys;
+        if (!sourceKeys || !targetKeys || !source._hasPlacementState()) return false;
 
-        if (this.hasTextData()) write(this.text, this.defaultPlacedTextSymbolIndex(instance, index));
-        if (this.hasIconData()) write(this.icon, instance.placedIconSymbolIndex);
-    }
+        const sourceStart = source.symbolVariantStart[sourceIndex]!;
+        const sourceEnd = source.symbolVariantStart[sourceIndex + 1]!;
+        const targetStart = this.symbolVariantStart[targetIndex]!;
+        const targetEnd = this.symbolVariantStart[targetIndex + 1]!;
 
-    _settleFinishedFade(index: number, instance: SymbolInstance, now: number): void {
-        if (this.placementFadeRunning[index] === 0) return;
-        if (now - this.placementFadeRefTime[index] < this._fadeDuration) return;
-        this.placementFadeRunning[index] = 0;
-        this._writeFadeState(index, instance, 0, fadeState(this.placementVariantVisible[index], true));
+        const sourceIcon = sharedVariantPart(source.icon, sourceStart, sourceEnd);
+        const targetIcon = sharedVariantPart(this.icon, targetStart, targetEnd);
+        const sharedIcon = sourceIcon >= 0 && targetIcon >= 0;
+
+        const count = sourceEnd - sourceStart;
+        if (variantMatchScratch.length < count) variantMatchScratch = new Int32Array(count);
+        const match = variantMatchScratch;
+
+        // The variants of both symbols are in increasing key order, so they are matched in one pass.
+        // Nothing is moved yet: if no state would be, the source copy is left alone to fade out
+        // while this one fades in.
+        let t = targetStart;
+        let live = source.symbolVisible[sourceIndex] === 1 || (sharedIcon && isTrackEntryLive(source.icon.fade, sourceIcon));
+        for (let i = 0; i < count; i++) {
+            const s = sourceStart + i;
+            const key = sourceKeys[s]!;
+            while (t < targetEnd && targetKeys[t]! < key) t++;
+            if (t === targetEnd || targetKeys[t] !== key) {
+                match[i] = -1;
+                continue;
+            }
+            match[i] = t;
+            live = live || isPartLive(source.text, s) || (!sharedIcon && isPartLive(source.icon, s));
+        }
+        if (!live) return false;
+
+        this.ensurePlacementState();
+        assert(!this._isSymbolLive(targetIndex));
+
+        this.symbolVisible[targetIndex] = source.symbolVisible[sourceIndex]!;
+        let visibleTarget = -1;
+        for (let i = 0; i < count; i++) {
+            const m = match[i]!;
+            if (m < 0) continue;
+            const s = sourceStart + i;
+            const visible = source.variantVisible[s]!;
+            this.variantVisible[m] = visible;
+            if (visible === 1) visibleTarget = m;
+        }
+
+        // Most recently shown first, so the visible variant, if any, comes first
+        const sourceOrder = source.variantOrder;
+        assert(visibleTarget < 0 || source.variantVisible[sourceStart + sourceOrder[sourceStart]!] === 1);
+        for (let i = 0; i < count; i++) {
+            const o = sourceOrder[sourceStart + i]!;
+            takePartFade(source.text, sourceStart + o, this.text, match[o]!);
+            if (!sharedIcon) takePartFade(source.icon, sourceStart + o, this.icon, match[o]!);
+        }
+        if (sharedIcon && isTrackEntryLive(source.icon.fade, sourceIcon)) {
+            moveFade(source.icon.fade, sourceIcon, this.icon.fade, targetIcon);
+            this.icon._writeFadeState(targetIcon);
+        }
+
+        // The matched variants keep their order, followed by the others in key order. Matches are
+        // in increasing order, so the unmatched ones are found by walking both in one pass.
+        let next = targetStart;
+        for (let i = 0; i < count; i++) {
+            const m = match[sourceOrder[sourceStart + i]!]!;
+            if (m >= 0) this.variantOrder[next++] = m - targetStart;
+        }
+        let i = 0;
+        for (let v = targetStart; v < targetEnd; v++) {
+            while (i < count && match[i]! < v) i++;
+            if (i === count || match[i] !== v) this.variantOrder[next++] = v - targetStart;
+        }
+        assert(next === targetEnd);
+
+        // State moves on a zoom change or a relayout, so the copies' parts of the visible variant may
+        // differ (e.g. text-field depends on zoom). A part missing from the source copy took no fade,
+        // and placement won't fade it in, as it only fades parts when the variant's visibility
+        // changes. So it takes the fade of the variant's other part:
+        // - both parts in both copies: each part keeps its own fade;
+        // - one part in the source, both here: the missing part fades along with the matched one;
+        // - one part in the source, only the other one here: the part is shown at once.
+        // Starting a zero-length fade at the other part's reference time copies its fade progress;
+        // a reference time of 0 shows the part at once.
+        if (visibleTarget >= 0) {
+            const textRefTime = visiblePartRefTime(this.text, visibleTarget);
+            const iconRefTime = visiblePartRefTime(this.icon, visibleTarget);
+            this._fadePart(this.text, this.text.variantPartIndex[visibleTarget]!, true, iconRefTime, 0);
+            this._fadePart(this.icon, this.icon.variantPartIndex[visibleTarget]!, true, textRefTime, 0);
+        }
+
+        resetVariantOrder(sourceOrder, sourceStart, sourceEnd);
+        source.symbolVisible[sourceIndex] = 0;
+        for (let s = sourceStart; s < sourceEnd; s++) {
+            source.variantVisible[s] = 0;
+            source._hidePart(source.text, source.text.variantPartIndex[s]!);
+            source._hidePart(source.icon, source.icon.variantPartIndex[s]!);
+        }
+        return true;
     }
 
     // Drops what new placement decided about this bucket's symbols, hiding all of them. Called when
@@ -1031,54 +1456,51 @@ class SymbolBucket implements Bucket, SymbolSource {
     // not seen it and its decisions have gone stale -- keeping them would let a returning tile
     // outrank the symbols that are actually on screen, since a visible symbol is placed first.
     resetPlacementVisibility(): void {
-        if (this.placementIdRangeStart === null) {
+        if (!this._hasPlacementState()) {
             // Never fed to new placement (legacy placement, or not placed yet), so there is no state to drop.
             return;
         }
 
-        this.placementVariantVisible.fill(false);
-        this.placementFadeRefTime.fill(0);
-        this.placementFadeRunning.fill(0);
+        resetFadeTrack(this.text.fade);
+        resetFadeTrack(this.icon.fade);
+        this.variantVisible.fill(0);
+        this.symbolVisible.fill(0);
+        if (this.variantOrder.length) this._resetAllVariantOrders();
 
         const hideAll = (buffer: SymbolBuffers) => {
-            for (let i = 0; i < buffer.fadeVertexArray.length; i++) buffer.fadeVertexArray.emplace(i, 0, FADE_SETTLED_HIDDEN);
-            if (buffer.fadeVertexBuffer) buffer.fadeVertexBuffer.updateData(buffer.fadeVertexArray);
+            const vertexCount = buffer.fadeVertexArray.length;
+            if (vertexCount === 0) return;
+            for (let i = 0; i < vertexCount; i++) buffer.fadeVertexArray.emplace(i, 0, FADE_SETTLED_HIDDEN);
+            buffer._minFadeStateChangeIndex = 0;
+            buffer._maxFadeStateChangeIndex = vertexCount - 1;
         };
         if (this.hasTextData()) hideAll(this.text);
         if (this.hasIconData()) hideAll(this.icon);
     }
 
-    // New placement pipeline: walks symbolInstances and registers one placement variant per symbol,
-    // streaming its icon and/or text collision box(es) into the run. Only the minimal point-symbol
-    // case is handled -- icon-text-fit, appearances and along-line placement are skipped (with a
-    // one-time warning), and symbols with neither an icon nor a text collision box are skipped
-    // silently. `textPixelRatio` (tile.tileSize / EXTENT) converts tile-space offsets to CSS pixels,
+    // New placement pipeline: walks symbolInstances and registers each of their variants as a
+    // placement variant, streaming the shared icon and the variant's own text collision box into the
+    // run. Only the minimal point-symbol case is handled -- icon-text-fit, appearances, text-variable-anchor,
+    // vertical text and along-line placement are skipped (with a one-time warning), and symbols with neither an
+    // icon nor a text collision box are skipped silently. `textPixelRatio` (tile.tileSize / EXTENT) converts tile-space offsets to CSS pixels,
     // matching the legacy collision index formula (see CollisionIndex#placeCollisionBox).
-    addToPlacement(globalPlacement: GlobalPlacement, idRangeAllocator: SymbolIdRangeAllocator, layerUid: number, posMatrix: mat4, invMatrix: mat4, mercatorCenter: [number, number], transform: Transform, textPixelRatio: number, tile: Tile, fogState: FogState | null | undefined, groupOrders: PlacementGroupOrders, styleLayerOrder: number, featureStates: FeatureStates, replacementSource: ReplacementSource | null, fadeDuration: number): void {
+    addToPlacement(globalPlacement: GlobalPlacement, posMatrix: mat4, invMatrix: mat4, mercatorCenter: [number, number], transform: Transform, textPixelRatio: number, tile: Tile, fogState: FogState | null | undefined, groupOrders: PlacementGroupOrders, styleLayerOrder: number, featureStates: FeatureStates, clipping: LayerClipping | null, fadeDuration: number): void {
         if (this.symbolInstances.length === 0) return;
 
-        this._fadeDuration = fadeDuration;
+        this.updateClipping(tile.tileID, clipping);
 
-        if (replacementSource) {
-            this.updateReplacement(tile.tileID, replacementSource);
-        }
+        if (!tile.collisionBoxArray) return;
 
-        if (!this.collisionArrays) {
-            if (!tile.collisionBoxArray) return;
-            this.deserializeCollisionBoxes(tile.collisionBoxArray);
-        }
+        assert(this.symbolVariantKeys, 'Symbol bucket is not laid out for global placement');
 
-        if (this.placementIdRangeStart === null) {
-            this.placementIdRangeStart = idRangeAllocator.allocateRange(layerUid, this.symbolInstances.length);
-            this.placementVariantVisible = new Array<boolean>(this.symbolInstances.length).fill(false);
-            this.placementFadeRefTime = new Float64Array(this.symbolInstances.length);
-            this.placementFadeRunning = new Uint8Array(this.symbolInstances.length);
-            this._initPlacementOpacities();
-        }
-        const rangeStart = this.placementIdRangeStart;
+        this.ensurePlacementState();
         const placementNow = globalPlacement.timestamp();
+        const nonOwnedSymbols = this.nonOwnedSymbols;
+        // A tile held for fading owns no area: the tiles taking over its area continue the state of
+        // the symbols they have too, and the rest fade out here, as legacy placement does
+        const holdingForFade = tile.holdingForFade();
 
-        const layer = this.layers[0];
+        const layer = this.layers[0]!;
         if (layer.appearances && layer.appearances.length > 0) {
             warnOnce('new placement: symbol appearances are not supported yet; hiding symbols');
             return;
@@ -1087,24 +1509,27 @@ class SymbolBucket implements Bucket, SymbolSource {
             warnOnce('new placement: along-line symbol placement is not supported yet; hiding symbols');
             return;
         }
-        const hasVariableTextAnchor = !!layer.layout.get('text-variable-anchor');
 
         const bucketProjection = this.getProjection();
         const globeToMercator = bucketProjection.name === 'globe' ? globeToMercatorTransition(transform.zoom) : 1;
         const isGlobeToMercatorTransition = globeToMercator < 1;
 
         const unwrappedTileID = tile.tileID.toUnwrapped();
+        const tileIdentity: TileIdentity = {overscaledZ: tile.tileID.overscaledZ, wrap: tile.tileID.wrap, canonical: tile.tileID.canonical};
         const pitched = transform.pitch > 0;
-        // Minimal first version: default collision rules (collide against, and insert into, the
-        // collision grid). Priority is built per instance below so its current visibility feeds back
-        // into placement.
+        // Icon and text parts collide against the collision grid unless their `*-allow-overlap` is set,
+        // and are inserted into it unless their `*-ignore-placement` is set.
+        // Priority is built per instance below so its current visibility feeds back into placement.
+        // Variants and appearances not yet supported.
         const placementRules = defaultPlacementRules();
+        const iconPartPlacementRules = partPlacementRules(layer.layout.get('icon-allow-overlap'), layer.layout.get('icon-ignore-placement'));
+        const textPartPlacementRules = partPlacementRules(layer.layout.get('text-allow-overlap'), layer.layout.get('text-ignore-placement'));
 
         // Size is evaluated once per run for the current zoom (mirroring the shader's per-frame size
         // interpolation); the per-feature value is read below via getSymbolInstance{Icon,Text}Size.
         const zoom = transform.zoom;
-        const iconZoomSize = evaluateSizeForZoom(this.iconSizeData, zoom);
-        const textZoomSize = evaluateSizeForZoom(this.textSizeData, zoom);
+        const iconZoomSize = this.evaluateIconSizeForZoom(zoom);
+        const textZoomSize = this.evaluateTextSizeForZoom(zoom);
 
         // `symbol-elevation-reference` only decides what a box's z offset is measured from: `sea` from
         // sea level, `ground`/`hd-road-markup` from the terrain under the anchor.
@@ -1113,7 +1538,7 @@ class SymbolBucket implements Bucket, SymbolSource {
         const symbolZOffsetProperty = layer.paint.get('symbol-z-offset');
         const elevationFromSea = layer.layout.get('symbol-elevation-reference') === 'sea';
         const needsFeatureForZOffset = !symbolZOffsetProperty.isConstant();
-        const constantSymbolZOffset: number = needsFeatureForZOffset ? 0 : symbolZOffsetProperty.evaluate(null, {});
+        const constantSymbolZOffset: number = needsFeatureForZOffset ? 0 : symbolZOffsetProperty.evaluate(null!, {});
         const terrainElevation = transform.elevation;
 
         // This layer's implicit group for symbols naming no group or an invalid one
@@ -1130,10 +1555,11 @@ class SymbolBucket implements Bucket, SymbolSource {
         const placementGroupProperty = layer.paint.get('placement-group');
         const needsFeatureForPlacementPriority = !placementPriorityProperty.isConstant();
         const needsFeatureForPlacementGroup = !placementGroupProperty.isConstant();
-        const placementPriorityFallback: number = needsFeatureForPlacementPriority ? 0 : placementPriorityProperty.evaluate(null, {});
-        const placementSubgroupOrderFallback: number = needsFeatureForPlacementGroup ? implicitGroupOrder : resolveGroupOrder(placementGroupProperty.evaluate(null, {}));
+        const placementPriorityFallback: number = needsFeatureForPlacementPriority ? 0 : placementPriorityProperty.evaluate(null!, {});
+        const placementSubgroupOrderFallback: number = needsFeatureForPlacementGroup ? implicitGroupOrder : resolveGroupOrder(placementGroupProperty.evaluate(null!, {}));
         const needsFeatureForPlacementState = needsFeatureForPlacementPriority || needsFeatureForPlacementGroup;
-        const needsFeature = needsFeatureForZOffset || needsFeatureForPlacementState;
+        const collectDebugData = globalPlacement.isCollectingDebugData();
+        const needsFeature = needsFeatureForZOffset || needsFeatureForPlacementState || collectDebugData;
 
         const latestFeatureIndex = needsFeature ? tile.latestFeatureIndex : null;
         if (latestFeatureIndex) latestFeatureIndex.loadVTLayers();
@@ -1152,7 +1578,7 @@ class SymbolBucket implements Bucket, SymbolSource {
             } else {
                 const elevationFeature = this.hdExt ? this.hdExt.elevationFeatures[instance.elevationFeatureIndex] : undefined;
                 boxElevation = elevationFromSea ? symbolZOffsetValue :
-                    symbolZOffsetValue + Elevation.getAtTileOffset(tile.tileID, new Point(box.tileAnchorX, box.tileAnchorY), terrainElevation, elevationFeature);
+                    symbolZOffsetValue + Elevation.getAtTileOffset(tile.tileID, new Point(box.tileAnchorX, box.tileAnchorY), terrainElevation, elevationFeature!);
             }
             boxElevation += instance.zOffset;
 
@@ -1185,70 +1611,53 @@ class SymbolBucket implements Bucket, SymbolSource {
             return projectAnchor(posMatrix, x, y, z, transform, bucketProjection, checkOcclusion, fogState, unwrappedTileID);
         };
 
-        // Streams a collision box into the run as a screen-aligned viewport rectangle. The box is
-        // stored anchor-relative: `box.x1/y1/x2/y2` are unscaled offsets from
+        // A collision box as a screen-aligned viewport rectangle, or null if it is degenerate. The
+        // box is stored anchor-relative: `box.x1/y1/x2/y2` are unscaled offsets from
         // `box.projectedAnchor{X,Y,Z}` in the feature's own layout units (shaping already baked the
-        // icon/text extent and *-offset/*-rotate into them). `scale` takes the offsets to the
-        // symbol's on-screen size at the current zoom. Absent, occluded and degenerate boxes
-        // contribute nothing.
-        // `getScale` is called only once `box` is known to exist: a symbol with no icon (or no text)
-        // has no valid placedIconSymbolIndex/placedSymbolArray entry to evaluate a size from.
-        const addCollisionBox = (box: SingleCollisionBox | undefined, instance: SymbolInstance, symbolZOffsetValue: number, getScale: () => number) => {
-            if (!box) return;
-            const anchor = projectCollisionBoxAnchor(box, instance, symbolZOffsetValue);
-            // Occluded, too far away to be worth a place or behind the camera
-            if (anchor.occluded || anchor.perspectiveRatio <= MIN_COLLISION_PERSPECTIVE_RATIO) return;
-            const scale = getScale();
+        // icon/text extent, *-offset/*-rotate and the variant's anchor into them). `scale` takes the
+        // offsets to the symbol's on-screen size at the current zoom.
+        const collisionBoxGeometry = (box: SingleCollisionBox, anchor: ProjectedAnchor, scale: number): Geometry | null => {
             const tileToViewport = textPixelRatio * anchor.perspectiveRatio;
             const left = (box.x1 * scale - box.padding) * tileToViewport + anchor.x;
             const top = (box.y1 * scale - box.padding) * tileToViewport + anchor.y;
             const right = (box.x2 * scale + box.padding) * tileToViewport + anchor.x;
             const bottom = (box.y2 * scale + box.padding) * tileToViewport + anchor.y;
-            if (!(left < right) || !(top < bottom)) return;
-            globalPlacement.addGeometry({kind: 'box', left, top, right, bottom});
+            if (!(left < right) || !(top < bottom)) return null;
+            return [{kind: 'box', left, top, right, bottom}];
         };
 
         for (let index = 0; index < this.symbolInstances.length; index++) {
+            if (!this.isSupportedByNewPlacement(index)) {
+                warnOnce('new placement: icon-text-fit, text-variable-anchor and vertical text-writing-mode are not supported yet; skipping symbols');
+                continue;
+            }
             const instance = this.symbolInstances.get(index);
 
-            if (instance.hasIconTextFit) {
-                warnOnce('new placement: icon-text-fit is not supported yet; skipping symbols');
-                continue;
-            }
-            const hasText = instance.numHorizontalGlyphVertices > 0 || instance.numVerticalGlyphVertices > 0;
-            if (hasVariableTextAnchor && hasText) {
-                warnOnce('new placement: text-variable-anchor is not supported yet; skipping symbols');
-                continue;
-            }
-            if (instance.numVerticalGlyphVertices > 0) {
-                warnOnce('new placement: vertical text-writing-mode is not supported yet; skipping symbols');
-                continue;
-            }
-
-            const collisionArrays = this.collisionArrays[index];
-            if (!collisionArrays.iconBox && !collisionArrays.textBox) {
+            const variantStart = this.symbolVariantStart[index]!;
+            const variantEnd = this.symbolVariantStart[index + 1]!;
+            assert(variantEnd > variantStart);
+            // A symbol has either text in each variant or a single variant without text
+            const textParts = this.text.variantPartIndex;
+            const iconParts = this.icon.variantPartIndex;
+            const hasText = textParts[variantStart]! >= 0;
+            if (!hasText && iconParts[variantStart]! < 0) {
                 // Neither icon nor text: the symbol contributes no collision geometry, so never begin a variant.
                 continue;
             }
 
-            // Hides a symbol whose anchor falls under a 3D building/landmark/clip-layer footprint,
+            // Hides a symbol whose anchor is clipped by a clip layer,
             // mirroring legacy Placement#updateBucketOpacities
             // Unlike the old algorithm, a clipped instance feeds no geometry at all, so its
             // collision-grid slot is freed for other symbols
-            let clipped = false;
-            for (const region of this.activeReplacements) {
-                if (skipClipping(region, styleLayerOrder, LayerTypeMask.Symbol, layer.scope)) continue;
-                if (region.min.x > instance.tileAnchorX || instance.tileAnchorX > region.max.x ||
-                    region.min.y > instance.tileAnchorY || instance.tileAnchorY > region.max.y) continue;
-                const p = transformPointToTile(instance.tileAnchorX, instance.tileAnchorY, tile.tileID.canonical, region.footprintTileId.canonical);
-                clipped = pointInFootprint(p, region.footprint);
-                if (clipped) break;
-            }
+            const clipped = !!this.activeTileClipping && this.activeTileClipping.isPointClipped(instance.tileAnchorX, instance.tileAnchorY);
 
-            const variantId: SymbolVariantId = {
-                symbolId: {styleLayerId: layerUid, symbolIdOrigin: SymbolIdOrigin.GENERATED, symbolId: rangeStart + index},
-                variantIdx: 0,
-            };
+            const symbolId = generatedSymbolId(this.bucketInstanceId, index);
+
+            // Every point of the map is owned by the finest rendered tile covering it: this tile may be
+            // a coarser one retained alongside finer child tiles (e.g. while zooming out), and only the
+            // owner feeds the symbols anchored there. The covered copy's state is
+            // carried over by TilePlacementRelationsIndex instead.
+            const nonOwned = nonOwnedSymbols[index] === 1;
 
             const feature = latestFeatureIndex ? latestFeatureIndex.loadFeature({
                 featureIndex: instance.featureIndex,
@@ -1257,50 +1666,98 @@ class SymbolBucket implements Bucket, SymbolSource {
                 layoutVertexArrayOffset: 0,
             }) : null;
 
-            const featureId = needsFeatureForPlacementState && feature && latestFeatureIndex ? latestFeatureIndex.getId(feature, sourceLayerName) : undefined;
+            const featureId = (needsFeatureForPlacementState || collectDebugData) && feature && latestFeatureIndex ? latestFeatureIndex.getId(feature, sourceLayerName) : undefined;
             const featureState = (featureId !== undefined && featureStates[String(featureId)]) || EMPTY_FEATURE_STATE;
             const symbolPlacementPriority = needsFeatureForPlacementPriority && feature ? placementPriorityProperty.evaluate(feature, featureState) : placementPriorityFallback;
             const placementSubgroupOrder = needsFeatureForPlacementGroup && feature ? resolveGroupOrder(placementGroupProperty.evaluate(feature, featureState)) : placementSubgroupOrderFallback;
 
-            this._settleFinishedFade(index, instance, placementNow);
+            this._settleFinishedFades(index, placementNow, fadeDuration);
 
-            // Feed the instance's current visibility so placement can detect show/hide transitions
-            // and pick the matching collision hysteresis. Placement is Fixed: along-line symbols are
-            // skipped above, so every fed symbol has a fixed position.
-            const priority: GlobalPlacementPriority = {
-                placementSubgroupOrder,
-                symbolPlacementPriority,
-                symbolVariantVisibility: this.placementVariantVisible[index] ? SymbolVariantVisibility.VARIANT_VISIBLE : SymbolVariantVisibility.SYMBOL_INVISIBLE,
-                symbolPlacementType: SymbolPlacementType.FIXED,
-                styleLayerOrder,
-                symbolDisplayOrder: 0,
-            };
-
-            // A symbol contributes its icon and/or text collision boxes as one variant.
-            globalPlacement.startSymbolVariantProcessing(variantId, priority, placementRules);
-            if (!clipped) {
-                const symbolZOffsetValue = needsFeatureForZOffset && feature ? symbolZOffsetProperty.evaluate(feature, {}) : constantSymbolZOffset;
-                addCollisionBox(collisionArrays.iconBox, instance, symbolZOffsetValue, () => this.getSymbolInstanceIconSize(iconZoomSize, zoom, instance.placedIconSymbolIndex));
-                addCollisionBox(collisionArrays.textBox, instance, symbolZOffsetValue, () => this.getSymbolInstanceTextSize(textZoomSize, instance, zoom, index));
+            // A copy continued from another tile can be visible with none of its variants, e.g. with
+            // the shared icon of a variant it lacks. Placement reports only the changes of variants,
+            // so fade out what the copy shows now: if placement shows a variant in this run, a part
+            // it shares fades back in at the same time, and so stays fully visible.
+            const symbolVisible = this.symbolVisible[index] === 1;
+            if (symbolVisible && !this._anyVariantVisible(index)) {
+                for (let v = variantStart; v < variantEnd; v++) {
+                    this._fadePart(this.text, textParts[v]!, false, placementNow, fadeDuration);
+                    this._fadePart(this.icon, iconParts[v]!, false, placementNow, fadeDuration);
+                }
+                this.symbolVisible[index] = 0;
             }
-            globalPlacement.finishVariantProcessing();
+
+            // What every variant shares: the projected anchor and the text scale. Absent, occluded and
+            // degenerate boxes contribute nothing.
+            let anchor: ProjectedAnchor | null = null;
+            let textScale = 0;
+            if (!clipped && !nonOwned && !holdingForFade) {
+                const symbolZOffsetValue = needsFeatureForZOffset && feature ? symbolZOffsetProperty.evaluate(feature, {}) : constantSymbolZOffset;
+                // All the boxes of a symbol share its anchor
+                const firstBoxIndex = hasText ? this.text.partCollisionBoxIndex[textParts[variantStart]!]! : this.icon.partCollisionBoxIndex[iconParts[variantStart]!]!;
+                readCollisionBox(tile.collisionBoxArray, firstBoxIndex, scratchVariantTextBox);
+                anchor = projectCollisionBoxAnchor(scratchVariantTextBox, instance, symbolZOffsetValue);
+                // Occluded, too far away to be worth a place or behind the camera
+                if (anchor.occluded || anchor.perspectiveRatio <= MIN_COLLISION_PERSPECTIVE_RATIO) anchor = null;
+            }
+            // A symbol with no text has no text part to evaluate a size from
+            if (anchor && hasText) textScale = this.tilePixelRatio * evaluatePartSize(this.text, this.textSizeData, textZoomSize, textParts[variantStart]!) / ONE_EM;
+
+            // The icon geometry of the last variant, reused by the next one when they share the icon
+            let iconPart = -1;
+            let iconGeometry: Geometry | null = null;
+            for (let v = variantStart; v < variantEnd; v++) {
+                const textPart = textParts[v]!;
+                assert((textPart >= 0) === hasText);
+                const variantId: SymbolVariantId = {symbolId, variantIdx: v - variantStart};
+
+                if (iconParts[v] !== iconPart) {
+                    iconPart = iconParts[v]!;
+                    iconGeometry = null;
+                    if (anchor && iconPart >= 0) {
+                        readCollisionBox(tile.collisionBoxArray, this.icon.partCollisionBoxIndex[iconPart]!, scratchIconBox);
+                        iconGeometry = collisionBoxGeometry(scratchIconBox, anchor, this.tilePixelRatio * evaluatePartSize(this.icon, this.iconSizeData, iconZoomSize, iconPart));
+                    }
+                }
+
+                // Feed the variant's current visibility so placement can detect show/hide transitions
+                // and pick the matching collision hysteresis; a variant of a visible symbol outranks the
+                // variants of hidden ones. Placement is Fixed: along-line symbols are skipped above, so
+                // every fed symbol has a fixed position.
+                let symbolVariantVisibility: SymbolVariantVisibilityValue = SymbolVariantVisibility.SYMBOL_INVISIBLE;
+                if (this.variantVisible[v] === 1) symbolVariantVisibility = SymbolVariantVisibility.VARIANT_VISIBLE;
+                else if (symbolVisible) symbolVariantVisibility = SymbolVariantVisibility.SYMBOL_VISIBLE_VARIANT_INVISIBLE;
+                const priority: GlobalPlacementPriority = {
+                    placementSubgroupOrder,
+                    symbolPlacementPriority,
+                    symbolVariantVisibility,
+                    symbolPlacementType: SymbolPlacementType.FIXED,
+                    styleLayerOrder,
+                    symbolDisplayOrder: 0,
+                };
+
+                // A variant contributes the icon and its text collision box. Each box is one part: they
+                // are placed as a whole, but each of them brings its own rules.
+                globalPlacement.startSymbolVariantProcessing(variantId, priority, placementRules, tileIdentity, featureId);
+                if (iconGeometry) globalPlacement.addSymbolVariantPart(iconGeometry, iconPartPlacementRules);
+                if (anchor && hasText) {
+                    readCollisionBox(tile.collisionBoxArray, this.text.partCollisionBoxIndex[textPart]!, scratchVariantTextBox);
+                    const textGeometry = collisionBoxGeometry(scratchVariantTextBox, anchor, textScale);
+                    if (textGeometry) globalPlacement.addSymbolVariantPart(textGeometry, textPartPlacementRules);
+                }
+                globalPlacement.finishVariantProcessing(fadeDuration);
+            }
         }
     }
 
-    updateReplacement(coord: OverscaledTileID, source: ReplacementSource): boolean {
-        // Replacement has to be re-checked if the source has been updated since last time
-        if (source.updateTime === this.replacementUpdateTime) {
-            return false;
-        }
-        this.replacementUpdateTime = source.updateTime;
+    updateClipping(coord: OverscaledTileID, clipping: LayerClipping | null) {
+        const clips = clipping ? clipping.clips : null;
+        const version = clipping ? clipping.clipIndex.getVersion(clips) : 0;
+        // Clipping only has to be re-prepared when the clips, their polygons or their coverage changed
+        if (clips === this.activeClips && version === this.clipVersion) return;
 
-        // Check if replacements have changed
-        const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped(), true);
-        if (regionsEquals(this.activeReplacements, newReplacements)) {
-            return false;
-        }
-        this.activeReplacements = newReplacements;
-        return true;
+        this.activeClips = clips;
+        this.clipVersion = version;
+        this.activeTileClipping = clipping ? clipping.clipIndex.getTileClipping(clips, coord.toUnwrapped()) : null;
     }
 
     getResolvedImageFromTokens(tokens: string) {
@@ -1314,7 +1771,7 @@ class SymbolBucket implements Bucket, SymbolSource {
     }
 
     populate(features: Array<IndexedFeature>, options: PopulateParameters, canonical: CanonicalTileID, tileTransform: TileTransform) {
-        const layer = this.layers[0];
+        const layer = this.layers[0]!;
         const layout = layer.layout;
         const isGlobe = this.projection.name === 'globe';
 
@@ -1322,9 +1779,9 @@ class SymbolBucket implements Bucket, SymbolSource {
         const textField = layout.get('text-field');
         const iconImage = layout.get('icon-image');
         const [iconSizeScaleRangeMin, iconSizeScaleRangeMax] = layout.get('icon-size-scale-range');
-        const iconScaleFactor = clamp(options.scaleFactor || 1, iconSizeScaleRangeMin, iconSizeScaleRangeMax);
+        this.iconScaleFactor = clamp(options.scaleFactor ?? 1, iconSizeScaleRangeMin, iconSizeScaleRangeMax);
         const [textSizeScaleRangeMin, textSizeScaleRangeMax] = layout.get('text-size-scale-range');
-        const textScaleFactor = clamp(options.scaleFactor || 1, textSizeScaleRangeMin, textSizeScaleRangeMax);
+        this.textScaleFactor = clamp(options.scaleFactor ?? 1, textSizeScaleRangeMin, textSizeScaleRangeMax);
         const hasText =
 
             (textField.value.kind !== 'constant' ||
@@ -1341,6 +1798,7 @@ class SymbolBucket implements Bucket, SymbolSource {
 
         const hasIcon = iconImage.value.kind !== 'constant' || !!iconImage.value.value || Object.keys(iconImage.parameters).length > 0;
         const hasAppearanceIcons = this.hasAnyAppearanceLayoutProperty('icon-image');
+        const hasAppearances = this.layers[0]!.getAppearances().length > 0;
 
         const symbolSortKey = layout.get('symbol-sort-key');
 
@@ -1358,7 +1816,7 @@ class SymbolBucket implements Bucket, SymbolSource {
         const addImageVariantToIcons = (variant: ImageVariant) => {
             const variantId = variant.id.toString();
             if (icons.has(variantId)) {
-                icons.get(variantId).push(variant);
+                icons.get(variantId)!.push(variant);
             } else {
                 icons.set(variantId, [variant]);
             }
@@ -1390,7 +1848,7 @@ class SymbolBucket implements Bucket, SymbolSource {
                 };
 
                 for (let i = 0; i < geom.length; i++) {
-                    geom[i] = resamplePred(geom[i], predicate);
+                    geom[i] = resamplePred(geom[i]!, predicate);
                 }
             }
 
@@ -1401,16 +1859,10 @@ class SymbolBucket implements Bucket, SymbolSource {
                 // conversion here.
                 const resolvedTokens = layer.getValueAndResolveTokens('text-field', evaluationFeature, canonical, availableImages);
                 const formattedText = Formatted.factory(resolvedTokens);
-                if (containsRTLText(formattedText)) {
-                    this.hasRTLText = true;
-                }
-                if (
-                    !this.hasRTLText || // non-rtl text so can proceed safely
-                    getRTLTextPluginStatus() === 'unavailable' || // We don't intend to lazy-load the rtl text plugin, so proceed with incorrect shaping
-                    (this.hasRTLText && globalRTLTextPlugin.isParsed()) // Use the rtlText plugin to shape text
-                ) {
-                    text = transformText(formattedText, layer, evaluationFeature);
-                }
+                // RTL text is skipped until the worker loads RTL support and populates the bucket again
+                const isRTL = containsRTLText(formattedText);
+                if (isRTL) this.hasRTLText = true;
+                if (!isRTL || rtl) text = transformText(formattedText, layer, evaluationFeature);
             }
 
             let icon: ResolvedImage | null | undefined;
@@ -1422,7 +1874,7 @@ class SymbolBucket implements Bucket, SymbolSource {
                 icon = this.getResolvedImageFromTokens(resolvedTokens);
             }
 
-            const symbolLayer = this.layers[0];
+            const symbolLayer = this.layers[0]!;
             let usesAppearanceIconAsFallback = false;
             if (!icon && hasAppearanceIcons) {
                 const appearances = symbolLayer.getAppearances();
@@ -1460,9 +1912,9 @@ class SymbolBucket implements Bucket, SymbolSource {
             };
             this.features.push(symbolFeature);
 
-            // Store minimal data needed for appearance evaluation
-            // Use the promoted ID from IndexedFeature (resolved in worker thread) instead of raw feature.id
-            this.featureAppearanceData.set(index, {
+            // Store minimal data needed for appearance evaluation (setting appearances re-lays out the tile, so
+            // layers without them never need it). Use the promoted ID from IndexedFeature instead of raw feature.id
+            if (hasAppearances) this.featureAppearanceData.set(index, {
                 id, // This is already the promoted ID from IndexedFeature
                 properties: feature.properties,
                 usesAppearanceIconAsPlaceholder: usesAppearanceIconAsFallback,
@@ -1473,9 +1925,8 @@ class SymbolBucket implements Bucket, SymbolSource {
             });
 
             if (icon) {
-                const unevaluatedLayoutValues = symbolLayer._unevaluatedLayout._values;
-                const {iconPrimary, iconSecondary} = getScaledImageVariant(icon, this.iconSizeData, unevaluatedLayoutValues['icon-size'], canonical, this.zoom, symbolFeature, this.pixelRatio, iconScaleFactor, this.worldview, availableImages);
-                addImageVariantToIcons(iconPrimary);
+                const {iconPrimary, iconSecondary} = getScaledImageVariant(icon, this.iconSizeData, symbolLayer.getLayoutPropertyValue('icon-size')!, canonical, this.zoom, symbolFeature, this.pixelRatio, this.iconScaleFactor, this.worldview, availableImages);
+                addImageVariantToIcons(iconPrimary!);
 
                 if (iconSecondary) {
                     this.hasAnySecondaryIcon = true;
@@ -1488,7 +1939,7 @@ class SymbolBucket implements Bucket, SymbolSource {
                 appearances.forEach(a => {
                     const iconImage = a.getLayoutProperty('icon-image');
                     if (!iconImage) return;
-                    const {iconPrimary, iconSecondary} = this.getCombinedIconVariants(a, symbolLayer, evaluationFeature, canonical, availableImages, symbolFeature, iconScaleFactor);
+                    const {iconPrimary, iconSecondary} = this.getCombinedIconVariants(a, symbolLayer, evaluationFeature, canonical, availableImages, symbolFeature);
                     if (!iconPrimary) return;
                     addImageVariantToIcons(iconPrimary);
                     if (iconSecondary) {
@@ -1509,7 +1960,7 @@ class SymbolBucket implements Bucket, SymbolSource {
                         const sectionStack: Record<number, boolean> = stacks[sectionFont] = stacks[sectionFont] || {};
                         this.calculateGlyphDependencies(section.text, sectionStack, textAlongLine, this.allowVerticalPlacement, doesAllowVerticalWritingMode);
                     } else {
-                        const imagePrimary = section.image.getPrimary().scaleSelf(this.pixelRatio * textScaleFactor);
+                        const imagePrimary = section.image.getPrimary().scaleSelf(this.pixelRatio * this.textScaleFactor);
                         const imagePrimaryId = imagePrimary.id.toString();
                         const primaryIcons = icons.get(imagePrimaryId) || [];
                         primaryIcons.push(imagePrimary);
@@ -1548,15 +1999,15 @@ class SymbolBucket implements Bucket, SymbolSource {
         if (this.sortFeaturesByKey) {
             this.features.sort((a, b) => {
                 // a.sortKey is always a number when sortFeaturesByKey is true
-                return (a.sortKey) - (b.sortKey);
+                return (a.sortKey)! - (b.sortKey)!;
             });
         }
     }
 
     getCombinedIconVariants(appearance: SymbolAppearance, layer: SymbolStyleLayer, evaluationFeature: EvaluationFeature, canonical: CanonicalTileID, availableImages: ImageId[],
-        symbolFeature: SymbolFeature, iconScaleFactor: number
+        symbolFeature: SymbolFeature
     ): {iconPrimary: ImageVariant | undefined; iconSecondary: ImageVariant | undefined} {
-        let icon: ResolvedImage;
+        let icon: ResolvedImage | null;
         if (appearance.hasLayoutProperty('icon-image')) {
             const resolvedTokens = layer.getAppearanceValueAndResolveTokens(appearance, 'icon-image', evaluationFeature, canonical, availableImages);
             icon = this.getResolvedImageFromTokens(resolvedTokens as string);
@@ -1568,19 +2019,13 @@ class SymbolBucket implements Bucket, SymbolSource {
         if (icon) {
             const unevaluatedIconSize = (appearance.hasLayoutProperty('icon-size') ?
                 appearance.getUnevaluatedLayoutProperty('icon-size') :
-                layer._unevaluatedLayout._values['icon-size']) as PropertyValue<number, PossiblyEvaluatedPropertyValue<number>>;
+                layer.getLayoutPropertyValue('icon-size')) as PropertyValue<number, PossiblyEvaluatedPropertyValue<number>>;
             const iconSizeData = getSizeData(this.zoom, unevaluatedIconSize, this.worldview, availableImages);
-            const {iconPrimary, iconSecondary} = getScaledImageVariant(icon, iconSizeData, unevaluatedIconSize, canonical, this.zoom, symbolFeature, this.pixelRatio, iconScaleFactor, this.worldview, availableImages);
+            const {iconPrimary, iconSecondary} = getScaledImageVariant(icon, iconSizeData, unevaluatedIconSize, canonical, this.zoom, symbolFeature, this.pixelRatio, this.iconScaleFactor, this.worldview, availableImages);
             return {iconPrimary, iconSecondary};
         }
 
         return {iconPrimary: undefined, iconSecondary: undefined};
-    }
-
-    getCombinedIconPrimary(appearance: SymbolAppearance, layer: SymbolStyleLayer, evaluationFeature: EvaluationFeature, canonical: CanonicalTileID, availableImages: ImageId[],
-        symbolFeature: SymbolFeature, iconScaleFactor: number
-    ): ImageVariant | undefined {
-        return this.getCombinedIconVariants(appearance, layer, evaluationFeature, canonical, availableImages, symbolFeature, iconScaleFactor).iconPrimary;
     }
 
     private updateSymbolInstanceIconVertices(
@@ -1591,7 +2036,8 @@ class SymbolBucket implements Bucket, SymbolSource {
         vertexOffset: number,
         ctx: AppearanceIconUpdateContext,
     ): {vertexOffsetDelta: number; hasChanges: boolean} {
-        const {canonical, availableImages, globalProperties, layer, iconScaleFactor, featureState, layoutIconOffset, layoutIconSize, layoutIconRotate} = ctx;
+        const {iconScaleFactor} = this;
+        const {canonical, availableImages, globalProperties, layer, featureState, layoutIconOffset, layoutIconSize, layoutIconRotate, iconRotatesInTileSpace} = ctx;
         if (symbolInstance.placedIconSymbolIndex < 0) {
             return {vertexOffsetDelta: 0, hasChanges: false};
         }
@@ -1611,10 +2057,10 @@ class SymbolBucket implements Bucket, SymbolSource {
                 geometry: [],
                 properties: featureData.properties as Record<string, string | number | boolean>,
                 type: 'Point',
-                id: featureData.id
+                id: featureData.id!
             };
 
-            const {iconPrimary, iconSecondary} = this.getCombinedIconVariants(activeAppearance, layer, evaluationFeature, canonical, availableImages, minimalFeature, iconScaleFactor);
+            const {iconPrimary, iconSecondary} = this.getCombinedIconVariants(activeAppearance, layer, evaluationFeature, canonical, availableImages, minimalFeature);
             if (!iconPrimary) return {vertexOffsetDelta: 0, hasChanges: false};
 
             const primaryImageSerialized = iconPrimary.toString();
@@ -1622,7 +2068,10 @@ class SymbolBucket implements Bucket, SymbolSource {
 
             if (position) {
                 // Get values from appearance and fallback to layout ones
-                const {appearanceIconOffset: iconOffset, appearanceIconRotate: iconRotate} = getAppearanceIconValues(activeAppearance, layer, evaluationFeature as SymbolFeature, canonical, layoutIconOffset, layoutIconRotate, layoutIconSize, iconScaleFactor);
+                const {appearanceIconOffset: iconOffset, appearanceIconRotate} = getAppearanceIconValues(activeAppearance, layer, evaluationFeature as SymbolFeature, canonical, layoutIconOffset, layoutIconRotate, layoutIconSize, iconScaleFactor);
+                // Same north offset as the layout rotation in `addSymbol`.
+                const iconRotate = appearanceIconRotate + (iconRotatesInTileSpace ?
+                    getNorthOffset(this.getTileTransform(canonical), symbolInstance.tileAnchorX, symbolInstance.tileAnchorY) : 0);
                 const iconAnchor = layer.layout.get('icon-anchor').evaluate(evaluationFeature, featureState, canonical);
 
                 // Resolve secondary position for cross-fade support
@@ -1643,17 +2092,16 @@ class SymbolBucket implements Bucket, SymbolSource {
                 // Get appearance-specific icon-size and calculate combined scale factor
                 const effectiveIconSize = this.calculateEffectiveAppearanceIconSize(
                     activeAppearance,
-                    globalProperties.zoom,
+                    globalProperties!.zoom,
                     evaluationFeature,
                     canonical,
                     availableImages,
-                    iconScaleFactor,
                     layoutIconSize
                 );
                 const newSizeX = 0; // Unused in appearances
                 const newSizeY = (Math.min(MAX_PACKED_SIZE, Math.round(effectiveIconSize * SIZE_PACK_FACTOR)) << 1) + 1; // pack isAppearance flag in lowest bit
                 // Generate new icon quads with updated texture coordinates and size
-                const iconQuads = getIconQuads(shapedIcon, iconRotate, isSDFIcon, iconTextFit !== 'none', iconScaleFactor);
+                const iconQuads = getIconQuads(shapedIcon, iconRotate, isSDFIcon, iconTextFit !== 'none');
 
                 const hasTransitioning = this.icon.iconTransitioningVertexArray.length > 0;
 
@@ -1673,13 +2121,13 @@ class SymbolBucket implements Bucket, SymbolSource {
                 let currentVertexOffset = vertexOffset;
                 const transitioningUint16 = hasTransitioning ? this.icon.iconTransitioningVertexArray.uint16 : null;
                 for (let j = 0; j < quadsToUpdate; ++j) {
-                    const quad = iconQuads[j];
+                    const quad = iconQuads[j]!;
 
                     // Since icon-anchor is not supported in appearances we use the first layout quad one
                     // Note that layout quads might not exist, in that case we use the symbolInstance
                     // tileAnchor.
-                    const anchorX = featureData.layoutBasedIconVertexData[0] || symbolInstance.tileAnchorX;
-                    const anchorY = featureData.layoutBasedIconVertexData[1] || symbolInstance.tileAnchorY;
+                    const anchorX = featureData.layoutBasedIconVertexData![0] || symbolInstance.tileAnchorX;
+                    const anchorY = featureData.layoutBasedIconVertexData![1] || symbolInstance.tileAnchorY;
                     const pixelOffsetTLX = quad.pixelOffsetTL.x * 16;
                     const pixelOffsetTLY = quad.pixelOffsetTL.y * 16;
                     const pixelOffsetBRX = quad.pixelOffsetBR.x * 16;
@@ -1729,12 +2177,12 @@ class SymbolBucket implements Bucket, SymbolSource {
             return {vertexOffsetDelta: symbolInstance.numIconVertices, hasChanges: true};
         } else if (featureData.isUsingAppearanceIconVertexData) {
             // No active appearance but vertex buffer still holds appearance data — restore original layout vertices.
-            this.icon.restoreSymbolVertexData(vertexOffset, featureData.layoutBasedIconVertexData);
+            this.icon.restoreSymbolVertexData(vertexOffset, featureData.layoutBasedIconVertexData!);
             if (featureData.layoutBasedIconTransitioningVertexData) {
                 this.icon.restoreIconTransitioningVertexData(vertexOffset, featureData.layoutBasedIconTransitioningVertexData);
             }
             featureData.isUsingAppearanceIconVertexData = false;
-            return {vertexOffsetDelta: featureData.layoutBasedIconVertexData.length / SYMBOL_VERTEX_STRIDE, hasChanges: true};
+            return {vertexOffsetDelta: featureData.layoutBasedIconVertexData!.length / SYMBOL_VERTEX_STRIDE, hasChanges: true};
         }
         return {vertexOffsetDelta: symbolInstance.numIconVertices, hasChanges: false};
     }
@@ -1747,7 +2195,8 @@ class SymbolBucket implements Bucket, SymbolSource {
         vertexOffset: number,
         ctx: AppearanceTextUpdateContext,
     ): {vertexOffsetDelta: number; hasChanges: boolean} {
-        const {canonical, layer, textScaleFactor, imageMap, featureState, layoutTextOffset, layoutTextSize, layoutTextRotate, layoutMinZoomSize, layoutMaxZoomSize, layoutTextSizeMinZoom, layoutTextSizeMaxZoom, availableImages} = ctx;
+        const {textScaleFactor} = this;
+        const {canonical, layer, imageMap, layoutTextOffset, layoutTextSize, layoutTextRotate, textRotatesInTileSpace} = ctx;
         const hasHorizontalText = symbolInstance.numHorizontalGlyphVertices > 0;
         const hasVerticalText = symbolInstance.numVerticalGlyphVertices > 0;
         const hasText = hasHorizontalText || hasVerticalText;
@@ -1763,19 +2212,13 @@ class SymbolBucket implements Bucket, SymbolSource {
         const activeAppearance = activeAppearanceIndex >= 0 ? layer.appearances[activeAppearanceIndex] : null;
         if (activeAppearance && featureData.textShaping) {
             // Get appearance-based text properties and fallback to layout ones
-            const {appearanceTextOffset: textOffset, appearanceTextRotate: textRotate, appearanceTextSize: textSizeValue} = getAppearanceTextValues(activeAppearance, layer, evaluationFeature as SymbolFeature, canonical, layoutTextOffset, layoutTextRotate, layoutTextSize);
+            const {appearanceTextOffset: textOffset, appearanceTextRotate, appearanceTextSize: textSizeValue} = getAppearanceTextValues(activeAppearance, layer, evaluationFeature as SymbolFeature, canonical, layoutTextOffset, layoutTextRotate, layoutTextSize);
+            // Same north offset as the layout rotation in `addSymbol`.
+            const textRotate = appearanceTextRotate + (textRotatesInTileSpace ?
+                getNorthOffset(this.getTileTransform(canonical), symbolInstance.tileAnchorX, symbolInstance.tileAnchorY) : 0);
 
             // Recompute fontScale with appearance data so it will be correctly used during icon update later
-            featureData.fontScale = computeFontScale(textSizeValue, featureData.textScaleFactor);
-            const unevaluatedTextSize = activeAppearance.getUnevaluatedLayoutProperty('text-size') as PropertyValue<number, PossiblyEvaluatedPropertyValue<number>>;
-            let textSizeData = this.textSizeData;
-            let minZoom = layoutTextSizeMinZoom;
-            let maxZoom = layoutTextSizeMaxZoom;
-            if (activeAppearance.hasLayoutProperty('text-size')) {
-                textSizeData = getSizeData(this.zoom, unevaluatedTextSize, this.worldview, availableImages);
-                minZoom = this.textSizeData.kind === 'composite' ? this.textSizeData.minZoom : 0;
-                maxZoom = this.textSizeData.kind === 'composite' ? this.textSizeData.maxZoom : 0;
-            }
+            featureData.fontScale = computeFontScale(textSizeValue, featureData.textScaleFactor!);
 
             // Update the shaped text offset
             // When the text is not on lines, top/bottom/left/right are basically
@@ -1807,13 +2250,8 @@ class SymbolBucket implements Bucket, SymbolSource {
                 textRotate
             );
 
-            // Calculate size vertex data with appearance text-size
-            const minZoomSize = textSizeValue && textSizeData.kind === 'composite' ? unevaluatedTextSize.possiblyEvaluate(new EvaluationParameters(minZoom, {}), canonical).evaluate(evaluationFeature, featureState, canonical) : layoutMinZoomSize;
-            const maxZoomSize = textSizeValue && textSizeData.kind === 'composite' ? unevaluatedTextSize.possiblyEvaluate(new EvaluationParameters(maxZoom, {}), canonical).evaluate(evaluationFeature, featureState, canonical) : layoutMaxZoomSize;
-            const textSizeDataKind = packSizeForVertex(activeAppearance.name, textSizeData, textSizeValue, textScaleFactor, minZoomSize, maxZoomSize);
-            const textSizeY = Array.isArray(textSizeDataKind) ? textSizeDataKind[1] : textSizeValue;
             const symbolSizeX = 0; // Not used in appearances
-            const symbolSizeY = (Math.min(MAX_PACKED_SIZE, Math.round(textSizeY * SIZE_PACK_FACTOR)) << 1) + 1; // Appearance flag
+            const symbolSizeY = (Math.min(MAX_PACKED_SIZE, Math.round(textSizeValue * textScaleFactor * SIZE_PACK_FACTOR)) << 1) + 1; // Appearance flag
 
             // Store the layout-based vertex data to restore it later if it's the first time we use an appearance for this feature
             if (!featureData.isUsingAppearanceTextVertexData) {
@@ -1823,7 +2261,7 @@ class SymbolBucket implements Bucket, SymbolSource {
 
             // Update vertex data for text quads
             for (let j = 0; j < textQuads.length && j < (symbolInstance.numHorizontalGlyphVertices + symbolInstance.numVerticalGlyphVertices) / 4; ++j) {
-                const quad = textQuads[j];
+                const quad = textQuads[j]!;
                 const y = quad.glyphOffset[1];
 
                 const anchorX = symbolInstance.tileAnchorX;
@@ -1840,36 +2278,21 @@ class SymbolBucket implements Bucket, SymbolSource {
             return {vertexOffsetDelta: symbolInstance.numHorizontalGlyphVertices + symbolInstance.numVerticalGlyphVertices, hasChanges: true};
         } else if (featureData.isUsingAppearanceTextVertexData) {
             // No active appearance but vertex buffer still holds appearance data — restore original layout vertices.
-            this.text.restoreSymbolVertexData(vertexOffset, featureData.layoutBasedTextVertexData);
+            this.text.restoreSymbolVertexData(vertexOffset, featureData.layoutBasedTextVertexData!);
             featureData.isUsingAppearanceTextVertexData = false;
-            return {vertexOffsetDelta: featureData.layoutBasedTextVertexData.length / SYMBOL_VERTEX_STRIDE, hasChanges: true};
+            return {vertexOffsetDelta: featureData.layoutBasedTextVertexData!.length / SYMBOL_VERTEX_STRIDE, hasChanges: true};
         } else {
             return {vertexOffsetDelta: symbolInstance.numHorizontalGlyphVertices + symbolInstance.numVerticalGlyphVertices, hasChanges: false};
         }
     }
 
-    updateExpressions(layers: ReadonlyArray<TypedStyleLayer>) {
-        if (this.text) this.text.programConfigurations.updateExpressions(layers);
-        if (this.icon) this.icon.programConfigurations.updateExpressions(layers);
-    }
-
     update(states: FeatureStates, vtLayer: VectorTileLayer, availableImages: ImageId[], imagePositions: SpritePositions, layers: ReadonlyArray<TypedStyleLayer>, isBrightnessChanged: boolean, brightness?: number | null, canonical?: CanonicalTileID) {
-        // Traditional attribute-based updates, skipped when UBO is active
-        if (!this.text.uboBinder) {
-            this.text.programConfigurations.updatePaintArrays(states, vtLayer, layers, availableImages, imagePositions, isBrightnessChanged, brightness, this.worldview);
-        }
-        if (!this.icon.uboBinder) {
-            this.icon.programConfigurations.updatePaintArrays(states, vtLayer, layers, availableImages, imagePositions, isBrightnessChanged, brightness, this.worldview);
-        }
-
-        // UBO-based updates
         if (canonical) {
-            // Update all features when brightness or other dynamic expressions change.
-            // Skip when all data-driven properties are light-constant: brightness doesn't affect
-            // stored UBO values in that case (constant uniforms handle the rendering adjustment).
+            // Update all features when brightness changes and a property stored per feature depends on it.
+            // Brightness changes of constant uniforms are applied at draw time.
             if (isBrightnessChanged) {
                 for (const binder of [this.text.uboBinder, this.icon.uboBinder]) {
-                    if (binder && !binder.isLightConstant) {
+                    if (binder.hasLightDependentBlocks(layers[0] as SymbolStyleLayer)) {
                         binder.updateDynamicExpressions(layers[0] as SymbolStyleLayer, vtLayer, canonical, availableImages, states, brightness);
                     }
                 }
@@ -1880,7 +2303,7 @@ class SymbolBucket implements Bucket, SymbolSource {
                 // updateFeaturePaintForAppearance below, so updateFeatures would only
                 // re-evaluate values that are about to be overwritten with the same data.
                 const symbolLayer = layers[0] as SymbolStyleLayer;
-                const binders = [this.text.uboBinder, this.icon.uboBinder].filter(b => b && b.hasStateDependentPaint(symbolLayer));
+                const binders = [this.text.uboBinder, this.icon.uboBinder].filter(b => b.hasStateDependentPaint(symbolLayer));
 
                 if (binders.length > 0) {
                     const featureIds = new Set<string | number>(Object.keys(states).map(id => {
@@ -1901,91 +2324,59 @@ class SymbolBucket implements Bucket, SymbolSource {
     }
 
     updateZOffset() {
-        // z offset is expected to change less frequently than the placement opacity and, if values are the same,
-        // avoid uploading arrays to buffers.
-        const addZOffsetTextVertex = (array: ZOffsetVertexArray, numVertices: number, value: number) => {
-            currentTextZOffsetVertex += numVertices;
-            if (currentTextZOffsetVertex > array.length) {
-                array.resize(currentTextZOffsetVertex);
-            }
-            for (let i = -numVertices; i < 0; i++) {
-                array.emplace(i + currentTextZOffsetVertex, value);
-            }
-        };
-        const addZOffsetIconVertex = (array: ZOffsetVertexArray, numVertices: number, value: number) => {
-            currentIconZOffsetVertex += numVertices;
-            if (currentIconZOffsetVertex > array.length) {
-                array.resize(currentIconZOffsetVertex);
-            }
-            for (let i = -numVertices; i < 0; i++) {
-                array.emplace(i + currentIconZOffsetVertex, value);
-            }
-        };
-
-        const updateZOffset = this.zOffsetBuffersNeedUpload;
-        if (!updateZOffset) return;
+        // z offset changes less often than placement opacity, so only rebuild and upload when flagged
+        if (!this.zOffsetBuffersNeedUpload) return;
         this.zOffsetBuffersNeedUpload = false;
-        let currentTextZOffsetVertex = 0;
-        let currentIconZOffsetVertex = 0;
+        // once uploaded, rebuild into scratch arrays shared by all buckets instead of keeping a copy per bucket
+        const textArray = this.text.zOffsetVertexBuffer ? textZOffsetScratch : this.text.zOffsetVertexArray;
+        const iconArray = this.icon.zOffsetVertexBuffer ? iconZOffsetScratch : this.icon.zOffsetVertexArray;
+        textArray.clear();
+        iconArray.clear();
         for (let s = 0; s < this.symbolInstances.length; s++) {
             const symbolInstance = this.symbolInstances.get(s);
-            const {
-                numHorizontalGlyphVertices,
-                numVerticalGlyphVertices,
-                numIconVertices
-            } = symbolInstance;
             const zOffset = symbolInstance.zOffset;
-            const hasText = numHorizontalGlyphVertices > 0 || numVerticalGlyphVertices > 0;
-            const hasIcon = numIconVertices > 0;
-            if (hasText) {
-                addZOffsetTextVertex(this.text.zOffsetVertexArray, numHorizontalGlyphVertices, zOffset);
-                addZOffsetTextVertex(this.text.zOffsetVertexArray, numVerticalGlyphVertices, zOffset);
-            }
-            if (hasIcon) {
-                const {placedIconSymbolIndex, verticalPlacedIconSymbolIndex} = symbolInstance;
-                if (placedIconSymbolIndex >= 0) {
-                    addZOffsetIconVertex(this.icon.zOffsetVertexArray, numIconVertices, zOffset);
+            appendZOffset(textArray, symbolInstance.numHorizontalGlyphVertices, zOffset);
+            appendZOffset(textArray, symbolInstance.numVerticalGlyphVertices, zOffset);
+            if (symbolInstance.numIconVertices > 0) {
+                if (symbolInstance.placedIconSymbolIndex >= 0) {
+                    appendZOffset(iconArray, symbolInstance.numIconVertices, zOffset);
                 }
-
-                if (verticalPlacedIconSymbolIndex >= 0) {
-                    addZOffsetIconVertex(this.icon.zOffsetVertexArray, symbolInstance.numVerticalIconVertices, zOffset);
+                if (symbolInstance.verticalPlacedIconSymbolIndex >= 0) {
+                    appendZOffset(iconArray, symbolInstance.numVerticalIconVertices, zOffset);
                 }
             }
         }
 
         if (this.text.zOffsetVertexBuffer) {
-            this.text.zOffsetVertexBuffer.updateData(this.text.zOffsetVertexArray);
+            this.text.zOffsetVertexBuffer.updateData(textArray);
             assert(this.text.zOffsetVertexBuffer.length === this.text.layoutVertexArray.length);
         }
         if (this.icon.zOffsetVertexBuffer) {
-            this.icon.zOffsetVertexBuffer.updateData(this.icon.zOffsetVertexArray);
+            this.icon.zOffsetVertexBuffer.updateData(iconArray);
             assert(this.icon.zOffsetVertexBuffer.length === this.icon.layoutVertexArray.length);
         }
-
     }
 
     isEmpty(): boolean {
-        // When the bucket encounters only rtl-text but the plugin isn't loaded, no symbol instances will be created.
-        // In order for the bucket to be serialized, and not discarded as an empty bucket both checks are necessary.
-        return this.symbolInstances.length === 0 && !this.hasRTLText;
+        return this.symbolInstances.length === 0;
     }
 
     uploadPending(): boolean {
-        return !this.uploaded || this.text.programConfigurations.needsUpload || this.icon.programConfigurations.needsUpload;
+        return !this.uploaded || this.text.fadeUploadPending() || this.icon.fadeUploadPending();
     }
 
-    upload(context: Context, canonical?: CanonicalTileID, featureState?: FeatureStates, availableImages?: Array<ImageId>, globalProperties?: GlobalProperties) {
+    upload(context: Context) {
         if (!this.uploaded && this.hasDebugData()) {
             this.textCollisionBox.upload(context);
             this.iconCollisionBox.upload(context);
         }
 
-        this.text.upload(context, this.sortFeaturesByY, !this.uploaded, this.text.programConfigurations.needsUpload, this.zOffsetBuffersNeedUpload, this.hasAppearances);
+        this.text.upload(context, this.sortFeaturesByY, !this.uploaded, this.zOffsetBuffersNeedUpload, this.hasAppearances!);
 
         if (this.hasAppearances === null) {
             this.hasAppearances = this.layers.some(layer => layer.appearances && layer.appearances.length > 0);
         }
-        this.icon.upload(context, this.sortFeaturesByY, !this.uploaded, this.icon.programConfigurations.needsUpload, this.zOffsetBuffersNeedUpload, this.hasAppearances);
+        this.icon.upload(context, this.sortFeaturesByY, !this.uploaded, this.zOffsetBuffersNeedUpload, this.hasAppearances);
         this.uploaded = true;
     }
 
@@ -2006,7 +2397,7 @@ class SymbolBucket implements Bucket, SymbolSource {
             return noChanges;
         }
 
-        const layer = this.layers[0];
+        const layer = this.layers[0]!;
         const layout = layer.layout;
 
         // Create or recreate FeatureAppearances when the layer's appearances change structurally.
@@ -2016,28 +2407,20 @@ class SymbolBucket implements Bucket, SymbolSource {
         }
 
         const appearanceUpdateResult: AppearanceUpdateResult = this.featureAppearances.update(
-            globalProperties, featureStateChanged
+            globalProperties!, featureStateChanged
         );
         if (appearanceUpdateResult.kind === 'no-changes') return noChanges;
 
         // Prepare icon parameters
-        let iconScaleFactor = 1;
         let iconVertexOffset = 0;
         let hasIconChanges = false;
         let hasUboChanges = false;
-        if (hasIconData) {
-            const [iconSizeScaleRangeMin, iconSizeScaleRangeMax] = layout.get('icon-size-scale-range');
-            iconScaleFactor = clamp(1, iconSizeScaleRangeMin, iconSizeScaleRangeMax);
-        }
+        const iconRotatesInTileSpace = hasIconData && rotatesInTileSpace(layer, 'icon');
 
         // Prepare text parameters
-        let textScaleFactor = 1;
         let textVertexOffset = 0;
         let hasTextChanges = false;
-        if (hasTextData) {
-            const [textSizeScaleRangeMin, textSizeScaleRangeMax] = layout.get('text-size-scale-range');
-            textScaleFactor = clamp(1, textSizeScaleRangeMin, textSizeScaleRangeMax);
-        }
+        const textRotatesInTileSpace = hasTextData && rotatesInTileSpace(layer, 'text');
 
         // Construct imageMap from imageManager for inline images in formatted text
         const imageMap = new Map<StringifiedImageVariant, StyleImage>();
@@ -2067,7 +2450,7 @@ class SymbolBucket implements Bucket, SymbolSource {
                 type: 'Point' as const, // Type doesn't matter
                 id: featureData.id,
                 properties: featureData.properties,
-                geometry: [] // Geometry doesn't matter
+                geometry: [] as Point[][] // Geometry doesn't matter
             };
 
             let activeAppearanceIndex: number;
@@ -2075,29 +2458,22 @@ class SymbolBucket implements Bucket, SymbolSource {
                 activeAppearanceIndex = appearanceUpdateResult.appearanceIndex;
             } else {
                 // 'per-feature': evaluate conditions with feature context
-                const found = layer.appearances ? layer.appearances.findIndex(a => a.isActive({globals: globalProperties, feature: evaluationFeature, canonical, featureState: featureStateForThis})) : -1;
+                const found = layer.appearances ? layer.appearances.findIndex(a => a.isActive({globals: globalProperties!, feature: evaluationFeature, canonical, featureState: featureStateForThis})) : -1;
                 activeAppearanceIndex = found >= 0 ? found : -1;
             }
             const appearanceChanged = featureData.activeAppearanceIndex !== activeAppearanceIndex;
 
             if (hasTextData) {
-                const layoutTextSizeExpression = layout.get('text-size');
-                const textSizeDataMinZoom = this.textSizeData.kind === 'composite' ? this.textSizeData.minZoom : 0;
-                const textSizeDataMaxZoom = this.textSizeData.kind === 'composite' ? this.textSizeData.maxZoom : 0;
                 const textCtx: AppearanceTextUpdateContext = {
                     canonical,
                     layer,
-                    featureState: featureStateForThis,
+                    featureState: featureStateForThis!,
                     availableImages,
-                    textScaleFactor,
                     imageMap,
-                    layoutTextOffset: layout.get('text-offset').evaluate(evaluationFeature, featureStateForThis, canonical).map((v): number => v * ONE_EM) as [number, number],
-                    layoutTextSize: layoutTextSizeExpression.evaluate(evaluationFeature, featureStateForThis, canonical),
-                    layoutTextRotate: layout.get('text-rotate').evaluate(evaluationFeature, featureStateForThis, canonical),
-                    layoutMinZoomSize: layoutTextSizeExpression.evaluate(evaluationFeature, {zoom: textSizeDataMinZoom}, canonical),
-                    layoutMaxZoomSize: layoutTextSizeExpression.evaluate(evaluationFeature, {zoom: textSizeDataMaxZoom}, canonical),
-                    layoutTextSizeMinZoom: textSizeDataMinZoom,
-                    layoutTextSizeMaxZoom: textSizeDataMaxZoom,
+                    layoutTextOffset: layout.get('text-offset').evaluate(evaluationFeature, featureStateForThis!, canonical).map((v): number => v * ONE_EM) as [number, number],
+                    layoutTextSize: layout.get('text-size').evaluate(evaluationFeature, featureStateForThis!, canonical),
+                    layoutTextRotate: layout.get('text-rotate').evaluate(evaluationFeature, featureStateForThis!, canonical),
+                    textRotatesInTileSpace,
                 };
                 const textResult = this.updateSymbolInstanceTextVertices(
                     symbolInstance, featureData, activeAppearanceIndex, evaluationFeature, textVertexOffset, textCtx
@@ -2110,13 +2486,13 @@ class SymbolBucket implements Bucket, SymbolSource {
                 const iconCtx: AppearanceIconUpdateContext = {
                     canonical,
                     layer,
-                    featureState: featureStateForThis,
+                    featureState: featureStateForThis!,
                     availableImages,
                     globalProperties,
-                    iconScaleFactor,
-                    layoutIconOffset: layout.get('icon-offset').evaluate(evaluationFeature, featureStateForThis, canonical),
-                    layoutIconSize: layout.get('icon-size').evaluate(evaluationFeature, featureStateForThis, canonical, availableImages),
-                    layoutIconRotate: layout.get('icon-rotate').evaluate(evaluationFeature, featureStateForThis, canonical),
+                    layoutIconOffset: layout.get('icon-offset').evaluate(evaluationFeature, featureStateForThis!, canonical),
+                    layoutIconSize: layout.get('icon-size').evaluate(evaluationFeature, featureStateForThis!, canonical, availableImages),
+                    layoutIconRotate: layout.get('icon-rotate').evaluate(evaluationFeature, featureStateForThis!, canonical),
+                    iconRotatesInTileSpace,
                 };
                 const iconResult = this.updateSymbolInstanceIconVertices(
                     symbolInstance, featureData, activeAppearanceIndex, evaluationFeature, iconVertexOffset, iconCtx
@@ -2131,7 +2507,6 @@ class SymbolBucket implements Bucket, SymbolSource {
                 const fState = featureStateForThis || {};
                 const activeAppearance = activeAppearanceIndex >= 0 ? layer.appearances[activeAppearanceIndex] : null;
                 for (const binder of uboBinders) {
-                    if (!binder) continue;
                     // updateDynamicExpressions/updateFeatures, which set the layer, may not have
                     // been called for zoom/pitch-only condition changes so we do it here
                     binder.layer = layer;
@@ -2174,6 +2549,13 @@ class SymbolBucket implements Bucket, SymbolSource {
             this.projectionInstance = getProjection(this.projection);
         }
         return this.projectionInstance;
+    }
+
+    getTileTransform(canonical: CanonicalTileID): TileTransform {
+        if (!this.tileTransformInstance) {
+            this.tileTransformInstance = tileTransform(canonical, this.getProjection());
+        }
+        return this.tileTransformInstance;
     }
 
     destroy() {
@@ -2226,7 +2608,7 @@ class SymbolBucket implements Bucket, SymbolSource {
         const quadCountForSegment = maxQuadCount;
 
         // Get batch index before calling prepareSegment so it can force segment boundaries
-        const batchIndex = arrays.uboBinder ? arrays.uboBinder.getCurrentBatchIndex() : undefined;
+        const batchIndex = arrays.uboBinder.getCurrentBatchIndex();
         const segment = arrays.segments.prepareSegment(4 * quadCountForSegment, layoutVertexArray, indexArray, this.canOverlap ? feature.sortKey : undefined, batchIndex);
 
         const glyphOffsetArrayStart = this.glyphOffsetArray.length;
@@ -2241,7 +2623,7 @@ class SymbolBucket implements Bucket, SymbolSource {
         let lastUboIndex = -1; // Track the last UBO index for null vertex padding
 
         for (let i = 0; i < quads.length; i++) {
-            const {tl, tr, bl, br, texPrimary, texSecondary, pixelOffsetTL, pixelOffsetBR, minFontScaleX, minFontScaleY, glyphOffset, isSDF, sectionIndex} = quads[i];
+            const {tl, tr, bl, br, texPrimary, texSecondary, pixelOffsetTL, pixelOffsetBR, minFontScaleX, minFontScaleY, glyphOffset, isSDF, sectionIndex} = quads[i]!;
             const index = segment.vertexLength;
 
             const y = glyphOffset[1];
@@ -2253,10 +2635,10 @@ class SymbolBucket implements Bucket, SymbolSource {
             if (globe) {
                 const {x, y, z} = globe.anchor;
                 const [ux, uy, uz] = globe.up;
-                addGlobeVertex(globeExtVertexArray, x, y, z, ux, uy, uz);
-                addGlobeVertex(globeExtVertexArray, x, y, z, ux, uy, uz);
-                addGlobeVertex(globeExtVertexArray, x, y, z, ux, uy, uz);
-                addGlobeVertex(globeExtVertexArray, x, y, z, ux, uy, uz);
+                addGlobeVertex(globeExtVertexArray, x, y, z, ux!, uy!, uz!);
+                addGlobeVertex(globeExtVertexArray, x, y, z, ux!, uy!, uz!);
+                addGlobeVertex(globeExtVertexArray, x, y, z, ux!, uy!, uz!);
+                addGlobeVertex(globeExtVertexArray, x, y, z, ux!, uy!, uz!);
 
                 addDynamicAttributes(arrays.dynamicLayoutVertexArray, x, y, z, angle);
             } else {
@@ -2281,39 +2663,33 @@ class SymbolBucket implements Bucket, SymbolSource {
 
             this.glyphOffsetArray.emplaceBack(glyphOffset[0]);
 
-            if (i === quads.length - 1 || sectionIndex !== quads[i + 1].sectionIndex) {
-                if (!arrays.uboBinder) {
-                    arrays.programConfigurations.populatePaintArrays(layoutVertexArray.length, feature, feature.index, {}, availableImages, canonical, brightness, sections && sections[sectionIndex], this.worldview);
+            if (i === quads.length - 1 || sectionIndex !== quads[i + 1]!.sectionIndex) {
+                const uboIndex = arrays.uboBinder.populateUBO(
+                    feature,
+                    feature.index,
+                    canonical,
+                    availableImages,
+                    brightness,
+                    sections && sections[sectionIndex]
+                );
+                lastUboIndex = uboIndex; // Track for null vertex padding
+                // Add feature ID for each vertex in this section
+                const sectionVertexCount = layoutVertexArray.length - lastPopulatedVertexCount;
+                for (let v = 0; v < sectionVertexCount; v++) {
+                    arrays.featureIdArray.emplaceBack(uboIndex);
                 }
-
-                if (arrays.uboBinder) {
-                    const uboIndex = arrays.uboBinder.populateUBO(
-                        feature,
-                        feature.index,
-                        canonical,
-                        availableImages,
-                        brightness,
-                        sections && sections[sectionIndex]
-                    );
-                    lastUboIndex = uboIndex; // Track for null vertex padding
-                    // Add feature ID for each vertex in this section
-                    const sectionVertexCount = layoutVertexArray.length - lastPopulatedVertexCount;
-                    for (let v = 0; v < sectionVertexCount; v++) {
-                        arrays.featureIdArray.emplaceBack(uboIndex);
-                    }
-                    // Update tracking for next section
-                    lastPopulatedVertexCount = layoutVertexArray.length;
-                }
+                // Update tracking for next section
+                lastPopulatedVertexCount = layoutVertexArray.length;
             }
         }
 
         // Add zero-padding for unused vertices to ensure consistent buffer structure for appearance variants
         const remainingQuads = maxQuadCount - quads.length;
         if (remainingQuads !== 0) {
-            this._addNullVertices(remainingQuads, layoutVertexArray, sizeVertex, globe, globeExtVertexArray, arrays, hasAnySecondaryIcon, segment, indexArray);
+            this._addNullVertices(remainingQuads, layoutVertexArray, sizeVertex, globe!, globeExtVertexArray, arrays, hasAnySecondaryIcon, segment, indexArray);
 
             // Add feature IDs for null vertices so they share the last section's UBO entry
-            if (arrays.uboBinder && lastUboIndex >= 0) {
+            if (lastUboIndex >= 0) {
                 const nullVertexCount = remainingQuads * 4; // 4 vertices per quad
                 for (let v = 0; v < nullVertexCount; v++) {
                     arrays.featureIdArray.emplaceBack(lastUboIndex);
@@ -2325,10 +2701,10 @@ class SymbolBucket implements Bucket, SymbolSource {
 
         arrays.placedSymbolArray.emplaceBack(projectedAnchor.x, projectedAnchor.y, projectedAnchor.z, tileAnchor.x, tileAnchor.y,
             glyphOffsetArrayStart, this.glyphOffsetArray.length - glyphOffsetArrayStart, vertexStartIndex,
-            lineStartIndex, lineLength, tileAnchor.segment,
-            sizeVertex ? sizeVertex[0] : 0, sizeVertex ? sizeVertex[1] : 0,
+            lineStartIndex, lineLength, tileAnchor.segment!,
+            (sizeVertex ? sizeVertex[0] : 0)!, (sizeVertex ? sizeVertex[1] : 0)!,
             lineOffset[0], lineOffset[1],
-            writingMode,
+            writingMode!,
             // placedOrientation is null initially; will be updated to horizontal(1)/vertical(2) if placed
             0,
             0,
@@ -2419,7 +2795,7 @@ class SymbolBucket implements Bucket, SymbolSource {
     _addTextDebugCollisionBoxes(size: InterpolatedSize, zoom: number, collisionBoxArray: CollisionBoxArray, startIndex: number, endIndex: number, instance: SymbolInstance) {
         for (let b = startIndex; b < endIndex; b++) {
             const box: CollisionBox = collisionBoxArray.get(b);
-            const scale = this.getSymbolInstanceTextSize(size, instance, zoom, b);
+            const scale = this.getSymbolInstanceTextSize(size, zoom, this.defaultPlacedTextSymbolIndex(instance));
 
             this._addCollisionDebugVertices(box, scale, this.textCollisionBox, box.projectedAnchorX, box.projectedAnchorY, box.projectedAnchorZ, instance);
         }
@@ -2434,7 +2810,7 @@ class SymbolBucket implements Bucket, SymbolSource {
         }
     }
 
-    generateCollisionDebugBuffers(zoom: number, collisionBoxArray: CollisionBoxArray, textScaleFactor: number) {
+    generateCollisionDebugBuffers(zoom: number, collisionBoxArray: CollisionBoxArray) {
         if (this.hasDebugData()) {
             this.destroyDebugData();
         }
@@ -2442,8 +2818,8 @@ class SymbolBucket implements Bucket, SymbolSource {
         this.textCollisionBox = new CollisionBuffers(CollisionBoxLayoutArray, collisionBoxLayout.members, LineIndexArray);
         this.iconCollisionBox = new CollisionBuffers(CollisionBoxLayoutArray, collisionBoxLayout.members, LineIndexArray);
 
-        const iconSize = evaluateSizeForZoom(this.iconSizeData, zoom);
-        const textSize = evaluateSizeForZoom(this.textSizeData, zoom, textScaleFactor);
+        const iconSize = this.evaluateIconSizeForZoom(zoom);
+        const textSize = this.evaluateTextSizeForZoom(zoom);
 
         for (let i = 0; i < this.symbolInstances.length; i++) {
             const symbolInstance = this.symbolInstances.get(i);
@@ -2456,7 +2832,7 @@ class SymbolBucket implements Bucket, SymbolSource {
 
     // The default (non-vertical, non-variable-anchor) placed text entry for an instance: whichever
     // horizontal justification was actually placed, falling back to vertical, then to -1 when the instance has no text
-    defaultPlacedTextSymbolIndex(instance: SymbolInstance, boxIndex: number): number {
+    defaultPlacedTextSymbolIndex(instance: SymbolInstance): number {
         return instance.rightJustifiedTextSymbolIndex >= 0 ?
             instance.rightJustifiedTextSymbolIndex : instance.centerJustifiedTextSymbolIndex >= 0 ?
                 instance.centerJustifiedTextSymbolIndex : instance.leftJustifiedTextSymbolIndex >= 0 ?
@@ -2464,10 +2840,18 @@ class SymbolBucket implements Bucket, SymbolSource {
                         instance.verticalPlacedTextSymbolIndex : -1;
     }
 
-    getSymbolInstanceTextSize(textSize: InterpolatedSize, instance: SymbolInstance, zoom: number, boxIndex: number): number {
-        const symbolIndex = this.defaultPlacedTextSymbolIndex(instance, boxIndex);
+    evaluateTextSizeForZoom(zoom: number): InterpolatedSize {
+        const {uSizeT, uSize} = evaluateSizeForZoom(this.textSizeData, zoom);
+        return {uSizeT, uSize: uSize * this.textScaleFactor};
+    }
 
-        const symbol = this.text.placedSymbolArray.get(symbolIndex);
+    evaluateIconSizeForZoom(zoom: number): InterpolatedSize {
+        const {uSizeT, uSize} = evaluateSizeForZoom(this.iconSizeData, zoom);
+        return {uSizeT, uSize: uSize * this.iconScaleFactor};
+    }
+
+    getSymbolInstanceTextSize(textSize: InterpolatedSize, zoom: number, textIndex: number): number {
+        const symbol = this.text.placedSymbolArray.get(textIndex);
         const featureSize = evaluateSizeForFeature(this.textSizeData, textSize, symbol) / ONE_EM;
 
         return this.tilePixelRatio * featureSize;
@@ -2487,16 +2871,16 @@ class SymbolBucket implements Bucket, SymbolSource {
         array.emplaceBack(scale, -padding,  padding, zOffset);
     }
 
-    _updateTextDebugCollisionBoxes(size: InterpolatedSize, zoom: number, collisionBoxArray: CollisionBoxArray, startIndex: number, endIndex: number, instance: SymbolInstance, scaleFactor: number) {
+    _updateTextDebugCollisionBoxes(size: InterpolatedSize, zoom: number, collisionBoxArray: CollisionBoxArray, startIndex: number, endIndex: number, instance: SymbolInstance) {
         for (let b = startIndex; b < endIndex; b++) {
             const box: CollisionBox = collisionBoxArray.get(b);
-            const scale = this.getSymbolInstanceTextSize(size, instance, zoom, b);
+            const scale = this.getSymbolInstanceTextSize(size, zoom, this.defaultPlacedTextSymbolIndex(instance));
             const array = this.textCollisionBox.collisionVertexArrayExt;
             this._commitDebugCollisionVertexUpdate(array, scale, box.padding, instance.zOffset);
         }
     }
 
-    _updateIconDebugCollisionBoxes(size: InterpolatedSize, zoom: number, collisionBoxArray: CollisionBoxArray, startIndex: number, endIndex: number, instance: SymbolInstance, iconScaleFactor: number) {
+    _updateIconDebugCollisionBoxes(size: InterpolatedSize, zoom: number, collisionBoxArray: CollisionBoxArray, startIndex: number, endIndex: number, instance: SymbolInstance) {
         for (let b = startIndex; b < endIndex; b++) {
             const box = (collisionBoxArray.get(b));
             const scale = this.getSymbolInstanceIconSize(size, zoom, instance.placedIconSymbolIndex);
@@ -2505,7 +2889,7 @@ class SymbolBucket implements Bucket, SymbolSource {
         }
     }
 
-    updateCollisionDebugBuffers(zoom: number, collisionBoxArray: CollisionBoxArray, textScaleFactor: number, iconScaleFactor: number) {
+    updateCollisionDebugBuffers(zoom: number, collisionBoxArray: CollisionBoxArray) {
         if (!this.hasDebugData()) {
             return;
         }
@@ -2513,15 +2897,15 @@ class SymbolBucket implements Bucket, SymbolSource {
         if (this.hasTextCollisionBoxData()) this.textCollisionBox.collisionVertexArrayExt.clear();
         if (this.hasIconCollisionBoxData()) this.iconCollisionBox.collisionVertexArrayExt.clear();
 
-        const iconSize = evaluateSizeForZoom(this.iconSizeData, zoom, iconScaleFactor);
-        const textSize = evaluateSizeForZoom(this.textSizeData, zoom, textScaleFactor);
+        const iconSize = this.evaluateIconSizeForZoom(zoom);
+        const textSize = this.evaluateTextSizeForZoom(zoom);
 
         for (let i = 0; i < this.symbolInstances.length; i++) {
             const symbolInstance = this.symbolInstances.get(i);
-            this._updateTextDebugCollisionBoxes(textSize, zoom, collisionBoxArray, symbolInstance.textBoxStartIndex, symbolInstance.textBoxEndIndex, symbolInstance, textScaleFactor);
-            this._updateTextDebugCollisionBoxes(textSize, zoom, collisionBoxArray, symbolInstance.verticalTextBoxStartIndex, symbolInstance.verticalTextBoxEndIndex, symbolInstance, textScaleFactor);
-            this._updateIconDebugCollisionBoxes(iconSize, zoom, collisionBoxArray, symbolInstance.iconBoxStartIndex, symbolInstance.iconBoxEndIndex, symbolInstance, iconScaleFactor);
-            this._updateIconDebugCollisionBoxes(iconSize, zoom, collisionBoxArray, symbolInstance.verticalIconBoxStartIndex, symbolInstance.verticalIconBoxEndIndex, symbolInstance, iconScaleFactor);
+            this._updateTextDebugCollisionBoxes(textSize, zoom, collisionBoxArray, symbolInstance.textBoxStartIndex, symbolInstance.textBoxEndIndex, symbolInstance);
+            this._updateTextDebugCollisionBoxes(textSize, zoom, collisionBoxArray, symbolInstance.verticalTextBoxStartIndex, symbolInstance.verticalTextBoxEndIndex, symbolInstance);
+            this._updateIconDebugCollisionBoxes(iconSize, zoom, collisionBoxArray, symbolInstance.iconBoxStartIndex, symbolInstance.iconBoxEndIndex, symbolInstance);
+            this._updateIconDebugCollisionBoxes(iconSize, zoom, collisionBoxArray, symbolInstance.verticalIconBoxStartIndex, symbolInstance.verticalIconBoxEndIndex, symbolInstance);
         }
 
         if (this.hasTextCollisionBoxData() && this.textCollisionBox.collisionVertexBufferExt) {
@@ -2532,61 +2916,23 @@ class SymbolBucket implements Bucket, SymbolSource {
         }
     }
 
-    // These flat arrays are meant to be quicker to iterate over than the source
-    // CollisionBoxArray
-    _deserializeCollisionBoxesForSymbol(
-        collisionBoxArray: CollisionBoxArray,
-        textStartIndex: number,
-        textEndIndex: number,
-        verticalTextStartIndex: number,
-        verticalTextEndIndex: number,
-        iconStartIndex: number,
-        iconEndIndex: number,
-        verticalIconStartIndex: number,
-        verticalIconEndIndex: number,
-    ): CollisionArrays {
-
-        // Only one box allowed per instance
-        const collisionArrays: CollisionArrays = {};
-        if (textStartIndex < textEndIndex) {
-            const {x1, y1, x2, y2, padding, projectedAnchorX, projectedAnchorY, projectedAnchorZ, tileAnchorX, tileAnchorY, featureIndex} = collisionBoxArray.get(textStartIndex);
-            collisionArrays.textBox = {x1, y1, x2, y2, padding, projectedAnchorX, projectedAnchorY, projectedAnchorZ, tileAnchorX, tileAnchorY};
-            collisionArrays.textFeatureIndex = featureIndex;
-        }
-        if (verticalTextStartIndex < verticalTextEndIndex) {
-            const {x1, y1, x2, y2, padding, projectedAnchorX, projectedAnchorY, projectedAnchorZ, tileAnchorX, tileAnchorY, featureIndex} = collisionBoxArray.get(verticalTextStartIndex);
-            collisionArrays.verticalTextBox = {x1, y1, x2, y2, padding, projectedAnchorX, projectedAnchorY, projectedAnchorZ, tileAnchorX, tileAnchorY};
-            collisionArrays.verticalTextFeatureIndex = featureIndex;
-        }
-        if (iconStartIndex < iconEndIndex) {
-            const {x1, y1, x2, y2, padding, projectedAnchorX, projectedAnchorY, projectedAnchorZ, tileAnchorX, tileAnchorY, featureIndex} = collisionBoxArray.get(iconStartIndex);
-            collisionArrays.iconBox = {x1, y1, x2, y2, padding, projectedAnchorX, projectedAnchorY, projectedAnchorZ, tileAnchorX, tileAnchorY};
-            collisionArrays.iconFeatureIndex = featureIndex;
-        }
-        if (verticalIconStartIndex < verticalIconEndIndex) {
-            const {x1, y1, x2, y2, padding, projectedAnchorX, projectedAnchorY, projectedAnchorZ, tileAnchorX, tileAnchorY, featureIndex} = collisionBoxArray.get(verticalIconStartIndex);
-            collisionArrays.verticalIconBox = {x1, y1, x2, y2, padding, projectedAnchorX, projectedAnchorY, projectedAnchorZ, tileAnchorX, tileAnchorY};
-            collisionArrays.verticalIconFeatureIndex = featureIndex;
-        }
-        return collisionArrays;
-    }
-
-    deserializeCollisionBoxes(collisionBoxArray: CollisionBoxArray) {
-        this.collisionArrays = [];
-        for (let i = 0; i < this.symbolInstances.length; i++) {
-            const symbolInstance = this.symbolInstances.get(i);
-            this.collisionArrays.push(this._deserializeCollisionBoxesForSymbol(
-                collisionBoxArray,
-                symbolInstance.textBoxStartIndex,
-                symbolInstance.textBoxEndIndex,
-                symbolInstance.verticalTextBoxStartIndex,
-                symbolInstance.verticalTextBoxEndIndex,
-                symbolInstance.iconBoxStartIndex,
-                symbolInstance.iconBoxEndIndex,
-                symbolInstance.verticalIconBoxStartIndex,
-                symbolInstance.verticalIconBoxEndIndex
-            ));
-        }
+    // Fills shared scratch boxes instead of keeping per-symbol copies of the whole CollisionBoxArray;
+    // the result is only valid until the next call.
+    getCollisionArrays(collisionBoxArray: CollisionBoxArray, instance: SymbolInstance): CollisionArrays {
+        const c = scratchCollisionArrays;
+        const hasText = instance.textBoxStartIndex < instance.textBoxEndIndex;
+        const hasVerticalText = instance.verticalTextBoxStartIndex < instance.verticalTextBoxEndIndex;
+        const hasIcon = instance.iconBoxStartIndex < instance.iconBoxEndIndex;
+        const hasVerticalIcon = instance.verticalIconBoxStartIndex < instance.verticalIconBoxEndIndex;
+        c.textBox = hasText ? scratchTextBox : undefined;
+        c.verticalTextBox = hasVerticalText ? scratchVerticalTextBox : undefined;
+        c.iconBox = hasIcon ? scratchIconBox : undefined;
+        c.verticalIconBox = hasVerticalIcon ? scratchVerticalIconBox : undefined;
+        c.textFeatureIndex = hasText ? readCollisionBox(collisionBoxArray, instance.textBoxStartIndex, scratchTextBox) : undefined;
+        c.verticalTextFeatureIndex = hasVerticalText ? readCollisionBox(collisionBoxArray, instance.verticalTextBoxStartIndex, scratchVerticalTextBox) : undefined;
+        c.iconFeatureIndex = hasIcon ? readCollisionBox(collisionBoxArray, instance.iconBoxStartIndex, scratchIconBox) : undefined;
+        c.verticalIconFeatureIndex = hasVerticalIcon ? readCollisionBox(collisionBoxArray, instance.verticalIconBoxStartIndex, scratchVerticalIconBox) : undefined;
+        return c;
     }
 
     hasTextData(): boolean {
@@ -2640,7 +2986,7 @@ class SymbolBucket implements Bucket, SymbolSource {
             featureIndexes.push(symbolInstance.featureIndex);
         }
 
-        result.sort((aIndex, bIndex) => (rotatedYs[aIndex] - rotatedYs[bIndex]) || (featureIndexes[bIndex] - featureIndexes[aIndex]));
+        result.sort((aIndex, bIndex) => (rotatedYs[aIndex]! - rotatedYs[bIndex]!) || (featureIndexes[bIndex]! - featureIndexes[aIndex]!));
 
         return result;
     }
@@ -2657,7 +3003,7 @@ class SymbolBucket implements Bucket, SymbolSource {
             }
         }
         this.zOffsetSortDirty = false;
-        return this.symbolInstanceIndexesSortedZOffset.sort((aIndex, bIndex) => this.symbolInstances.get(bIndex).zOffset - this.symbolInstances.get(aIndex).zOffset);
+        return this.symbolInstanceIndexesSortedZOffset.sort((aIndex, bIndex) => (this.symbolInstances.get(bIndex).zOffset - this.symbolInstances.get(aIndex).zOffset) || (aIndex - bIndex));
     }
 
     addToSortKeyRanges(symbolInstanceIndex: number, sortKey: number) {
@@ -2724,7 +3070,7 @@ class SymbolBucket implements Bucket, SymbolSource {
 }
 
 register(SymbolBucket, 'SymbolBucket', {
-    omit: ['layers', 'collisionBoxArray', 'compareText', 'features']
+    omit: ['layers', 'collisionBoxArray', 'compareText', 'features', 'projectionInstance', 'tileTransformInstance']
 });
 
 SymbolBucket.addDynamicAttributes = addDynamicAttributes;

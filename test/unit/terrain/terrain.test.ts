@@ -654,10 +654,13 @@ describe('Elevation', () => {
                     const cache = map.style.getOwnSourceCache('trace');
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
                     cache.transform = map.painter.transform;
+                    // z0 isn't an ideal tile at this zoom, so a map update would remove it if it's still loading
+                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+                    cache.update = () => {};
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
                     cache._addTile(new OverscaledTileID(0, 0, 0, 0, 0));
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-                    cache.onAdd();
+                    cache.onAdd(map);
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
                     cache.reload();
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -1322,6 +1325,21 @@ describe('Vertex morphing', () => {
     });
 });
 
+function isLayerOrderingCorrect(map: Map): boolean {
+    const style = map.painter.style;
+    const layerCount = style.order.length;
+    let drapedMax = -1;
+    let immediateMin = layerCount;
+    for (let i = 0; i < layerCount; ++i) {
+        if (style.isLayerDraped(style._mergedLayers[style.order[i]])) {
+            drapedMax = Math.max(drapedMax, i);
+        } else {
+            immediateMin = Math.min(immediateMin, i);
+        }
+    }
+    return immediateMin > drapedMax;
+}
+
 describe('Render cache efficiency', () => {
     describe('Optimized for terrain, various efficiency', () => {
         let map: any;
@@ -1395,8 +1413,8 @@ describe('Render cache efficiency', () => {
                 'type': 'symbol',
                 'source': 'geojson'
             });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            expect(map.painter.terrain.isLayerOrderingCorrect(map.painter.style)).toBeTruthy();
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            expect(isLayerOrderingCorrect(map)).toBeTruthy();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             map.removeLayer('undraped1');
         });
@@ -1420,8 +1438,8 @@ describe('Render cache efficiency', () => {
                 'type': 'symbol',
                 'source': 'geojson'
             });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            expect(map.painter.terrain.isLayerOrderingCorrect(map.painter.style)).toBeTruthy();
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            expect(isLayerOrderingCorrect(map)).toBeTruthy();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             map.removeLayer('draped1');
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
@@ -1455,8 +1473,8 @@ describe('Render cache efficiency', () => {
                 'type': 'fill',
                 'source': 'geojson'
             });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            expect(map.painter.terrain.isLayerOrderingCorrect(map.painter.style)).toBeTruthy();
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            expect(isLayerOrderingCorrect(map)).toBeTruthy();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             map.removeLayer('draped1');
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
@@ -1492,8 +1510,8 @@ describe('Render cache efficiency', () => {
                 'type': 'fill',
                 'source': 'geojson'
             });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            expect(map.painter.terrain.isLayerOrderingCorrect(map.painter.style)).toBeTruthy();
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            expect(isLayerOrderingCorrect(map)).toBeTruthy();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             map.removeLayer('draped1');
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
@@ -1577,8 +1595,8 @@ describe('Render cache efficiency', () => {
                 'type': 'symbol',
                 'source': 'geojson'
             });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            expect(map.painter.terrain.isLayerOrderingCorrect(map.painter.style)).toBeTruthy();
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            expect(isLayerOrderingCorrect(map)).toBeTruthy();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             map.removeLayer('undraped1');
         });
@@ -1602,8 +1620,8 @@ describe('Render cache efficiency', () => {
                 'type': 'symbol',
                 'source': 'geojson'
             });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            expect(map.painter.terrain.isLayerOrderingCorrect(map.painter.style)).toBeTruthy();
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            expect(isLayerOrderingCorrect(map)).toBeTruthy();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             map.removeLayer('draped1');
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
@@ -1637,8 +1655,8 @@ describe('Render cache efficiency', () => {
                 'type': 'fill',
                 'source': 'geojson'
             });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            expect(map.painter.terrain.isLayerOrderingCorrect(map.painter.style)).toBeTruthy();
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            expect(isLayerOrderingCorrect(map)).toBeTruthy();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             map.removeLayer('draped1');
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
@@ -1674,8 +1692,8 @@ describe('Render cache efficiency', () => {
                 'type': 'fill',
                 'source': 'geojson'
             });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            expect(map.painter.terrain.isLayerOrderingCorrect(map.painter.style)).toBeTruthy();
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            expect(isLayerOrderingCorrect(map)).toBeTruthy();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             map.removeLayer('draped1');
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
@@ -1987,6 +2005,18 @@ describe('terrain getBounds', () => {
         const sBounds = map.getBounds();
         expect(sBounds.getSouth().toFixed(6)).toBe((-MAX_MERCATOR_LATITUDE).toFixed(6));
         expect(toFixed(sBounds.toArray())).toStrictEqual(toFixed([[-23.3484820899, -85.0511287798], [23.3484820899, -77.6464759596]]));
+    });
+
+    test('getBoundsForCamera ignores terrain', async () => {
+        const style = createStyle();
+        const map = createMap({style, center: [10, 45], zoom: 10, pitch: 45});
+        await waitFor(map, 'style.load');
+        const {bounds: expected} = map.getBoundsForCamera({});
+
+        setMockElevationTerrain(map, createGradientDEM(), TILE_SIZE);
+        await waitFor(map, 'idle');
+
+        expect(map.getBoundsForCamera({}).bounds.toArray()).toEqual(expected.toArray());
     });
 
     test("Does not break with no visible DEM tiles (#10610)", async () => {

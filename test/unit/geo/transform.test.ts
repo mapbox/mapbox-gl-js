@@ -386,6 +386,47 @@ describe('transform', () => {
         }
     });
 
+    describe('getBounds insets', () => {
+        function createTransform(projection: string) {
+            const transform = new Transform();
+            transform.setProjection({name: projection});
+            transform.resize(500, 500);
+            transform.zoom = projection === 'globe' ? 4 : 10;
+            transform.center = new LngLat(10, 45);
+            transform.padding = {top: 100, bottom: 100, left: 100, right: 100};
+            return transform;
+        }
+
+        function lngLatAtCorners(transform: Transform) {
+            return [
+                transform.pointLocation(new Point(0, 0)),
+                transform.pointLocation(new Point(transform.width, transform.height))
+            ];
+        }
+
+        for (const projection of ['mercator', 'globe']) {
+            test(`${projection}: zero insets cover the full canvas`, () => {
+                const transform = createTransform(projection);
+
+                const bounds = transform.getBounds({top: 0, bottom: 0, left: 0, right: 0});
+
+                for (const corner of lngLatAtCorners(transform)) {
+                    expect(bounds.contains(corner)).toBe(true);
+                }
+            });
+
+            test(`${projection}: default bounds exclude the padding`, () => {
+                const transform = createTransform(projection);
+
+                const bounds = transform.getBounds();
+
+                for (const corner of lngLatAtCorners(transform)) {
+                    expect(bounds.contains(corner)).toBe(false);
+                }
+            });
+        }
+    });
+
     describe('coveringTiles', () => {
         const options = {
             minzoom: 1,
@@ -710,7 +751,7 @@ describe('transform', () => {
             expect(frustum.points[FAR_TL][2]).toBeLessThan(0);
             expect(frustum.points[FAR_TR][2]).toBeLessThan(0);
 
-            const tunnelTiles = transform.extendTileCoverForTunnels(visibleTiles, frustum, 20, 20.0);
+            const tunnelTiles = transform.extendTileCoverForTunnels(visibleTiles, frustum, 20, 20, 20.0);
             expect(tunnelTiles.length).toBeGreaterThan(0);
             expect(tunnelTiles.length).toBeLessThanOrEqual(3);
 
@@ -741,7 +782,7 @@ describe('transform', () => {
             ];
             const frustum = transform.getFrustum(18);
 
-            const tunnelTiles = transform.extendTileCoverForTunnels(visibleTiles, frustum, 18, 20.0);
+            const tunnelTiles = transform.extendTileCoverForTunnels(visibleTiles, frustum, 18, 18, 20.0);
             expect(tunnelTiles.length).toBeLessThanOrEqual(3);
 
             expect(tunnelTiles).toStrictEqual([
@@ -763,9 +804,27 @@ describe('transform', () => {
                 new OverscaledTileID(17, 0, 17, 30280, 52756)
             ];
             const frustum = transform.getFrustum(17);
-            const tunnelTiles = transform.extendTileCoverForTunnels(visibleTiles, frustum, 17, 20.0);
+            const tunnelTiles = transform.extendTileCoverForTunnels(visibleTiles, frustum, 17, 17, 20.0);
 
             expect(tunnelTiles).toStrictEqual([]);
+        });
+
+        test('Extend tile coverage for tunnels of a source below minimum zoom viewed above it', () => {
+            transform.resize(1024, 1024);
+            transform.zoom = 20.0;
+            transform.pitch = 65.0;
+            transform.bearing = 0.0;
+            transform.center = new LngLat(-96.830256, 33.08995);
+
+            const visibleTiles = [
+                new OverscaledTileID(20, 0, 16, 15140, 26378)
+            ];
+            const frustum = transform.getFrustum(16);
+            const tunnelTiles = transform.extendTileCoverForTunnels(visibleTiles, frustum, 16, 20, 20.0);
+
+            expect(tunnelTiles).toStrictEqual([
+                new OverscaledTileID(20, 0, 16, 15140, 26377)
+            ]);
         });
     });
 
@@ -1165,7 +1224,6 @@ describe('transform', () => {
                 getMinElevationBelowMSL: () => 0,
                 getMinMaxForVisibleTiles: () => null
             };
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             transform.elevation = elevation;
 
             transform.resize(200, 200);
@@ -1795,11 +1853,8 @@ describe('transform', () => {
             expect(transform.pitch).toEqual(transform.maxPitch);
             frame = rotatedFrame(transform.getFreeCameraOptions().orientation);
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.right, 5)).toEqual([1, 0, 0]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.up, 5)).toEqual([0, -0.5, 0.86603]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.forward, 5)).toEqual([0, -0.86603, -0.5]);
         });
 
@@ -1858,11 +1913,8 @@ describe('transform', () => {
             transform.bearing = 0.0;
             frame = rotatedFrame(transform.getFreeCameraOptions().orientation);
             expect(transform.getFreeCameraOptions().position).toEqual(new MercatorCoordinate(0.5, 0.5, 0.29296875));
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(frame.right).toEqual([1, 0, 0]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(frame.up).toEqual([0, -1, 0]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(frame.forward).toEqual([0, 0, -1]);
 
             transform.center = new LngLat(24.9384, 60.1699);
@@ -1876,11 +1928,8 @@ describe('transform', () => {
             transform.pitch = 0;
             transform.bearing = 90;
             frame = rotatedFrame(transform.getFreeCameraOptions().orientation);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.right)).toEqual([0, 1, 0]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.up)).toEqual([1, -0, 0]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.forward)).toEqual([0, 0, -1]);
 
             // Invalid pitch
@@ -1888,11 +1937,8 @@ describe('transform', () => {
             transform.pitch = -10;
             frame = rotatedFrame(transform.getFreeCameraOptions().orientation);
             expect(fixedCoord(transform.getFreeCameraOptions().position, 5)).toEqual(new MercatorCoordinate(0.55556, 0.55672, 0.29297));
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(frame.right).toEqual([1, 0, 0]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(frame.up).toEqual([0, -1, 0]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(frame.forward).toEqual([0, 0, -1]);
 
             transform.bearing = 0;
@@ -1900,11 +1946,8 @@ describe('transform', () => {
             transform.center = new LngLat(0, -80);
             frame = rotatedFrame(transform.getFreeCameraOptions().orientation);
             expect(fixedCoord(transform.getFreeCameraOptions().position, 5)).toEqual(new MercatorCoordinate(0.5, 1.14146, 0.14648));
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.right, 5)).toEqual([1, 0, 0]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.up, 5)).toEqual([0, -0.5, 0.86603]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             expect(fixedVec3(frame.forward, 5)).toEqual([0, -0.86603, -0.5]);
         });
 

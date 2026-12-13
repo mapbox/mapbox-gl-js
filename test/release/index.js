@@ -59,7 +59,8 @@ const pages = [
     },
     {
         "key": "mapbox-gl-rtl-text",
-        "title": "Add support for right-to-left scripts"
+        "title": "Add support for right-to-left scripts",
+        "url": "./debug/rtl-text.html"
     },
     {
         "key": "heatmap-layer",
@@ -94,16 +95,6 @@ const pages = [
         "url": "./debug/extrusion-query.html"
     },
     {
-        "key": "projections",
-        "title": "Projections",
-        "url": "./debug/projections.html"
-    },
-    {
-        "key": "featurestate",
-        "title": "Feature state",
-        "url": "./debug/featurestate.html"
-    },
-    {
         "key": "markers",
         "title": "Markers",
         "url": "./debug/markers.html"
@@ -112,11 +103,6 @@ const pages = [
         "key": "video",
         "title": "Video",
         "url": "./debug/video.html"
-    },
-    {
-        "key": "globe-with-video",
-        "title": "Globe with Video",
-        "url": "./debug/globe-with-video.html"
     },
     {
         "key": "interactions",

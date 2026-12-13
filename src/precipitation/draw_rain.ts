@@ -120,11 +120,6 @@ export class Rain extends PrecipitationBase {
             if (painter._devtools && !this._devtoolsFolder) {
                 const precipFolder = painter._devtools.addFolder('Precipitation');
 
-                // Register shared binding only if we're the first to create the folder
-                if (precipFolder.folder.children.length === 0) {
-                    precipFolder.addBinding(painter._debugParams, 'forceEnablePrecipitation', {}, () => painter.style.map.triggerRepaint());
-                }
-
                 precipFolder.addBinding(painter._debugParams, 'overrideRainParams', {}, () => {
                     painter.style.map.triggerRepaint();
                     rainFolder.folder.expanded = painter._debugParams.overrideRainParams;
@@ -191,7 +186,7 @@ export class Rain extends PrecipitationBase {
             const sRand = mulberry32(1323123451230);
             for (let i = 0; i < positions.length; ++i) {
 
-                const p = positions[i];
+                const p = positions[i]!;
 
                 const angularVelocityScale = -1 + 2 * sRand();
                 const velocityScale = sRand();
@@ -295,9 +290,7 @@ export class Rain extends PrecipitationBase {
         // Fill screen texture
         //
 
-        const tr = painter.transform;
-
-        if (!this.screenTexture || this.screenTexture.size[0] !== painter.width || this.screenTexture.size[1] !== painter.height) {
+        if (!this.screenTexture || this.screenTexture.size![0] !== painter.width || this.screenTexture.size![1] !== painter.height) {
             this.screenTexture = new Texture(context, {width: painter.width, height: painter.height, data: null}, gl.RGBA8);
         }
 
@@ -341,7 +334,7 @@ export class Rain extends PrecipitationBase {
                 distortionStrength: params.distortionStrength,
                 rainDirection: direction as [number, number, number],
                 color: colorVec,
-                screenSize: [tr.width, tr.height],
+                screenSize: [painter.width, painter.height],
                 thinningCenterPos: [thinningX, thinningY],
                 thinningShape: [thinningStart, thinningRange, Math.pow(10.0, params.screenThinning.fadePower)],
                 thinningAffectedRatio: params.screenThinning.affectedRatio,
@@ -356,7 +349,7 @@ export class Rain extends PrecipitationBase {
 
             program.draw(painter, gl.TRIANGLES, DepthMode.disabled, StencilMode.disabled,
                 ColorMode.alphaBlended, CullFaceMode.disabled, uniforms, "rain_particles",
-                this.particlesVx, this.particlesIdx, particlesSegments);
+                this.particlesVx!, this.particlesIdx!, particlesSegments);
         };
 
         // Distortion only

@@ -14,7 +14,8 @@ import {HD, prepareHD} from '../../modules/hd_main';
 import {terrainEnabled} from '../style/terrain';
 import {Standard, prepareStandard} from '../../modules/standard_main';
 
-import type {ISource, SourceEvents, SourceVectorLayer} from './source';
+import type {ISource, SourceEvents} from './source';
+import type {SourceVectorLayer, TileJSON} from '../types/tilejson';
 import type {OverscaledTileID} from './tile_id';
 import type {Map} from '../ui/map';
 import type Dispatcher from '../util/dispatcher';
@@ -22,12 +23,17 @@ import type Tile from './tile';
 import type {Callback} from '../types/callback';
 import type {Cancelable} from '../types/cancelable';
 import type {VectorSourceSpecification, PromoteIdSpecification} from '../style-spec/types';
-import type {TileJSON} from '../types/tilejson';
 import type Actor from '../util/actor';
 import type {WorkerInbox} from '../util/actor_messages';
 import type {LoadVectorTileResult} from './load_vector_tile';
 import type {RequestParameters} from '../util/ajax';
 import type {WorkerSourceVectorTileRequest, WorkerSourceVectorTileResult} from './worker_source';
+
+// The stable ID field is specific to Mapbox-hosted vector tiles.
+// For now it's a predefined field, but in the future it could be dynamically determined.
+function getStableIdField(url?: string): 'id' | null {
+    return url && isMapboxURL(url) ? 'id' : null;
+}
 
 /**
  * A source containing vector tiles in [Mapbox Vector Tile format](https://docs.mapbox.com/vector-tiles/reference/).
@@ -72,6 +78,7 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
     // eslint-disable-next-line camelcase
     mapbox_logo?: boolean;
     promoteId?: PromoteIdSpecification | null;
+    _stableIdField: 'id' | null;
 
     _options: VectorSourceSpecification & {provider?: string | false; collectResourceTiming: boolean};
     _collectResourceTiming: boolean;
@@ -113,7 +120,8 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
         this._loaded = false;
 
         Object.assign(this, pick(options, ['url', 'scheme', 'tileSize', 'promoteId']));
-        this._options = {type: 'vector', ...options};
+        this._options = {type: 'vector', ...(options as Partial<typeof options> & {collectResourceTiming: boolean})};
+        this._stableIdField = getStableIdField(this.url);
 
         this._collectResourceTiming = !!options.collectResourceTiming;
 
@@ -226,13 +234,13 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
             for (const layer of tileJSON.vector_layers) {
                 this.vectorLayerIds.push(layer.id);
                 // Check if the layer source is localizable
-                if (tileJSON.worldview && tileJSON.worldview[layer.source]) {
+                if (tileJSON.worldview && tileJSON.worldview[layer.source!]) {
                     this.localizableLayerIds.add(layer.id);
                 }
             }
         }
 
-        this.tileBounds = TileBounds.fromTileJSON(tileJSON);
+        this.tileBounds = new TileBounds(tileJSON);
     }
 
     loaded(): boolean {
@@ -257,7 +265,7 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
     reload() {
         this.cancelTileJSONRequest();
         const fqid = makeFQID(this.id, this.scope);
-        this.load(() => this.map.style.clearSource(fqid));
+        this.load(() => this.map.style!.clearSource(fqid));
     }
 
     /**
@@ -300,6 +308,49 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
     setUrl(url: string): this {
         this.url = url;
         this._options.url = url;
+        this._stableIdField = getStableIdField(url);
+        this.reload();
+
+        return this;
+    }
+
+    /**
+     * Sets the source `minzoom` property and re-renders the map.
+     *
+     * @param {number} minzoom The minimum zoom level for which the source has tiles.
+     * @returns {VectorTileSource} Returns itself to allow for method chaining.
+     * @example
+     * map.addSource('source-id', {
+     *     type: 'vector',
+     *     url: 'mapbox://mapbox.mapbox-streets-v8'
+     * });
+     *
+     * // Show no tiles from this source below zoom level 4.
+     * map.getSource('source-id').setMinzoom(4);
+     */
+    setMinzoom(minzoom: number): this {
+        this._options.minzoom = minzoom;
+        this.reload();
+
+        return this;
+    }
+
+    /**
+     * Sets the source `maxzoom` property and re-renders the map.
+     *
+     * @param {number} maxzoom The maximum zoom level for which the source has tiles. Above this zoom level, the map overscales the tiles from this level.
+     * @returns {VectorTileSource} Returns itself to allow for method chaining.
+     * @example
+     * map.addSource('source-id', {
+     *     type: 'vector',
+     *     url: 'mapbox://mapbox.mapbox-streets-v8'
+     * });
+     *
+     * // Overscale the tiles of zoom level 10 at higher zoom levels.
+     * map.getSource('source-id').setMaxzoom(10);
+     */
+    setMaxzoom(maxzoom: number): this {
+        this._options.maxzoom = maxzoom;
         this.reload();
 
         return this;
@@ -369,6 +420,9 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
             showCollisionBoxes: this.map.showCollisionBoxes,
             showElevationIdDebug: this.map.painter ? this.map.painter._debugParams.showElevationIdDebug : false,
             promoteId: this.promoteId,
+            // Only global placement matches symbols across tiles by stable id
+            stableIdField: this.map._placementAlgorithm === 'global' ? this._stableIdField : null,
+            globalPlacement: this.map._placementAlgorithm === 'global',
             renderSourceType: tile.renderSourceType,
             frcCoverage: (() => {
                 const painter = this.map.painter;
@@ -395,7 +449,7 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
             elevation: HD.buildElevationRequestParams ?
                 HD.buildElevationRequestParams(this.map, tile, crossSourceElevationActive) : null,
             brightness: this.map.style ? (this.map.style.getBrightness() || 0.0) : 0.0,
-            extraShadowCaster: tile.isExtraShadowCaster,
+            extraShadowCaster: tile.isExtraShadowCaster!,
             tessellationStep: this.map._tessellationStep,
             scaleFactor: this.map.getScaleFactor(),
             worldview: this.map.getWorldview() || this.worldviewDefault,
@@ -409,7 +463,7 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
             params.localizableLayerIds = this.localizableLayerIds;
         }
 
-        params.request.collectResourceTiming = this._collectResourceTiming;
+        params.request!.collectResourceTiming = this._collectResourceTiming;
 
         if (isFresh) {
             // if workers are not ready to receive messages yet, use the idle time to preemptively
@@ -425,11 +479,11 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
                         // the worker will skip the network request if the data is already there
                         params.data = {
                             rawData: data.rawData.slice(0),
-                            headers: data.headers,
+                            headers: data.headers!,
                         };
 
                         if (tile.actor) {
-                            tile.request = tile.actor.sendCancelable('loadTile', params, {}, done.bind(this));
+                            tile.request = tile.actor.sendCancelable('loadTile', params, {}, done.bind(this) as Callback<unknown>);
                         }
                     }
                 }, true);
@@ -439,11 +493,11 @@ class VectorTileSource extends Evented<SourceEvents> implements ISource<'vector'
 
             } else {
 
-                tile.request = tile.actor.sendCancelable('loadTile', params, {}, done.bind(this));
+                tile.request = tile.actor!.sendCancelable('loadTile', params, {}, done.bind(this) as Callback<unknown>);
             }
 
         } else {
-            tile.request = tile.actor.sendCancelable('reloadTile', params, {}, done.bind(this));
+            tile.request = tile.actor!.sendCancelable('reloadTile', params, {}, done.bind(this) as Callback<unknown>);
         }
 
         function done(this: VectorTileSource, err?: Error | null, data?: WorkerSourceVectorTileResult | null) {

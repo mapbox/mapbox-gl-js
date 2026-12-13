@@ -1,0 +1,91 @@
+{
+  "version": 8,
+  "description": "The raised line of the inside test, queried at its geometry on the ground, where nothing is drawn because line-z-offset lifts the line away from it. No feature may be returned.",
+  "metadata": {
+    "test": {
+      "width": 500,
+      "height": 500,
+      "queryGeometry": [
+        250,
+        273
+      ],
+      "skip-test": [
+        {
+          "platform-tag-contains": "web",
+          "reason": "not-implemented: queries of elevated lines in gl-js"
+        }
+      ]
+    }
+  },
+  "center": [
+    -74.522,
+    39.92
+  ],
+  "pitch": 50.0,
+  "zoom": 7,
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "lineMetrics": true,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "coordinates": [
+                [
+                  -75.27794350797524,
+                  40.33078919429582
+                ],
+                [
+                  -75.01012323154488,
+                  39.90314311923615
+                ],
+                [
+                  -74.59061430630902,
+                  39.783849471360696
+                ],
+                [
+                  -73.7927499895415,
+                  39.756863952199296
+                ],
+                [
+                  -73.08578758461162,
+                  39.316495235925856
+                ],
+                [
+                  -72.72453756451036,
+                  39.003256490353124
+                ]
+              ],
+              "type": "LineString"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "line-elevated",
+      "type": "line",
+      "source": "line",
+      "layout": {
+        "line-z-offset": [
+          "*",
+          100000.0,
+          [
+            "line-progress"
+          ]
+        ]
+      },
+      "paint": {
+        "line-color": "purple",
+        "line-width": 10
+      },
+      "interactive": true
+    }
+  ]
+}

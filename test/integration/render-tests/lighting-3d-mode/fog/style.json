@@ -10,6 +10,12 @@
           "setStyle",
           "local://styles/chicago.json"
         ],
+        ["wait"],
+        ["removeLayer", "poi_label"],
+        ["removeLayer", "road_major_label"],
+        ["removeLayer", "place_label_other"],
+        ["removeLayer", "place_label_city"],
+        ["removeLayer", "country_label"],
         [
           "setZoom",
           13
@@ -57,9 +63,6 @@
         [
           "wait"
         ]
-      ],
-      "ignore-metrics": [
-        {"platform-tag-contains": "native", "reason": "Flaky, under development"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "native", "threshold": 0.00017},

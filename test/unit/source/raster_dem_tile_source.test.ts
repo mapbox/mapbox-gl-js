@@ -28,7 +28,8 @@ function createSource(options: Partial<RasterDEMSourceSpecification>, transformC
         transform: {angle: 0, pitch: 0, showCollisionBoxes: false},
         _getMapId: () => 1,
         _requestManager: new RequestManager(transformCallback),
-        getWorldview: () => undefined
+        style: {clearSource: () => {}},
+        getWorldview: (): undefined => undefined
     } as unknown as MapboxMap);
 
     source.on('error', (e) => {
@@ -61,6 +62,17 @@ describe('RasterTileSource', () => {
         source.load();
         expect(source.serialize()).toEqual({type: "raster-dem", ...options});
         await waitFor(source, 'data');
+    });
+
+    test('supports maxzoom property updates', async () => {
+        const source = createSource({tiles: ['http://example.com/{z}/{x}/{y}.png']});
+        await waitFor(source, 'data');
+
+        source.setMaxzoom(10);
+        await waitFor(source, 'data');
+
+        expect(source.maxzoom).toEqual(10);
+        expect(source.serialize()).toEqual({type: 'raster-dem', tiles: ['http://example.com/{z}/{x}/{y}.png'], maxzoom: 10});
     });
 
     test('transforms request for TileJSON URL', async () => {
@@ -123,7 +135,7 @@ describe('RasterTileSource', () => {
             getActor() {
                 return {
                     // eslint-disable-next-line @typescript-eslint/require-await
-                    async send(_type: string, _params: unknown) { return null; },
+                    async send(_type: string, _params: unknown): Promise<null> { return null; },
                     sendCancelable(type: string, params: unknown, _options: unknown, callback: (err?: Error | null, result?: unknown) => void) {
                         Promise.resolve(this.send(type, params))
                             .then((result) => callback(null, result))
@@ -144,7 +156,7 @@ describe('RasterTileSource', () => {
         source.map = {
             _requestManager: new RequestManager(),
             _refreshExpiredTiles: true,
-            getWorldview: () => undefined,
+            getWorldview: (): undefined => undefined,
         } as unknown as MapboxMap;
         source.tiles = ['http://example.com/{z}/{x}/{y}.png'];
 
@@ -265,9 +277,9 @@ describe('RasterDEMTileSource provider', () => {
             _getMapId: () => 1,
             _requestManager: new RequestManager(),
             _refreshExpiredTiles: true,
-            style: {clearSource: () => {}, getLut: () => null, getBrightness: () => 0.0},
+            style: {clearSource: () => {}, getLut: (): null => null, getBrightness: () => 0.0},
             painter: {},
-            getWorldview: () => undefined,
+            getWorldview: (): undefined => undefined,
         } as unknown as MapboxMap);
 
         return {source, sendSpy};
@@ -340,9 +352,9 @@ describe('RasterDEMTileSource provider', () => {
             _getMapId: () => 1,
             _requestManager: new RequestManager(),
             _refreshExpiredTiles: true,
-            style: {clearSource: () => {}, getLut: () => null, getBrightness: () => 0.0},
+            style: {clearSource: () => {}, getLut: (): null => null, getBrightness: () => 0.0},
             painter: {},
-            getWorldview: () => undefined,
+            getWorldview: (): undefined => undefined,
         } as unknown as MapboxMap);
 
         const e = await errorPromise;

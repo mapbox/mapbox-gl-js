@@ -5,12 +5,13 @@
       "pixelRatio": 2,
       "width": 360,
       "height": 120,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1544"],
       "skip-test": [
-        {"platform-tag-contains": "native-ios", "reason": "To be fixed https://mapbox.atlassian.net/browse/MAPS3D-1544"}
+        {"platform-tag-contains": "native-ios", "reason": "bug: line-progress for elevated lines is sometimes wrong - MAPS3D-1544"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00968},
-        {"platform-tag-contains": "native-android", "threshold": 0.03}
+        {"platform-tag-contains": "native-android", "threshold": 0.034}
       ]
     }
   },

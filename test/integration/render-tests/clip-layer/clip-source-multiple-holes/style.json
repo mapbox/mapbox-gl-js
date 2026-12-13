@@ -1,0 +1,174 @@
+{
+  "description": "A clip layer's source polygon with three holes clips symbols everywhere except inside each of its holes: the three icons in the holes remain, the one above them is removed.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 64
+    }
+  },
+  "zoom": 0.5,
+  "center": [
+    0,
+    0
+  ],
+  "sprite": "local://sprites/sprite",
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "MultiPoint",
+        "coordinates": [
+          [
+            -20,
+            0
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            20,
+            0
+          ],
+          [
+            0,
+            10
+          ]
+        ]
+      }
+    },
+    "polygon": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -30,
+              -14
+            ],
+            [
+              -30,
+              14
+            ],
+            [
+              30,
+              14
+            ],
+            [
+              30,
+              -14
+            ],
+            [
+              -30,
+              -14
+            ]
+          ],
+          [
+            [
+              -25,
+              -5
+            ],
+            [
+              -15,
+              -5
+            ],
+            [
+              -15,
+              5
+            ],
+            [
+              -25,
+              5
+            ],
+            [
+              -25,
+              -5
+            ]
+          ],
+          [
+            [
+              -5,
+              -5
+            ],
+            [
+              5,
+              -5
+            ],
+            [
+              5,
+              5
+            ],
+            [
+              -5,
+              5
+            ],
+            [
+              -5,
+              -5
+            ]
+          ],
+          [
+            [
+              15,
+              -5
+            ],
+            [
+              25,
+              -5
+            ],
+            [
+              25,
+              5
+            ],
+            [
+              15,
+              5
+            ],
+            [
+              15,
+              -5
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "polygon",
+      "type": "fill",
+      "source": "polygon",
+      "paint": {
+        "fill-color": "rgba(0, 0, 255, 0.1)"
+      }
+    },
+    {
+      "id": "symbol",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": "rocket-12",
+        "icon-allow-overlap": true
+      }
+    },
+    {
+      "id": "clip",
+      "type": "clip",
+      "source": "polygon",
+      "layout": {
+        "clip-layer-types": [
+          "symbol"
+        ]
+      }
+    }
+  ]
+}

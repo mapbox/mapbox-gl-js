@@ -7,12 +7,7 @@
       "operations": [
         ["wait"]
       ],
-      "skip-test": [
-        {"platform-tag-contains": "swiftshader", "reason": "Wrong clear color"}
-      ],
-      "ignore-metrics": [
-        {"platform-tag-contains": "native", "reason": "Under development"}
-      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4289"],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.001}
       ]

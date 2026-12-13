@@ -2,7 +2,7 @@ import assert from '../../../src/style-spec/util/assert';
 import Point from '@mapbox/point-geometry';
 import {register} from '../../../src/util/web_worker_transfer';
 import {ELEVATION_CLIP_MARGIN, MARKUP_ELEVATION_BIAS, PROPERTY_ELEVATION_ID} from '../../elevation/elevation_constants';
-import {ElevationFeatureSampler, EdgeIterator, elevationIdDebugColor, mergeElevationFeatures, type ElevationFeature, type Range} from '../../elevation/elevation_feature';
+import {ElevationFeatureSampler, EdgeIterator, elevationIdDebugColor, mergeElevationFeatures, type ElevationFeature} from '../../elevation/elevation_feature';
 import {getElevationFeature, getOverlappingElevationParts} from '../../elevation/get_elevation_feature';
 import {tileToMeter} from '../../../src/geo/mercator_coordinate';
 import {clipLines, lineSubdivision, type LineInfo} from '../../../src/util/line_clipping';
@@ -10,6 +10,7 @@ import EXTENT from '../../../src/style-spec/data/extent';
 import {FrcSegmentData, buildFrcLevelSegments} from '../frc_segment_builder';
 import {featureFrcLevel, matchesCoverageSourceLayer} from '../frc_road_classes';
 
+import type {Range} from '../../../src/util/util';
 import type {ElevationParams} from '../../../src/source/elevation_coverage_snapshot';
 import type {CanonicalTileID} from '../../../src/source/tile_id';
 import type {BucketFeature} from '../../../src/data/bucket';
@@ -18,12 +19,12 @@ import type {Subsegment} from '../../../src/data/bucket/line_bucket';
 
 function computeSegNextDir(info: LineInfo, line: Point[]) {
     assert(line.length > 1);
-    return info.nextPoint.sub(line.at(-2)).unit();
+    return info.nextPoint.sub(line.at(-2)!).unit();
 }
 
 function computeSegPrevDir(info: LineInfo, line: Point[]) {
     assert(line.length > 1);
-    return line[1].sub(info.prevPoint).unit();
+    return line[1]!.sub(info.prevPoint).unit();
 }
 
 /**
@@ -116,7 +117,7 @@ export class LineHDExtension {
             const tiled = getElevationFeature(feature, elevationFeatures, elevationParams ? elevationParams.registry : undefined, canonical);
             const hasId = feature.properties != null &&
                 Object.hasOwn(feature.properties, PROPERTY_ELEVATION_ID) &&
-                !Number.isNaN(+feature.properties[PROPERTY_ELEVATION_ID]);
+                !Number.isNaN(+(feature.properties[PROPERTY_ELEVATION_ID] as number));
 
             // Defer/hide only applies to lines; circle/fill render flat on a miss.
 
@@ -158,8 +159,12 @@ export class LineHDExtension {
 
                     const sampler = new ElevationFeatureSampler(canonical, elevationTileId);
                     const col = bucket.showElevationIdDebug ? elevationIdDebugColor(elevation.id) : null;
+                    // int16 words per vertex (a_pos_normal is the first 2 int16 words of the layout);
+                    // derived from bytesPerElement rather than hardcoded so it can't drift out of sync
+                    // with LineLayoutArray's layout (e.g. the a_feature_index field added for line UBOs).
+                    const int16Stride = bucket.layoutVertexArray.bytesPerElement / 2;
                     for (let i = vertexOffset; i < bucket.layoutVertexArray.length; i++) {
-                        const point = new Point(bucket.layoutVertexArray.int16[i * 6] >> 1, bucket.layoutVertexArray.int16[i * 6 + 1] >> 1);
+                        const point = new Point(bucket.layoutVertexArray.int16[i * int16Stride]! >> 1, bucket.layoutVertexArray.int16[i * int16Stride + 1]! >> 1);
 
                         const height = sampler.pointElevation(point, elevation, MARKUP_ELEVATION_BIAS);
                         this.updateHeightRange(height);
@@ -214,8 +219,8 @@ export class LineHDExtension {
         const linesInfo: LineInfo[] = [];
         const clippedLines = clipLines(geometry, -ELEVATION_CLIP_MARGIN, -ELEVATION_CLIP_MARGIN, EXTENT + ELEVATION_CLIP_MARGIN, EXTENT + ELEVATION_CLIP_MARGIN, linesInfo);
         for (let i = 0; i < clippedLines.length; i++) {
-            const line = clippedLines[i];
-            const info = linesInfo[i];
+            const line = clippedLines[i]!;
+            const info = linesInfo[i]!;
 
             const subseg: Subsegment = {
                 progress: {min: info.progress.min, max: info.progress.max},
@@ -224,7 +229,7 @@ export class LineHDExtension {
             };
 
             const multiLineMetricsIndex = hasMapboxLineMetrics && info.parentIndex > 0 ? info.parentIndex : null;
-            bucket.addLine(line, feature, canonical, join, cap, miterLimit, roundLimit, subseg, multiLineMetricsIndex);
+            bucket.addLine(line, feature, canonical, join, cap, miterLimit, roundLimit, subseg, multiLineMetricsIndex!);
         }
 
         bucket.fillNonElevatedRoadSegment(vertexOffset);
@@ -277,10 +282,10 @@ export class LineHDExtension {
  * @private
  */
 export function maybeAttachLineHDExt(bucket: LineBucket, coverageSourceLayers: string[] | null | undefined): void {
-    const elevationReference = bucket.layers[0].layout.get('line-elevation-reference');
+    const elevationReference = bucket.layers[0]!.layout.get('line-elevation-reference');
     const elevationEnabled = elevationReference === 'hd-road-markup';
     const frcEnabled = !!coverageSourceLayers && coverageSourceLayers.length > 0 &&
-        matchesCoverageSourceLayer(coverageSourceLayers, bucket.layers[0].source, bucket.sourceLayerName);
+        matchesCoverageSourceLayer(coverageSourceLayers, bucket.layers[0]!.source, bucket.sourceLayerName);
     if (!elevationEnabled && !frcEnabled) return;
     bucket.hdExt = new LineHDExtension(elevationEnabled, frcEnabled);
 }

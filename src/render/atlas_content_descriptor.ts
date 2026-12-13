@@ -41,7 +41,7 @@ function combineHash(hash: number, value: number): number {
 function addDescriptors(images: Map<StringifiedImageVariant, StyleImage>, imageVersions: ImageVersionsMap, descriptors: ImageDescriptor[], variantCache?: Map<StringifiedImageVariant, ImageVariant>) {
     for (const [id] of images.entries()) {
         // Use cached variant if available to avoid re-parsing
-        const imageVariant = (variantCache && variantCache.get(id)) || ImageVariant.parse(id);
+        const imageVariant = (variantCache && variantCache.get(id)) || ImageVariant.parse(id)!;
         const imageId = imageVariant.id.toString();
         const version = imageVersions.get(imageId) || 0;
 
@@ -66,7 +66,7 @@ export type ImageVersionsMap = Map<string, number>;
 export class AtlasContentDescriptor {
     hash: number;
     requiresMipMaps: boolean;
-    private scope: string;
+    scope: string;
 
     private iconDescriptors: ImageDescriptor[];
     private patternDescriptors: ImageDescriptor[];
@@ -77,13 +77,13 @@ export class AtlasContentDescriptor {
         imageVersions: ImageVersionsMap,
         lut: LUT | null,
         scope: string = '',
-        variantCache?: Map<StringifiedImageVariant, ImageVariant>
+        variantCache?: Map<StringifiedImageVariant, ImageVariant>,
+        mapAlignedIcons: boolean = false
     ) {
         this.scope = scope;
         this.iconDescriptors = [];
         this.patternDescriptors = [];
-        // Mipmaps are required when patterns are present
-        this.requiresMipMaps = patterns.size > 0;
+        this.requiresMipMaps = patterns.size > 0 || (mapAlignedIcons && icons.size > 0);
 
         // Process icon images
         addDescriptors(icons, imageVersions, this.iconDescriptors, variantCache);
@@ -118,6 +118,7 @@ export class AtlasContentDescriptor {
             seed = combineHash(seed, descriptor.sx);
             seed = combineHash(seed, descriptor.sy);
         }
+        seed = combineHash(seed, this.requiresMipMaps ? 1 : 0);
         this.hash = seed;
     }
 
@@ -143,7 +144,7 @@ export class AtlasContentDescriptor {
         let j = 0;
         if (subset.length > superset.length) return false;
         while (i < subset.length && j < superset.length) {
-            const cmp = compareFn(subset[i], superset[j]);
+            const cmp = compareFn(subset[i]!, superset[j]!);
             if (cmp === 0) {
                 // Found a match, advance both
                 i++;

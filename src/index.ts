@@ -16,7 +16,6 @@ import Point from '@mapbox/point-geometry';
 import MercatorCoordinate from './geo/mercator_coordinate';
 import {Evented} from './util/evented';
 import config, {setAccessToken, setBaseApiUrl, setMaxParallelImageRequests, getDracoUrl, setDracoUrl, getMeshoptUrl, setMeshoptUrl, getBuildingGenUrl, setBuildingGenUrl} from './util/config';
-import {setRTLTextPlugin, getRTLTextPluginStatus} from './source/rtl_text_plugin';
 import {addTileProvider} from './source/tile_provider';
 import {getWorkerCount, setWorkerCount} from './util/worker_pool';
 import WorkerClass from './util/worker_class';
@@ -42,13 +41,13 @@ export type * from './source/source_types';
 export type * from './types/deprecated-aliases';
 
 export type {PointLike} from './types/point-like';
-export type {PluginStatus} from './source/rtl_text_plugin';
 
 export type {Event, ErrorEvent} from './util/evented';
 export type {GeoJSONFeature, TargetFeature} from './util/vectortile_to_geojson';
 export type {InteractionEvent} from './ui/interactions';
 export type {PaddingOptions} from './geo/edge_insets';
 export type {RequestParameters, RequestTransformFunction, ResourceType} from './util/ajax';
+export type {PerformanceStatisticsOptions, PerformanceStatistics} from './util/performance_statistics';
 export type {LngLatLike, LngLatBoundsLike} from './geo/lng_lat';
 
 export type {FeatureSelector} from './style/style';
@@ -67,7 +66,7 @@ export type {GeolocateControlOptions} from './ui/control/geolocate_control';
 export type {NavigationControlOptions} from './ui/control/navigation_control';
 export type {FullscreenControlOptions} from './ui/control/fullscreen_control';
 export type {AttributionControlOptions} from './ui/control/attribution_control';
-export type {MapOptions, IControl, ControlPosition} from './ui/map';
+export type {MapOptions, IControl, ControlPosition, ControlOffset, AddControlOptions} from './ui/map';
 export type {FontstackCompositing} from './style/glyph_loader';
 export type {AnimationOptions, CameraOptions, EasingOptions} from './ui/camera';
 export type {AnimationFrameProvider} from './ui/animation_frame_provider';
@@ -90,8 +89,6 @@ export type {
 const exported = {
     version,
     supported,
-    setRTLTextPlugin,
-    getRTLTextPluginStatus,
     setSdkInfo,
     addTileProvider,
     Map,
@@ -161,8 +158,8 @@ const exported = {
         return config.ACCESS_TOKEN;
     },
 
-    set accessToken(token: string) {
-        setAccessToken(token);
+    set accessToken(token: string | null | undefined) {
+        setAccessToken(token!);
     },
 
     /**
@@ -177,8 +174,8 @@ const exported = {
         return config.API_URL;
     },
 
-    set baseApiUrl(url: string) {
-        setBaseApiUrl(url);
+    set baseApiUrl(url: string | null | undefined) {
+        setBaseApiUrl(url!);
     },
 
     /**
@@ -276,7 +273,7 @@ const exported = {
      * mapboxgl.workerClass = MapboxGLWorker;
      */
     get workerClass(): Class<Worker> {
-        return WorkerClass.workerClass;
+        return WorkerClass.workerClass!;
     },
 
     set workerClass(klass: Class<Worker>) {
@@ -379,30 +376,6 @@ const exported = {
  *     alert('Your browser does not support Mapbox GL');
  * }
  * @see [Example: Check for browser support](https://www.mapbox.com/mapbox-gl-js/example/check-for-support/)
- */
-
-/**
- * Sets the map's [RTL text plugin](https://www.mapbox.com/mapbox-gl-js/plugins/#mapbox-gl-rtl-text).
- * Necessary for supporting the Arabic and Hebrew languages, which are written right-to-left. Mapbox Studio loads this plugin by default.
- *
- * @function setRTLTextPlugin
- * @param {string} pluginURL URL pointing to the Mapbox RTL text plugin source.
- * @param {Function} callback Called with an error argument if there is an error, or no arguments if the plugin loads successfully.
- * @param {boolean} lazy If set to `true`, MapboxGL will defer loading the plugin until right-to-left text is encountered, and
- * right-to-left text will be rendered only after the plugin finishes loading.
- * @example
- * mapboxgl.setRTLTextPlugin('https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-rtl-text/v0.4.0/mapbox-gl-rtl-text.js');
- * @see [Example: Add support for right-to-left scripts](https://www.mapbox.com/mapbox-gl-js/example/mapbox-gl-rtl-text/)
- */
-
-/**
- * Gets the map's [RTL text plugin](https://www.mapbox.com/mapbox-gl-js/plugins/#mapbox-gl-rtl-text) status.
- * The status can be `unavailable` (not requested or removed), `loading`, `loaded`, or `error`.
- * If the status is `loaded` and the plugin is requested again, an error will be thrown.
- *
- * @function getRTLTextPluginStatus
- * @example
- * const pluginStatus = mapboxgl.getRTLTextPluginStatus();
  */
 
 export default exported;

@@ -9,7 +9,7 @@ import type Style from '../../src/style/style';
 import type {CanonicalTileID} from '../../src/source/tile_id';
 import type {ElevationCoverageSnapshot} from '../../src/source/elevation_coverage_snapshot';
 
-type SourceCacheTiles = {_tiles: Record<string, Tile>; _sourceLoaded?: boolean; used?: boolean};
+type SourceCacheTiles = {_tiles: Map<number, Tile>; _sourceLoaded?: boolean; used?: boolean};
 
 /// Signature of provider tiles covering featureTile; changes on add, remove, or reparse.
 function coverageSignature(snapshot: ElevationCoverageSnapshot, featureTile: CanonicalTileID): string {
@@ -47,9 +47,8 @@ function areElevationProvidersReady(style: Style, providerFQIDs: Set<string>): b
         const sc = resolveIngestSourceCache(style, fqid) as unknown as SourceCacheTiles | undefined;
         if (!sc) return false;
         if (!sc._sourceLoaded) return false;
-        for (const key in sc._tiles) {
-            const tile = sc._tiles[key];
-            if (tile && (tile.state === 'loading' || tile.state === 'reloading')) return false;
+        for (const tile of sc._tiles.values()) {
+            if (tile.state === 'loading' || tile.state === 'reloading') return false;
         }
     }
     return true;
@@ -75,7 +74,7 @@ export function layerHasMvtRoadElevation(layer: TypedStyleLayer): boolean {
 
 function hasElevationConsumers(style: Style): boolean {
     for (const layerId in style._mergedLayers) {
-        if (layerHasMvtRoadElevation(style._mergedLayers[layerId])) return true;
+        if (layerHasMvtRoadElevation(style._mergedLayers[layerId]!)) return true;
     }
     return false;
 }
@@ -84,7 +83,7 @@ function hasElevationConsumers(style: Style): boolean {
 export function collectElevationConsumerSourceFQIDs(style: Style): Set<string> {
     const consumers = new Set<string>();
     for (const layerId in style._mergedLayers) {
-        const layer = style._mergedLayers[layerId];
+        const layer = style._mergedLayers[layerId]!;
         if (layerHasMvtRoadElevation(layer)) {
             consumers.add(makeFQID(layer.source, layer.scope));
         }
@@ -97,7 +96,7 @@ export function collectElevationProviderSourceFQIDs(style: Style): Set<string> {
     const consumerFQIDs = collectElevationConsumerSourceFQIDs(style);
     const providers = new Set<string>();
     for (const layerId in style._mergedLayers) {
-        const layer = style._mergedLayers[layerId];
+        const layer = style._mergedLayers[layerId]!;
         if (!layer.source || !layerContributesHdRoadElevation(layer)) continue;
         const fqid = makeFQID(layer.source, layer.scope);
         if (consumerFQIDs.has(fqid)) continue;
@@ -133,7 +132,7 @@ export function crossSourceElevationEnabledForStyle(style: Style): boolean {
 export function collectElevationIngestSourceFQIDs(style: Style): Set<string> {
     const ingest = new Set<string>();
     for (const layerId in style._mergedLayers) {
-        const layer = style._mergedLayers[layerId];
+        const layer = style._mergedLayers[layerId]!;
         if (!layer.source || !layerContributesHdRoadElevation(layer)) continue;
         ingest.add(makeFQID(layer.source, layer.scope));
     }
@@ -150,7 +149,7 @@ export function reparseElevationConsumerTiles(
 ): void {
     const consumerFQIDs = new Set<string>();
     for (const layerId in style._mergedLayers) {
-        const layer = style._mergedLayers[layerId];
+        const layer = style._mergedLayers[layerId]!;
         if (layer.visibility !== 'none' && layerHasMvtRoadElevation(layer)) {
             consumerFQIDs.add(makeFQID(layer.source, layer.scope));
         }
@@ -168,12 +167,10 @@ export function reparseElevationConsumerTiles(
         for (const cacheFqid in cacheMap) {
             if (!consumerFQIDs.has(cacheFqid)) continue;
             const sc = cacheMap[cacheFqid] as unknown as SourceCacheTiles & {_reloadTile: (id: number, state: string) => void};
-            for (const key in sc._tiles) {
-                const tile = sc._tiles[key];
-                if (!tile) continue;
+            for (const [id, tile] of sc._tiles) {
                 if (shouldReload && !shouldReload(tile)) continue;
                 tile.hasDeferredElevationFeatures = false;
-                sc._reloadTile(+key, 'reloading');
+                sc._reloadTile(id, 'reloading');
             }
         }
     }
@@ -291,9 +288,8 @@ export function updateElevationCoverage(style: Style, state: HdElevationState) {
         const sourceCache = resolveIngestSourceCache(style, fqid);
         if (!sourceCache) continue;
         const tiles = (sourceCache as unknown as SourceCacheTiles)._tiles;
-        for (const key in tiles) {
-            const tile = tiles[key];
-            if (!tile || !tile.loaded()) continue;
+        for (const tile of tiles.values()) {
+            if (!tile.loaded()) continue;
             const features = tile.parsedElevationFeatures;
             if (features === undefined) {
                 allIngestElevationParsed = false;

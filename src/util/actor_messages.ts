@@ -1,12 +1,12 @@
 import type {ConfigOptions} from '../style-spec/types/config_options';
 import type {GlyphMap, FontStacks} from '../render/glyph_manager';
+import type {LocalGlyphConfig} from '../render/local_glyph_rasterizer';
 import type {ImageId, StringifiedImageId} from '../style-spec/expression/types/image_id';
 import type {ImageRasterizationTasks, RasterizedImageMap} from '../render/image_manager';
 import type {LayerSpecification, ProjectionSpecification, SourceSpecification} from '../style-spec/types';
 import type {LoadGeoJSONRequest} from '../source/geojson_source';
 import type {LoadGeoJSONResult} from '../source/geojson_worker_source';
 import type {OverscaledTileID} from '../source/tile_id';
-import type {PluginState} from '../source/rtl_text_plugin';
 import type {StyleImageMap} from '../style/style_image';
 import type {TDecodingResult, TProcessingBatch} from '../data/mrt/types';
 import type {Source} from '../source/source';
@@ -33,9 +33,10 @@ type GlobalParams = {
         BUILDING_GEN_URL?: string;
     },
     contextOptions?: {
-        maxBindingPoints: number;
         maxUniformBlockSizeDwords: number;
-    }
+    },
+    // Set when workers may rasterize local glyphs themselves instead of requesting them from main
+    localGlyphs?: LocalGlyphConfig;
 };
 
 /**
@@ -48,7 +49,7 @@ export type WorkerInbox = {
     };
 
     'checkIfReady': {
-        params: void;
+        params: null;
         result: void;
     };
 
@@ -162,11 +163,6 @@ export type WorkerInbox = {
     'setProjection': {
         params: ProjectionSpecification;
         result: void;
-    };
-
-    'syncRTLPluginState': {
-        params: PluginState;
-        result: boolean;
     };
 
     'updateLayers': {

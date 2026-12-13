@@ -6,7 +6,7 @@ import Point from '@mapbox/point-geometry';
 import assert from '../../../src/style-spec/util/assert';
 import {BuildingBucket, prepareBuildingGen} from '../../../modules/hd_worker';
 
-import type {Layout, Transitionable, Transitioning, PossiblyEvaluated, ConfigOptions} from '../../../src/style/properties';
+import type {PossiblyEvaluated, ConfigOptions} from '../../../src/style/properties';
 import type {Bucket, BucketParameters} from '../../../src/data/bucket';
 import type {DEMSampler} from '../../../src/terrain/elevation';
 import type {FeatureState} from '../../../src/style-spec/expression';
@@ -21,11 +21,7 @@ import type {RuntimeModuleType} from '../../../src/style/style_layer';
 class BuildingStyleLayer extends StyleLayer {
     override type!: 'building';
 
-    override _unevaluatedLayout!: Layout<LayoutProps>;
     override layout!: PossiblyEvaluated<LayoutProps>;
-
-    override _transitionablePaint!: Transitionable<PaintProps>;
-    override _transitioningPaint!: Transitioning<PaintProps>;
     override paint!: PossiblyEvaluated<PaintProps>;
 
     constructor(layer: LayerSpecification, scope: string, lut: LUT | null, options?: ConfigOptions | null) {
@@ -53,6 +49,13 @@ class BuildingStyleLayer extends StyleLayer {
         return this.paint.get('building-cutoff-fade-range');
     }
 
+    override isPlacementAffectedByPaintChanges(prev: unknown): boolean {
+        const prevPaint = prev as this['paint'];
+        // Symbols with symbol-z-elevate are raised onto the building height scaled by these properties (see BuildingIndex).
+        return this.paint.get('building-vertical-scale') !== prevPaint.get('building-vertical-scale') ||
+            (this.paint.get('building-opacity') > 0) !== (prevPaint.get('building-opacity') > 0);
+    }
+
     override hasShadowPass(): boolean {
         return this.paint.get('building-cast-shadows');
     }
@@ -67,6 +70,11 @@ class BuildingStyleLayer extends StyleLayer {
 
     override is3D(terrainEnabled?: boolean): boolean {
         return true;
+    }
+
+    override hasBlended3DDepthPrepass(): boolean {
+        const opacity = this.paint.get('building-opacity');
+        return opacity > 0 && opacity < 1 && this.paint.get('building-vertical-scale') > 0;
     }
 
     override queryRadius(bucket: Bucket): number {
@@ -105,8 +113,7 @@ class BuildingStyleLayer extends StyleLayer {
 
         const screenQuery = queryGeometry.queryGeometry;
         const projectedQueryGeometry = screenQuery.isPointQuery() ? screenQuery.screenBounds : screenQuery.screenGeometry;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        return checkIntersection(projectedBase, projectedTop, projectedQueryGeometry);
+        return checkIntersection(projectedBase!, projectedTop!, projectedQueryGeometry);
     }
 }
 

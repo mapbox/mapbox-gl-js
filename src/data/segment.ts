@@ -10,8 +10,9 @@ export type Segment = {
     primitiveOffset: number;
     vertexLength: number;
     primitiveLength: number;
+    // per layer, then per program: shadow and color passes draw the same segments with different programs
     vaos: {
-        [_: string]: VertexArrayObject;
+        [_: string]: Map<WebGLProgram, VertexArrayObject>;
     };
     batchIndex?: number; // UBO batch index for symbol batching
 };
@@ -31,7 +32,7 @@ class SegmentVector {
         sortKey?: number,
         batchIndex?: number,
     ): Segment {
-        let segment: Segment = this.segments.at(-1);
+        let segment: Segment | undefined = this.segments.at(-1);
         if (numVertices > SegmentVector.MAX_VERTEX_ARRAY_LENGTH) warnOnce(`Max vertices per segment is ${SegmentVector.MAX_VERTEX_ARRAY_LENGTH}: bucket requested ${numVertices}`);
         // Force new segment if batch index differs (for UBO batching)
         const batchIndexDiffers = batchIndex !== undefined && segment && segment.batchIndex !== undefined && segment.batchIndex !== batchIndex;
@@ -66,7 +67,7 @@ class SegmentVector {
     destroy() {
         for (const segment of this.segments) {
             for (const k in segment.vaos) {
-                segment.vaos[k].destroy();
+                for (const vao of segment.vaos[k]!.values()) vao.destroy();
             }
         }
     }

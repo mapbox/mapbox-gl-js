@@ -4,6 +4,7 @@ import {warnOnce} from "../../src/util/util";
 import {vec2} from "gl-matrix";
 import {PROPERTY_ELEVATION_ID} from "./elevation_constants";
 import {computeBounds, type Bounds} from "../../src/style-spec/util/geometry_util";
+import {scaleGeometryToExtent} from "../../src/data/scale_geometry";
 
 import type Point from "@mapbox/point-geometry";
 
@@ -25,10 +26,8 @@ export interface Result {
     features: Feature[];
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Convert = (value: any) => any;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Setter = (value: any) => void;
+type Convert = (value: number) => number;
+type Setter = (value: number) => void;
 
 class PropertyParser {
     feature!: VectorTileFeature;
@@ -40,15 +39,15 @@ class PropertyParser {
         this._valid = true;
 
         // Geometry is required to exist
-        this._geometry = feature.loadGeometry();
-        if (this._geometry.length === 0 || this._geometry[0].length === 0) {
+        this._geometry = scaleGeometryToExtent(feature.loadGeometry(), feature.extent);
+        if (this._geometry.length === 0 || this._geometry[0]!.length === 0) {
             this._valid = false;
         }
 
         return this;
     }
 
-    geometry(setter: Setter, convert: Convert) {
+    geometry<T>(setter: (value: T) => void, convert: (geometry: Point[][]) => T) {
         if (this._valid) {
             setter(convert(this._geometry));
         }
@@ -69,7 +68,7 @@ class PropertyParser {
     }
 
     private get(name: string, required: boolean, setter: Setter, convert?: Convert): PropertyParser {
-        const value = Object.hasOwn(this.feature.properties, name) ? +this.feature.properties[name] : undefined;
+        const value = Object.hasOwn(this.feature.properties, name) ? +this.feature.properties[name]! : undefined;
         if (this._valid && value !== undefined && !Number.isNaN(value)) {
             if (convert) {
                 setter(convert(value));
@@ -112,25 +111,17 @@ class VersionSchema {
 const schemaV100 = new VersionSchema(
     (parser: PropertyParser, feature: VectorTileFeature, out: Feature) => {
         return parser.reset(feature)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require(PROPERTY_ELEVATION_ID, value => { out.id = value; })
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .optional('fixed_height_relative', value => { out.constantHeight = value; }, ElevationFeatureParser.decodeRelativeHeight)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .geometry(value => { out.bounds = value; }, computeBounds)
             .success();
     },
     (parser: PropertyParser, feature: VectorTileFeature, out: Vertex) => {
         return parser.reset(feature)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require(PROPERTY_ELEVATION_ID, value => { out.id = value; })
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require('elevation_idx', value => { out.idx = value; })
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require('extent', value => { out.extent = value; })
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require("height_relative", value => { out.height = value; }, ElevationFeatureParser.decodeRelativeHeight)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .geometry(value => { out.position = value; }, ElevationFeatureParser.getPoint)
             .success();
     }
@@ -143,25 +134,17 @@ const schemaV100 = new VersionSchema(
 const schemaV101 = new VersionSchema(
     (parser: PropertyParser, feature: VectorTileFeature, out: Feature) => {
         return parser.reset(feature)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require(PROPERTY_ELEVATION_ID, value => { out.id = value; })
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .optional('fixed_height', value => { out.constantHeight = value; }, ElevationFeatureParser.decodeMetricHeight)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .geometry(value => { out.bounds = value; }, computeBounds)
             .success();
     },
     (parser: PropertyParser, feature: VectorTileFeature, out: Vertex) => {
         return parser.reset(feature)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require(PROPERTY_ELEVATION_ID, value => { out.id = value; })
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require('elevation_idx', value => { out.idx = value; })
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require('extent', value => { out.extent = value; })
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .require("height", value => { out.height = value; }, ElevationFeatureParser.decodeMetricHeight)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             .geometry(value => { out.position = value; }, ElevationFeatureParser.getPoint)
             .success();
     }
@@ -169,7 +152,7 @@ const schemaV101 = new VersionSchema(
 
 export abstract class ElevationFeatureParser {
     static getPoint(points: Point[][]): vec2 {
-        return vec2.fromValues(points[0][0].x, points[0][0].y);
+        return vec2.fromValues(points[0]![0]!.x, points[0]![0]!.y);
     }
 
     static decodeRelativeHeight(height: number) {

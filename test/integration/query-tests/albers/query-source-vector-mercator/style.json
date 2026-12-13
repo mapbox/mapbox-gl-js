@@ -1,6 +1,6 @@
 {
   "version": 8,
-  "_comment": "Mercator twin of query-source-vector-albers; same source layer, same filter, and deliberately the same expected.json.",
+  "description": "Mercator twin of query-source-vector-albers; same source layer, same filter, and deliberately the same expected.json.",
   "metadata": {
     "test": {
       "width": 512,
@@ -19,10 +19,11 @@
           "IS"
         ]
       },
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2143"],
       "skip-test": [
         {
           "platform-tag-contains": "web",
-          "reason": "querySourceFeatures is driven by metadata.test.querySource, which only the native render-test runner implements; the gl-js query harness reads queryGeometry only."
+          "reason": "runner-limitation: the gl-js query harness reads only queryGeometry, not metadata.test.querySource (querySourceFeatures) - GLJS-2143"
         }
       ]
     }

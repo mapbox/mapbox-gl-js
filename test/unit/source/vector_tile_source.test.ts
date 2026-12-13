@@ -675,35 +675,6 @@ describe('VectorTileSource', () => {
         }
     });
 
-    test('respects TileJSON.extra_bounds', async () => {
-        const source = createSource({
-            minzoom: 0,
-            maxzoom: 22,
-            attribution: "Mapbox",
-            tiles: ["http://example.com/{z}/{x}/{y}.png"],
-            // eslint-disable-next-line camelcase
-            extra_bounds: [
-                [-18.716583, 34.608345, 48.080292, 73.128931],  // Europe/Northern Africa region
-                [122.871094, 26.431228, 158.730469, 46.800059], // East Asia region
-                [-129.550781, 19.642588, -64.335938, 53.540307] // North America region
-            ]
-        });
-        const e = await waitFor(source, "data");
-        if (e.sourceDataType === 'metadata') {
-            // Tile in South America - should be outside all bounds
-            expect(source.hasTile(new OverscaledTileID(8, 0, 8, 133, 177))).toBeFalsy();
-
-            // Tile in Europe (part of extra_bounds[0])
-            expect(source.hasTile(new OverscaledTileID(8, 0, 8, 136, 87))).toBeTruthy();
-
-            // Tile in East Asia (part of extra_bounds[1])
-            expect(source.hasTile(new OverscaledTileID(8, 0, 8, 217, 98))).toBeTruthy();
-
-            // Tile in North America (part of extra_bounds[2])
-            expect(source.hasTile(new OverscaledTileID(8, 0, 8, 75, 96))).toBeTruthy();
-        }
-    });
-
     test('does not error on invalid bounds', async () => {
         const source = createSource({
             minzoom: 0,
@@ -736,6 +707,41 @@ describe('VectorTileSource', () => {
             expect(source.hasTile(new OverscaledTileID(8, 0, 8, 96, 132))).toBeFalsy();
             expect(source.hasTile(new OverscaledTileID(8, 0, 8, 95, 132))).toBeTruthy();
         }
+    });
+
+    function captureStableIdField(placementAlgorithm) {
+        mockFetch({
+            'mapbox.mapbox-streets-v8.json': () => new Response(JSON.stringify({
+                minzoom: 0,
+                maxzoom: 22,
+                tiles: ["http://example.com/{z}/{x}/{y}.png"]
+            }))
+        });
+        const source = createSource({url: "mapbox://mapbox.mapbox-streets-v8"}, {customAccessToken: 'key'});
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        source.map._placementAlgorithm = placementAlgorithm;
+        return new Promise((resolve) => {
+            source.dispatcher = wrapDispatcher({
+                send(type, params) {
+                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+                    if (type === 'loadTile') resolve(params.stableIdField);
+                    return new Promise(() => {});
+                }
+            });
+            source.on('data', (e) => {
+                if (e.sourceDataType === 'metadata') {
+                    source.loadTile({tileID: new OverscaledTileID(10, 0, 10, 5, 5), uid: 0, renderSourceType: RenderSourceType.Other}, () => {});
+                }
+            });
+        });
+    }
+
+    test('sends the stable id field of a Mapbox source to the worker with global placement', async () => {
+        expect(await captureStableIdField('global')).toEqual('id');
+    });
+
+    test('does not send the stable id field of a Mapbox source to the worker with default placement', async () => {
+        expect(await captureStableIdField('default')).toBeNull();
     });
 
     test('respects collectResourceTiming parameter on source', async () => {
@@ -843,6 +849,34 @@ describe('VectorTileSource', () => {
         }
     });
 
+    test('supports minzoom property updates', async () => {
+        mockFetch({
+            '/source.json': () => new Response(JSON.stringify(sourceFixture))
+        });
+        const source = createSource({url: '/source.json'});
+        await waitFor(source, 'data');
+
+        source.setMinzoom(4);
+        await waitFor(source, 'data');
+
+        expect(source.minzoom).toEqual(4);
+        expect(source.serialize()).toEqual({type: 'vector', url: '/source.json', minzoom: 4});
+    });
+
+    test('supports maxzoom property updates', async () => {
+        mockFetch({
+            '/source.json': () => new Response(JSON.stringify(sourceFixture))
+        });
+        const source = createSource({url: '/source.json'});
+        await waitFor(source, 'data');
+
+        source.setMaxzoom(6);
+        await waitFor(source, 'data');
+
+        expect(source.maxzoom).toEqual(6);
+        expect(source.serialize()).toEqual({type: 'vector', url: '/source.json', maxzoom: 6});
+    });
+
     test('non-AJAX error propagates through loadTile callback', async () => {
         const source = createSource({
             tiles: ["http://example.com/{z}/{x}/{y}.pbf"]
@@ -933,7 +967,6 @@ describe('VectorTileSource', () => {
         // Abort mid-transform, then let the transform resolve.
         tile.aborted = true;
         source.abortTile(tile);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
         resolveTransform({url: 'http://example.com/10/5/5.png'});
 
         await new Promise(resolve => { setTimeout(resolve, 0); });

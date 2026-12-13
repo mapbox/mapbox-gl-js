@@ -20,7 +20,7 @@ import {clamp, warnOnce} from '../util/util';
 import assert from '../style-spec/util/assert';
 import {vec3, mat4, vec4} from 'gl-matrix';
 import Color from '../style-spec/util/color';
-import StencilMode from '../gl/stencil_mode';
+import StencilMode, {STENCIL_MASK_BIT} from '../gl/stencil_mode';
 import {DepthStencilAttachment} from '../gl/value';
 import {drawTerrainRaster} from './draw_terrain_raster';
 import {Elevation} from './elevation';
@@ -42,7 +42,7 @@ import {number as interpolate} from '../style-spec/util/interpolate';
 import type Framebuffer from '../gl/framebuffer';
 import type Program from '../render/program';
 import type {Callback} from '../types/callback';
-import type {Map} from '../ui/map';
+import type {Map as MapboxMap} from '../ui/map';
 import type Painter from '../render/painter';
 import type Style from '../style/style';
 import type {TypedStyleLayer} from '../style/style_layer/typed_style_layer';
@@ -112,8 +112,7 @@ class TerrainInternalSource extends Evented {
     roundZoom: boolean;
     reparseOverscaled: boolean;
     worldview?: string;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    map: any;
+    map?: MapboxMap;
 
     constructor(id: string, type: string, tileSize: number, minzoom: number, maxzoom: number, reparseOverscaled: boolean) {
         super();
@@ -132,7 +131,7 @@ class TerrainInternalSource extends Evented {
 }
 
 class MockSourceCache extends SourceCache {
-    constructor(map: Map) {
+    constructor(map: MapboxMap) {
         const source = new TerrainInternalSource(
             'mock-dem', 'raster-dem', 512,
             0, Math.ceil(map.transform.maxZoom),
@@ -164,7 +163,7 @@ class ProxySourceCache extends SourceCache {
     renderCachePool: Array<number>;
     proxyCachedFBO: Partial<Record<string | number, Partial<Record<string | number, number>>>>;
 
-    constructor(map: Map) {
+    constructor(map: MapboxMap) {
 
         const source = new TerrainInternalSource(
             'proxy', 'geojson', 512,
@@ -194,30 +193,30 @@ class ProxySourceCache extends SourceCache {
             reparseOverscaled: this._source.reparseOverscaled
         });
 
-        const incoming: Record<string, string> = idealTileIDs.reduce((acc, tileID) => {
-            acc[tileID.key] = '';
-            if (!this._tiles[tileID.key]) {
+        const incoming = new Set<number>();
+        for (const tileID of idealTileIDs) {
+            incoming.add(tileID.key);
+            if (!this._tiles.has(tileID.key)) {
                 const tile = new Tile(tileID, this._source.tileSize * tileID.overscaleFactor(), transform.tileZoom, undefined, undefined, this._source.worldview);
                 tile.state = 'loaded';
-                this._tiles[tileID.key] = tile;
+                this._tiles.set(tileID.key, tile);
             }
-            return acc;
-        }, {});
+        }
 
-        for (const id in this._tiles) {
-            if (!(id in incoming)) {
+        for (const [id, tile] of this._tiles) {
+            if (!incoming.has(id)) {
                 this.freeFBO(id);
-                this._tiles[id].unloadVectorData();
-                delete this._tiles[id];
+                tile.unloadVectorData();
+                this._tiles.delete(id);
             }
         }
     }
 
-    freeFBO(id: string) {
+    freeFBO(id: number) {
         const fbos = this.proxyCachedFBO[id];
         if (fbos !== undefined) {
             const fboIds = (Object.values(fbos));
-            this.renderCachePool.push(...fboIds);
+            this.renderCachePool.push(...fboIds as number[]);
             delete this.proxyCachedFBO[id];
         }
     }
@@ -285,11 +284,13 @@ export class Terrain extends Elevation {
     };
     proxySourceCache: ProxySourceCache;
     renderingToTexture!: boolean;
+    // Key of the proxy tile currently being rendered in renderBatch, so that draw
+    // functions can resolve proxied coordinates for source caches other than their own.
+    _currentProxyKey: number | null | undefined;
     _style!: Style;
     _mockSourceCache: MockSourceCache;
     orthoMatrix: Float32Array;
     enabled!: boolean;
-    renderMode: number;
 
     _visibleDemTiles: Array<Tile>;
     _sourceTilesOverlap: {
@@ -485,10 +486,10 @@ export class Terrain extends Elevation {
     calculateExaggeration(transform: Transform): number {
         if (this._attenuationRange && transform.zoom >= Math.ceil(this._attenuationRange[1])) {
             const terrainStyle = this._style.terrain;
-            return terrainStyle.getExaggeration(transform.zoom);
+            return terrainStyle!.getExaggeration(transform.zoom);
         }
         const previousAltitude = this._previousCameraAltitude;
-        const altitude = transform.getFreeCameraOptions().position.z / transform.pixelsPerMeter * transform.worldSize;
+        const altitude = transform.getFreeCameraOptions().position!.z / transform.pixelsPerMeter * transform.worldSize;
         this._previousCameraAltitude = altitude;
         // 2 meters as threshold for constant sea elevation movement.
         const altitudeDelta = previousAltitude != null ? (altitude - previousAltitude) : Number.MAX_VALUE;
@@ -569,7 +570,7 @@ export class Terrain extends Elevation {
 
     _onStyleDataEvent(event: MapDataEvent) {
         if (event.dataType === 'source' && event.coord) {
-            this._clearRenderCacheForTile(event.sourceCacheId, event.coord);
+            this._clearRenderCacheForTile(event.sourceCacheId!, event.coord);
         } else if (event.dataType === 'style') {
             this.invalidateRenderCache = true;
             this._evaluationZoom = undefined;
@@ -589,7 +590,7 @@ export class Terrain extends Elevation {
         this.proxySourceCache.deallocRenderCache();
         if (this._style) {
             for (const id in this._style._mergedSourceCaches) {
-                this._style._mergedSourceCaches[id].usedForTerrain = false;
+                this._style._mergedSourceCaches[id]!.usedForTerrain = false;
             }
         }
     }
@@ -677,17 +678,17 @@ export class Terrain extends Elevation {
         const sourceCaches = this._style._mergedSourceCaches;
 
         for (const fqid in sourceCaches) {
-            const sourceCache = sourceCaches[fqid];
+            const sourceCache = sourceCaches[fqid]!;
             if (!sourceCache.used) continue;
             // Provider caches created mid-frame carry no draped geometry; skip.
             if (!sourceCache.transform) continue;
             if (sourceCache !== this.sourceCache) this.resetTileLookupCache(sourceCache.id);
-            this._setupProxiedCoordsForOrtho(sourceCache, sourcesCoords[fqid], previousProxyToSource);
+            this._setupProxiedCoordsForOrtho(sourceCache, sourcesCoords[fqid]!, previousProxyToSource);
             if (sourceCache.usedForTerrain) continue;
             const coordinates = sourcesCoords[fqid];
             if (sourceCache.getSource().reparseOverscaled || sourceCache._isRasterElevatedOverTerrain) {
                 // Do this for layers that are not rasterized to proxy tile.
-                this._assignTerrainTiles(coordinates);
+                this._assignTerrainTiles(coordinates!);
             }
         }
 
@@ -732,7 +733,7 @@ export class Terrain extends Elevation {
         const context = this.painter.context;
         const gl = context.gl;
         for (const key in this.terrainTileForTile) {
-            const tile = this.terrainTileForTile[key];
+            const tile = this.terrainTileForTile[key]!;
             const dem = tile.dem;
             if (dem && (!tile.demTexture || tile.needsDEMTextureUpload)) {
                 context.activeTexture.set(gl.TEXTURE1);
@@ -745,7 +746,7 @@ export class Terrain extends Elevation {
         proxyTile: Tile,
         demTile: Tile | null | undefined,
         uniforms: UniformValues<TerrainUniformsType>,
-        uniformSuffix?: string | null,
+        uniformSuffix?: '_prev' | null,
     ): boolean {
         if (!demTile || demTile.demTexture == null)
             return false;
@@ -770,7 +771,7 @@ export class Terrain extends Elevation {
         let nonzero = 0;
         const min = this._visibleDemTiles.reduce((acc, tile) => {
             if (!tile.dem) return acc;
-            const m = tile.dem.tree.minimums[0];
+            const m = tile.dem.tree.minimums[0]!;
             acc += m;
             if (m > 0) nonzero++;
             return acc;
@@ -832,7 +833,7 @@ export class Terrain extends Elevation {
         };
 
         const setDemSizeUniform = (demTexture: Texture) => {
-            uniforms['u_dem_size'] = demTexture.size[0] === 1 ? 1 : demTexture.size[0] - 2;
+            uniforms['u_dem_size'] = demTexture.size![0] === 1 ? 1 : demTexture.size![0] - 2;
         };
 
         let demTexture: Texture | null = null;
@@ -840,23 +841,23 @@ export class Terrain extends Elevation {
             demTexture = this.emptyDEMTexture;
         } else if (prevDemTile && demTile) {
             // Both DEM textures are expected to be correctly set if geomorphing is enabled
-            demTexture = demTile.demTexture;
+            demTexture = demTile.demTexture!;
             context.activeTexture.set(gl.TEXTURE4);
-            (prevDemTile.demTexture).bind(filteringForDemTile(prevDemTile), gl.CLAMP_TO_EDGE);
+            (prevDemTile.demTexture)!.bind(filteringForDemTile(prevDemTile), gl.CLAMP_TO_EDGE);
             uniforms["u_dem_lerp"] = morphingPhase;
         } else {
-            demTile = this.terrainTileForTile[tile.tileID.key];
-            demTexture = this._prepareDemTileUniforms(tile, demTile, uniforms) ?
-                (demTile.demTexture) : this.emptyDEMTexture;
+            demTile = this.terrainTileForTile[tile.tileID.key]!;
+            demTexture = (this._prepareDemTileUniforms(tile, demTile, uniforms) ?
+                (demTile.demTexture) : this.emptyDEMTexture)!;
         }
         assert(demTexture);
         context.activeTexture.set(gl.TEXTURE2);
         if (demTexture) {
             setDemSizeUniform(demTexture);
-            demTexture.bind(filteringForDemTile(demTile), gl.CLAMP_TO_EDGE);
+            demTexture.bind(filteringForDemTile(demTile!), gl.CLAMP_TO_EDGE);
         }
 
-        this.painter.setupDepthForOcclusion(options && options.useDepthForOcclusion, program, uniforms);
+        this.painter.setupDepthForOcclusion((options && options.useDepthForOcclusion)!, program, uniforms);
 
         if (options && options.useMeterToDem && demTile) {
             const meterToDEM = (1 << demTile.tileID.canonical.z) * mercatorZfromAltitude(1, this.painter.transform.center.lat) * this.sourceCache.getSource().tileSize;
@@ -899,13 +900,9 @@ export class Terrain extends Elevation {
         context.bindFramebuffer.set(null);
         context.viewport.set([0, 0, painter.width, painter.height]);
 
-        painter.gpuTimingDeferredRenderStart();
-
         this.renderingToTexture = false;
         drawTerrainRaster(painter, this, this.proxySourceCache, accumulatedDrapes, this._updateTimestamp);
         this.renderingToTexture = true;
-
-        painter.gpuTimingDeferredRenderEnd();
 
         accumulatedDrapes.splice(0, accumulatedDrapes.length);
     }
@@ -928,7 +925,7 @@ export class Terrain extends Elevation {
         const proxies = this.proxiedCoords[proxySourceCache.id];
 
         // Consume batch of sequential drape layers and move next
-        const drapedLayerBatch = this._drapedRenderBatches.shift();
+        const drapedLayerBatch = this._drapedRenderBatches.shift()!;
         assert(drapedLayerBatch.start === startLayerIndex);
 
         const layerIds = painter.style.order;
@@ -943,11 +940,11 @@ export class Terrain extends Elevation {
         this._updateFBOs(emissiveTextureFormat);
 
         let poolIndex = 0;
-        for (const proxy of proxies) {
+        for (const proxy of proxies!) {
             // bind framebuffer and assign texture to the tile (texture used in drawTerrainRaster).
             const tile = proxySourceCache.getTileByID(proxy.proxyTileKey);
-            const renderCacheIndex = proxySourceCache.proxyCachedFBO[proxy.key] ? proxySourceCache.proxyCachedFBO[proxy.key][startLayerIndex] : undefined;
-            const fbo = renderCacheIndex !== undefined ? proxySourceCache.renderCache[renderCacheIndex] : this.pool[poolIndex++];
+            const renderCacheIndex = proxySourceCache.proxyCachedFBO[proxy.key] ? proxySourceCache.proxyCachedFBO[proxy.key]![startLayerIndex] : undefined;
+            const fbo = renderCacheIndex !== undefined ? proxySourceCache.renderCache[renderCacheIndex]! : this.pool[poolIndex++]!;
             const useRenderCache = renderCacheIndex !== undefined;
 
             tile.texture = fbo.tex;
@@ -978,15 +975,16 @@ export class Terrain extends Elevation {
 
             let currentStencilSource: string | null | undefined; // There is no need to setup stencil for the same source for consecutive layers.
             for (let j = drapedLayerBatch.start; j <= drapedLayerBatch.end; ++j) {
-                const layer = painter.style._mergedLayers[layerIds[j]];
+                const layer = painter.style._mergedLayers[layerIds[j]!]!;
                 const hidden = layer.isHidden(painter.transform.zoom);
                 assert(this._style.isLayerDraped(layer) || hidden);
                 if (hidden) continue;
 
                 const sourceCache = painter.style.getLayerSourceCache(layer);
-                const proxiedCoords = sourceCache ? this.proxyToSource[proxy.key][sourceCache.id] : [proxy];
+                const proxiedCoords = sourceCache ? this.proxyToSource[proxy.key]![sourceCache.id] : [proxy];
                 if (!proxiedCoords) continue; // when tile is not loaded yet for the source cache.
 
+                this._currentProxyKey = proxy.key;
                 const coords = (proxiedCoords as Array<OverscaledTileID>);
                 context.viewport.set([0, 0, fbo.fb.width, fbo.fb.height]);
                 if (currentStencilSource !== (sourceCache ? sourceCache.id : null)) {
@@ -1002,11 +1000,11 @@ export class Terrain extends Elevation {
             const isLastBatch = this._drapedRenderBatches.length === 0;
             if (isLastBatch) {
                 for (const id of this._pendingGroundEffectLayers) {
-                    const layer = painter.style._mergedLayers[layerIds[id]];
+                    const layer = painter.style._mergedLayers[layerIds[id]!]!;
                     if (layer.isHidden(painter.transform.zoom)) continue;
 
                     const sourceCache = painter.style.getLayerSourceCache(layer);
-                    const proxiedCoords = sourceCache ? this.proxyToSource[proxy.key][sourceCache.id] : [proxy];
+                    const proxiedCoords = sourceCache ? this.proxyToSource[proxy.key]![sourceCache.id] : [proxy];
                     if (!proxiedCoords) continue;
 
                     const coords = (proxiedCoords as Array<OverscaledTileID>);
@@ -1028,13 +1026,11 @@ export class Terrain extends Elevation {
             }
             if (poolIndex === FBO_POOL_SIZE) {
                 poolIndex = 0;
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                 this.renderToBackBuffer(accumulatedDrapes);
             }
         }
 
         // Reset states and render last drapes
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         this.renderToBackBuffer(accumulatedDrapes);
         this.renderingToTexture = false;
 
@@ -1049,30 +1045,13 @@ export class Terrain extends Elevation {
         assert(this._drapedRenderBatches.length === 0);
     }
 
-    isLayerOrderingCorrect(style: Style): boolean {
-        const layerCount = style.order.length;
-
-        let drapedMax = -1;
-        let immediateMin = layerCount;
-        for (let i = 0; i < layerCount; ++i) {
-            const layer = style._mergedLayers[style.order[i]];
-            if (this._style.isLayerDraped(layer)) {
-                drapedMax = Math.max(drapedMax, i);
-            } else {
-                immediateMin = Math.min(immediateMin, i);
-            }
-        }
-
-        return immediateMin > drapedMax;
-    }
-
     override getMinElevationBelowMSL(): number {
         let min = 0.0;
         // The maximum DEM error in meters to be conservative (SRTM).
         const maxDEMError = 30.0;
         this._visibleDemTiles.filter(tile => tile.dem).forEach(tile => {
-            const minMaxTree = tile.dem.tree;
-            min = Math.min(min, minMaxTree.minimums[0]);
+            const minMaxTree = tile.dem!.tree;
+            min = Math.min(min, minMaxTree.minimums[0]!);
         });
         return min === 0.0 ? min : (min - maxDEMError) * this._exaggeration;
     }
@@ -1095,7 +1074,7 @@ export class Terrain extends Elevation {
             const maxx = (x + 1) / tiles;
             const miny = y / tiles;
             const maxy = (y + 1) / tiles;
-            const tree = tile.dem.tree;
+            const tree = tile.dem!.tree;
 
             return {
                 minx, miny, maxx, maxy,
@@ -1107,7 +1086,7 @@ export class Terrain extends Elevation {
         preparedTiles.sort((a, b) => {
             const at = a.t !== null ? a.t : Number.MAX_VALUE;
             const bt = b.t !== null ? b.t : Number.MAX_VALUE;
-            return at - bt;
+            return at! - bt!;
         });
 
         for (const obj of preparedTiles) {
@@ -1116,7 +1095,7 @@ export class Terrain extends Elevation {
 
             // Perform more accurate raycast against the dem tree. First intersection is the closest on
             // as all tiles are sorted from closest to furthest
-            const tree = obj.tile.dem.tree;
+            const tree = obj.tile.dem!.tree;
             const t = tree.raycast(obj.minx, obj.miny, obj.maxx, obj.maxy, pos, dir, exaggeration);
 
             if (t != null)
@@ -1136,14 +1115,14 @@ export class Terrain extends Elevation {
         tex.bind(gl.LINEAR, gl.CLAMP_TO_EDGE);
 
         const fb = context.createFramebuffer(bufferSize[0], bufferSize[1], 1, null);
-        fb.colorAttachment0.set(tex.texture);
+        fb.colorAttachment0!.set(tex.texture);
 
         let emissiveTex: Texture | undefined;
         if (this._emissiveTexture !== 'none') {
             emissiveTex = new Texture(context, {width: bufferSize[0], height: bufferSize[1], data: null}, textureFormatFromEmissiveFormat(gl, this._emissiveTexture));
             emissiveTex.bind(gl.LINEAR, gl.CLAMP_TO_EDGE);
             fb.createColorAttachment(context, 1);
-            fb.colorAttachment1.set(emissiveTex.texture);
+            fb.colorAttachment1!.set(emissiveTex.texture);
         }
 
         fb.depthAttachment = new DepthStencilAttachment(context, fb.framebuffer);
@@ -1191,7 +1170,7 @@ export class Terrain extends Elevation {
             emissiveTex.bind(gl.LINEAR, gl.CLAMP_TO_EDGE);
             fbo.emissiveTex = emissiveTex;
             fb.createColorAttachment(context, 1);
-            fb.colorAttachment1.set(emissiveTex.texture);
+            fb.colorAttachment1!.set(emissiveTex.texture);
         } else {
             fbo.emissiveTex = undefined;
             fb.removeColorAttachment(context, 1);
@@ -1217,13 +1196,13 @@ export class Terrain extends Elevation {
         }
 
         for (const id in this._style._mergedSourceCaches) {
-            if (this._style._mergedSourceCaches[id].hasTransition()) {
+            if (this._style._mergedSourceCaches[id]!.hasTransition()) {
                 return true;
             }
         }
 
         const isTransitioning = (id: string) => {
-            const layer = this._style._mergedLayers[id];
+            const layer = this._style._mergedLayers[id]!;
             const isHidden = layer.isHidden(this.painter.transform.zoom);
             if (layer.type === 'hillshade') {
                 return !isHidden && layer.shouldRedrape();
@@ -1249,7 +1228,7 @@ export class Terrain extends Elevation {
 
         const clearSourceCaches: Record<string, boolean> = {};
         for (let i = 0; i < this._style.order.length; ++i) {
-            const layer = this._style._mergedLayers[this._style.order[i]];
+            const layer = this._style._mergedLayers[this._style.order[i]!]!;
             const sourceCache = this._style.getLayerSourceCache(layer);
             if (!sourceCache || clearSourceCaches[sourceCache.id]) continue;
 
@@ -1257,15 +1236,15 @@ export class Terrain extends Elevation {
             if (isHidden || layer.type !== 'line') continue;
 
             // Check if layer has a zoom dependent "line-width" or "line-emissive-strength" expression
-            const widthExpression = layer.widthExpression();
-            const emissiveStrengthExpression = layer.emissiveStrengthExpression();
+            const widthExpression = layer.getPaintPropertyValue('line-width')!.expression;
+            const emissiveStrengthExpression = layer.getPaintPropertyValue('line-emissive-strength')!.expression;
             if (!(widthExpression instanceof ZoomDependentExpression) &&
                 !(emissiveStrengthExpression instanceof ZoomDependentExpression)) continue;
 
             // Mark sourceCache as cleared
             clearSourceCaches[sourceCache.id] = true;
             for (const proxy of this.proxyCoords) {
-                const proxiedCoords = this.proxyToSource[proxy.key][sourceCache.id];
+                const proxiedCoords = this.proxyToSource[proxy.key]![sourceCache.id];
                 const coords = (proxiedCoords as Array<OverscaledTileID>);
                 if (!coords) continue;
 
@@ -1279,7 +1258,7 @@ export class Terrain extends Elevation {
     _clearRasterLayersFromRenderCache() {
         let hasRasterSource = false;
         for (const id in this._style._mergedSourceCaches) {
-            const sourceType = this._style._mergedSourceCaches[id]._source.type;
+            const sourceType = this._style._mergedSourceCaches[id]!._source.type;
             if (sourceType === 'raster' || sourceType === 'raster-dem' || sourceType === 'raster-array') {
                 hasRasterSource = true;
                 break;
@@ -1290,7 +1269,7 @@ export class Terrain extends Elevation {
 
         const clearSourceCaches: Record<string, string> = {};
         for (let i = 0; i < this._style.order.length; ++i) {
-            const layer = this._style._mergedLayers[this._style.order[i]];
+            const layer = this._style._mergedLayers[this._style.order[i]!]!;
             const sourceCache = this._style.getLayerSourceCache(layer);
             if (!sourceCache || clearSourceCaches[sourceCache.id]) continue;
 
@@ -1300,7 +1279,7 @@ export class Terrain extends Elevation {
             // Check if any raster tile is in a fading state
             const fadeDuration = layer.paint.get('raster-fade-duration');
             for (const proxy of this.proxyCoords) {
-                const proxiedCoords = this.proxyToSource[proxy.key][sourceCache.id];
+                const proxiedCoords = this.proxyToSource[proxy.key]![sourceCache.id];
                 const coords = (proxiedCoords as Array<OverscaledTileID>);
                 if (!coords) continue;
 
@@ -1332,14 +1311,14 @@ export class Terrain extends Elevation {
         this._pendingGroundEffectLayers = [];
 
         let currentLayer = 0;
-        let layer = this._style._mergedLayers[layerIds[currentLayer]];
-        while (!this._style.isLayerDraped(layer) && layer.isHidden(this.painter.transform.zoom) && ++currentLayer < layerCount) {
-            layer = this._style._mergedLayers[layerIds[currentLayer]];
+        let layer = this._style._mergedLayers[layerIds[currentLayer]!];
+        while (!this._style.isLayerDraped(layer!) && layer!.isHidden(this.painter.transform.zoom) && ++currentLayer < layerCount) {
+            layer = this._style._mergedLayers[layerIds[currentLayer]!];
         }
 
         let batchStart: number | undefined;
         for (; currentLayer < layerCount; ++currentLayer) {
-            const layer = this._style._mergedLayers[layerIds[currentLayer]];
+            const layer = this._style._mergedLayers[layerIds[currentLayer]!]!;
             if (layer.isHidden(this.painter.transform.zoom)) {
                 continue;
             }
@@ -1368,7 +1347,7 @@ export class Terrain extends Elevation {
         if (batches.length !== 0) {
             const lastBatch = batches.at(-1);
             const groundEffectLayersComeLast = this._pendingGroundEffectLayers.every((id: number) => {
-                return id > lastBatch.end;
+                return id > lastBatch!.end;
             });
             if (!groundEffectLayersComeLast) {
                 warnOnce('fill-extrusion with flood lighting and/or ground ambient occlusion should be moved to be on top of all draped layers.');
@@ -1390,8 +1369,8 @@ export class Terrain extends Elevation {
                 const used = (Object.values(psc.proxyCachedFBO));
                 psc.proxyCachedFBO = {};
                 for (let i = 0; i < used.length; ++i) {
-                    const fbos = (Object.values(used[i]));
-                    psc.renderCachePool.push(...fbos);
+                    const fbos = (Object.values(used[i]!));
+                    psc.renderCachePool.push(...fbos as number[]);
                 }
                 assert(psc.renderCache.length === psc.renderCachePool.length);
             }
@@ -1403,7 +1382,7 @@ export class Terrain extends Elevation {
         const coords = this.proxyCoords;
         const dirty = this._tilesDirty;
         for (let i = coords.length - 1; i >= 0; i--) {
-            const proxy = coords[i];
+            const proxy = coords[i]!;
             const tile = psc.getTileByID(proxy.key);
 
             if (psc.proxyCachedFBO[proxy.key] !== undefined) {
@@ -1415,7 +1394,7 @@ export class Terrain extends Elevation {
                 const current = this.proxyToSource[proxy.key];
                 let equal = 0;
                 for (const source in current) {
-                    const tiles = current[source];
+                    const tiles = current[source]!;
                     const prevTiles = prev[source];
                     if (!prevTiles || prevTiles.length !== tiles.length ||
                         tiles.some((t, index) => (t !== prevTiles[index] ||
@@ -1429,7 +1408,7 @@ export class Terrain extends Elevation {
                 }
                 // dirty === false: doesn't need to be rendered to, just use cached render.
                 for (const proxyFBO in psc.proxyCachedFBO[proxy.key]) {
-                    psc.renderCache[psc.proxyCachedFBO[proxy.key][proxyFBO]].dirty = equal < 0 || equal !== Object.values(prev).length;
+                    psc.renderCache[psc.proxyCachedFBO[proxy.key]![proxyFBO]!]!.dirty = equal < 0 || equal !== Object.values(prev).length;
                 }
             }
         }
@@ -1455,8 +1434,8 @@ export class Terrain extends Elevation {
                 }
                 if (index !== undefined) {
                     psc.proxyCachedFBO[id.key] = {};
-                    psc.proxyCachedFBO[id.key][batch.start] = index;
-                    psc.renderCache[index].dirty = true; // needs to be rendered to.
+                    psc.proxyCachedFBO[id.key]![batch.start] = index;
+                    psc.renderCache[index]!.dirty = true; // needs to be rendered to.
                 }
             }
         }
@@ -1480,7 +1459,7 @@ export class Terrain extends Elevation {
             stencilRange = proxiedCoords.length;
             this._overlapStencilMode.test = {func: gl.EQUAL, mask: 0xFF};
             this._overlapStencilType = 'Clip';
-        } else if (proxiedCoords[0].overscaledZ > proxiedCoords.at(-1).overscaledZ) {
+        } else if (proxiedCoords[0]!.overscaledZ > proxiedCoords.at(-1)!.overscaledZ) {
             stencilRange = 1;
             this._overlapStencilMode.test = {func: gl.GREATER, mask: 0xFF};
             this._overlapStencilType = 'Mask';
@@ -1488,7 +1467,11 @@ export class Terrain extends Elevation {
             this._overlapStencilType = false;
             return;
         }
-        if (this._stencilRef + stencilRange > 255) {
+        // Refs for a layer clipped per pixel (`raster-mask`, clip layers) must stay below the clip bit; see `STENCIL_MASK_BIT`.
+        const clippedPerPixel = (layer.type === 'raster' && !!layer.paint.get('raster-mask')) ||
+            ((layer.type === 'raster' || layer.type === 'custom') && !!this.painter.getClipsFor(layer));
+        const maxRef = clippedPerPixel ? STENCIL_MASK_BIT - 1 : 255;
+        if (this._stencilRef + stencilRange > maxRef) {
             context.clear({stencil: 0});
             this._stencilRef = 0;
         }
@@ -1501,6 +1484,26 @@ export class Terrain extends Elevation {
 
     clipOrMaskOverlapStencilType(): boolean {
         return this._overlapStencilType === 'Clip' || this._overlapStencilType === 'Mask';
+    }
+
+    // Returns the proxied coordinates of an arbitrary source cache for the proxy tile that is
+    // currently being drawn into. Used by draw functions that need geometry from a source other
+    // than their own layer's, e.g. `raster-mask`.
+    getCurrentProxiedCoords(sourceCacheId: string): Array<ProxiedTileID> | null | undefined {
+        if (this._currentProxyKey == null) return null;
+        const proxied = this.proxyToSource[this._currentProxyKey];
+        return proxied ? proxied[sourceCacheId] : null;
+    }
+
+    // The matrix drawing a tile into the proxy tile currently rendered to, or null when it doesn't overlap
+    // that proxy tile. Unlike getCurrentProxiedCoords, the tile doesn't need to be loaded.
+    getCurrentProxyMatrix(tileID: OverscaledTileID): Float32Array | null {
+        if (this._currentProxyKey == null) return null;
+        const proxy = this.proxyCoords.find(id => id.key === this._currentProxyKey);
+        if (!proxy || tileID.wrap !== proxy.wrap) return null;
+        const a = tileID.canonical, b = proxy.canonical;
+        if (!a.equals(b) && !a.isChildOf(b) && !b.isChildOf(a)) return null;
+        return this._createProxiedId(proxy, {tileID} as Tile, []).projMatrix as Float32Array;
     }
 
     stencilModeForRTTOverlap(id: OverscaledTileID): Readonly<StencilMode> {
@@ -1516,7 +1519,7 @@ export class Terrain extends Elevation {
             // 1. overlap is handled by proxy render to texture tiles (there is no overlap there)
             // 2. here we handle only brief zoom out semi-transparent color intensity flickering
             //    and that is avoided fine by stenciling primitives as part of drawing (instead of additional tile quad step).
-            this._overlapStencilMode.ref = this.painter._tileClippingMaskIDs[id.key];
+            this._overlapStencilMode.ref = this.painter._tileClippingMaskIDs.get(id.key)!;
         } // else this._overlapStencilMode.ref is set to a single value used per proxy tile, in _setupStencil.
         return this._overlapStencilMode;
     }
@@ -1525,14 +1528,15 @@ export class Terrain extends Elevation {
         const painter = this.painter;
         const context = this.painter.context;
         const gl = context.gl;
-        painter._tileClippingMaskIDs = {};
+        painter._tileClippingMaskIDs = new Map();
         context.setColorMode(ColorMode.disabled);
         context.setDepthMode(DepthMode.disabled);
 
         const program = painter.getOrCreateProgram('clippingMask');
 
         for (const tileID of proxiedCoords) {
-            const id = painter._tileClippingMaskIDs[tileID.key] = --ref;
+            const id = --ref;
+            painter._tileClippingMaskIDs.set(tileID.key, id);
             program.draw(painter, gl.TRIANGLES, DepthMode.disabled,
                 // Tests will always pass, and ref value will be written to stencil buffer.
                 new StencilMode({func: gl.ALWAYS, mask: 0}, id, 0xFF, gl.KEEP, gl.KEEP, gl.REPLACE),
@@ -1588,36 +1592,36 @@ export class Terrain extends Elevation {
             return this._setupProxiedCoordsForImageSource(sourceCache, sourceCoords, previousProxyToSource);
         }
         this._findCoveringTileCache[sourceCache.id] = this._findCoveringTileCache[sourceCache.id] || {};
-        const coords = this.proxiedCoords[sourceCache.id] = [];
+        const coords: Array<ProxiedTileID> = this.proxiedCoords[sourceCache.id] = [];
         const proxys = this.proxyCoords;
         for (let i = 0; i < proxys.length; i++) {
-            const proxyTileID = proxys[i];
+            const proxyTileID = proxys[i]!;
             const proxied = this._findTileCoveringTileID(proxyTileID, sourceCache);
             if (proxied) {
                 assert(proxied.hasData());
-                const id = this._createProxiedId(proxyTileID, proxied, previousProxyToSource[proxyTileID.key] && previousProxyToSource[proxyTileID.key][sourceCache.id]);
+                const id = this._createProxiedId(proxyTileID, proxied, (previousProxyToSource[proxyTileID.key] && previousProxyToSource[proxyTileID.key]![sourceCache.id])!);
                 coords.push(id);
-                this.proxyToSource[proxyTileID.key][sourceCache.id] = [id];
+                this.proxyToSource[proxyTileID.key]![sourceCache.id] = [id];
             }
         }
         let hasOverlap = false;
         const proxiesToSort = new Set<ProxiedTileID[]>();
         for (let i = 0; i < sourceCoords.length; i++) {
-            const tile = sourceCache.getTile(sourceCoords[i]);
+            const tile = sourceCache.getTile(sourceCoords[i]!);
             if (!tile || !tile.hasData()) continue;
             const proxy = this._findTileCoveringTileID(tile.tileID, this.proxySourceCache);
             // Don't add the tile if already added in loop above.
             if (proxy && proxy.tileID.canonical.z !== tile.tileID.canonical.z) {
-                const array = this.proxyToSource[proxy.tileID.key][sourceCache.id];
-                const id = this._createProxiedId(proxy.tileID, tile, previousProxyToSource[proxy.tileID.key] && previousProxyToSource[proxy.tileID.key][sourceCache.id]);
+                const array = this.proxyToSource[proxy.tileID.key]![sourceCache.id];
+                const id = this._createProxiedId(proxy.tileID, tile, (previousProxyToSource[proxy.tileID.key] && previousProxyToSource[proxy.tileID.key]![sourceCache.id])!);
                 if (!array) {
-                    this.proxyToSource[proxy.tileID.key][sourceCache.id] = [id];
+                    this.proxyToSource[proxy.tileID.key]![sourceCache.id] = [id];
                 } else {
                     array.splice(array.length - 1, 0, id);
                 }
-                const arr = this.proxyToSource[proxy.tileID.key][sourceCache.id];
-                if (!proxiesToSort.has(arr)) {
-                    proxiesToSort.add(arr);
+                const arr = this.proxyToSource[proxy.tileID.key]![sourceCache.id];
+                if (!proxiesToSort.has(arr!)) {
+                    proxiesToSort.add(arr!);
                 }
                 coords.push(id);
                 hasOverlap = true;
@@ -1642,7 +1646,7 @@ export class Terrain extends Elevation {
     }) {
         if (!sourceCache.getSource().loaded()) return;
 
-        const coords = this.proxiedCoords[sourceCache.id] = [];
+        const coords: Array<ProxiedTileID> = this.proxiedCoords[sourceCache.id] = [];
         const proxys = this.proxyCoords;
         const imageSource: ImageSource = sourceCache.getSource();
         // Special case where image is rendered outside of the map's bounds (eg. pole caps)
@@ -1671,18 +1675,18 @@ export class Terrain extends Elevation {
         };
 
         for (let i = 0; i < proxys.length; i++) {
-            const proxyTileID = proxys[i];
+            const proxyTileID = proxys[i]!;
             for (let j = 0; j < sourceCoords.length; j++) {
-                const tile = sourceCache.getTile(sourceCoords[j]);
+                const tile = sourceCache.getTile(sourceCoords[j]!);
                 if (!tile || !tile.hasData()) continue;
 
                 // Setup proxied -> proxy mapping only if image on given tile wrap intersects the proxy tile.
                 if (tileOutsideImage(proxyTileID, tile.tileID)) continue;
 
-                const id = this._createProxiedId(proxyTileID, tile, previousProxyToSource[proxyTileID.key] && previousProxyToSource[proxyTileID.key][sourceCache.id]);
-                const array = this.proxyToSource[proxyTileID.key][sourceCache.id];
+                const id = this._createProxiedId(proxyTileID, tile, (previousProxyToSource[proxyTileID.key] && previousProxyToSource[proxyTileID.key]![sourceCache.id])!);
+                const array = this.proxyToSource[proxyTileID.key]![sourceCache.id];
                 if (!array) {
-                    this.proxyToSource[proxyTileID.key][sourceCache.id] = [id];
+                    this.proxyToSource[proxyTileID.key]![sourceCache.id] = [id];
                 } else {
                     array.push(id);
                 }
@@ -1726,7 +1730,7 @@ export class Terrain extends Elevation {
         let tile: Tile | null | undefined = sourceCache.getTile(tileID);
         if (tile && tile.hasData()) return tile;
 
-        const lookup = this._findCoveringTileCache[sourceCache.id];
+        const lookup = this._findCoveringTileCache[sourceCache.id]!;
         const key = lookup[tileID.key];
         tile = key ? sourceCache.getTileByID(key) : null;
         if ((tile && tile.hasData()) || key === null) return tile;

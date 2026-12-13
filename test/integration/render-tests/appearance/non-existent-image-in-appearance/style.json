@@ -4,8 +4,9 @@
     "test": {
       "height": 32,
       "width": 32,
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2134"],
       "skip-test": [
-        {"platform-tag-contains": "web", "reason": "Broken in similar way as gl-native https://mapbox.atlassian.net/browse/MAPSNAT-3482"}
+        {"platform-tag-contains": "web", "reason": "bug: gl-js draws the layout icon when the icon-image of the active appearance does not exist - GLJS-2134"}
       ]
     }
   },

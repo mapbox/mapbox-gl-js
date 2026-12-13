@@ -12,6 +12,7 @@ import {ErrorEvent} from '../../../src/util/evented';
 import simulate, {constructTouch} from '../../util/simulate_interaction';
 import {fixedNum} from '../../util/fixed';
 import {makeFQID} from '../../../src/util/fqid';
+import {prepareDebug} from '../../../modules/debug';
 import {ImageId} from '../../../src/style-spec/expression/types/image_id';
 import {createConstElevationDEM, setMockElevationTerrain} from '../../util/dem_mock';
 import {getGlobalWorkerPool} from '../../../src/util/worker_pool_factory';
@@ -158,9 +159,9 @@ describe('Map', () => {
             await waitFor(map, "load");
             const fakeTileId = new OverscaledTileID(0, 0, 0, 0, 0);
             map.addSource('geojson', createStyleSource());
-            map.style.getOwnSourceCache('geojson')._tiles[fakeTileId.key] = new Tile(fakeTileId);
+            map.style.getOwnSourceCache('geojson')._tiles.set(fakeTileId.key, new Tile(fakeTileId));
             expect(map.areTilesLoaded()).toEqual(false);
-            map.style.getOwnSourceCache('geojson')._tiles[fakeTileId.key].state = 'loaded';
+            map.style.getOwnSourceCache('geojson')._tiles.get(fakeTileId.key).state = 'loaded';
             expect(map.areTilesLoaded()).toEqual(true);
         });
     });
@@ -176,9 +177,9 @@ describe('Map', () => {
             map.addSource('geojson', createStyleSource());
             const source = map.getSource('geojson');
             const fakeTileId = new OverscaledTileID(0, 0, 0, 0, 0);
-            map.style.getOwnSourceCache('geojson')._tiles[fakeTileId.key] = new Tile(fakeTileId);
+            map.style.getOwnSourceCache('geojson')._tiles.set(fakeTileId.key, new Tile(fakeTileId));
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            map.style.getOwnSourceCache('geojson')._tiles[fakeTileId.key].state = tileState;
+            map.style.getOwnSourceCache('geojson')._tiles.get(fakeTileId.key).state = tileState;
 
             return {map, source};
         }
@@ -387,6 +388,60 @@ describe('Map', () => {
 
             expect(map._update).toHaveBeenCalled();
             expect(map.resize).toHaveBeenCalled();
+        });
+    });
+
+    describe('debug overlay flags', () => {
+        for (const flag of ['showTimestamps', 'showCameraDebug', 'showLightDebug', 'showModelBounds'] as const) {
+            test(`${flag} is false by default`, () => {
+                const map = createMap();
+                expect(map[flag]).toEqual(false);
+            });
+
+            test(`${flag} setter stores the value`, () => {
+                const map = createMap();
+                map[flag] = true;
+                expect(map[flag]).toEqual(true);
+                map[flag] = false;
+                expect(map[flag]).toEqual(false);
+            });
+        }
+
+        test('showCameraDebug shows the camera state', async () => {
+            const map = createMap({center: [13.4, 52.5], zoom: 14.5, bearing: 45, pitch: 30});
+            map.showCameraDebug = true;
+            await prepareDebug();
+            map._render(0);
+            const element = map.getContainer().querySelector('.mapboxgl-camera-debug');
+            expect(element && element.textContent).toEqual('lat: 52.5000\nlon: 13.4000\nzoom: 14.50\nbearing: 45.00\npitch: 30.00');
+        });
+
+        test('showCameraDebug leaves out a zero bearing and pitch', async () => {
+            const map = createMap({center: [13.4, 52.5], zoom: 14.5});
+            map.showCameraDebug = true;
+            await prepareDebug();
+            map._render(0);
+            const element = map.getContainer().querySelector('.mapboxgl-camera-debug');
+            expect(element && element.textContent).toEqual('lat: 52.5000\nlon: 13.4000\nzoom: 14.50');
+        });
+
+        test('Map#remove removes the camera state', async () => {
+            const map = createMap();
+            const container = map.getContainer();
+            map.showCameraDebug = true;
+            await prepareDebug();
+            map._render(0);
+            map.remove();
+            expect(container.querySelector('.mapboxgl-camera-debug')).toEqual(null);
+        });
+
+        test('showCameraDebug set to false removes the camera state', async () => {
+            const map = createMap();
+            map.showCameraDebug = true;
+            await prepareDebug();
+            map._render(0);
+            map.showCameraDebug = false;
+            expect(map.getContainer().querySelector('.mapboxgl-camera-debug')).toEqual(null);
         });
     });
 
@@ -810,7 +865,6 @@ describe('Map', () => {
 
             await new Promise(resolve => {
                 source.on("data", (e) => {
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     if (e.sourceDataType === 'metadata') {
                         setTimeout(() => {
                             expect(clearSourceSpy).toHaveBeenCalledTimes(1);
@@ -875,7 +929,6 @@ describe('Map', () => {
 
             await new Promise(resolve => {
                 source.on("data", e => {
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     if (e.sourceDataType === 'metadata') {
                         setTimeout(() => {
                             expect(clearSourceSpy).toHaveBeenCalledTimes(1);
@@ -1016,6 +1069,18 @@ describe('Map', () => {
         await waitFor(map, "idle");
         expect(map.idle()).toBeTruthy();
         expect(!map.isMoving()).toBeTruthy();
+    });
+
+    test('Map#loaded() is true with precipitation', async () => {
+        const style = createStyle();
+        style.snow = {density: 1, intensity: 1};
+        const map = createMap({style});
+
+        await waitFor(map, "load");
+        await waitFor(map, "render");
+        await waitFor(map, "render");
+        expect(map.loaded()).toBeTruthy();
+        map.remove();
     });
 
     test('#removeLayer restores Map#loaded() to true', async () => {
@@ -1281,7 +1346,7 @@ describe('Map', () => {
 
         test('returns version string', () => {
             expect(version).toBeTruthy();
-            expect(version).toMatch(/^3\.[0-9]+\.[0-9]+(-(dev|alpha|beta|rc)\.[1-9])?$/);
+            expect(version).toMatch(/^3\.[0-9]+\.[0-9]+(-(dev|alpha|beta|rc)\.[1-9])?(-SNAPSHOT-.+)?$/);
         });
         test('cannot be set', () => {
             expect(() => {
@@ -1498,9 +1563,45 @@ test('Disallow usage of FQID separator in the public APIs', async () => {
     }
 });
 
+describe('Map telemetry event', () => {
+    test('sends the metrics with the map access token', async () => {
+        const map = createMap({accessToken: 'pk.custom', testMode: false});
+        const fetch = vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new window.Response()));
+        map.fire('telemetry', {eventType: 'metrics', attributes: [{name: 'maps/js/draw/mode', value: 'polygon'}]});
+        await new Promise(r => { setTimeout(r, 0); });
+        const request = fetch.mock.calls.map(([r]) => r as Request).find(r => r.url.startsWith('https://events.mapbox.com/'));
+        expect(new URL(request.url).searchParams.get('access_token')).toEqual('pk.custom');
+        const body = await request.text();
+        expect(body).toContain('"event":"metrics"');
+        expect(body).toContain('"attributes":[{"name":"maps/js/draw/mode","value":"polygon"}]');
+    });
+
+    test('sends any payload unchanged', async () => {
+        const map = createMap({accessToken: 'pk.custom', testMode: false});
+        const fetch = vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new window.Response()));
+        const payload = {
+            eventType: 'any.event',
+            attributes: [{name: 'any/name', value: 1, extra: {nested: [true, null]}}],
+            counters: ['not an object'],
+            custom: {field: 1}
+        };
+        // @ts-expect-error The types accept only metrics events, but GL JS sends any payload.
+        map.fire('telemetry', payload);
+        await new Promise(r => { setTimeout(r, 0); });
+        const request = fetch.mock.calls.map(([r]) => r as Request).find(r => r.url.startsWith('https://events.mapbox.com/'));
+        const [{created, sessionId, ...sent}] = JSON.parse(await request.text()) as Array<Record<string, unknown>>;
+        const {eventType, ...rest} = payload;
+        expect(sent).toEqual({...rest, event: eventType});
+        expect(typeof created).toEqual('string');
+        expect(typeof sessionId).toEqual('string');
+    });
+});
+
 describe('Map#setLayerProperty', () => {
     test('fires the appearances telemetry event', async () => {
         const map = createMap({
+            accessToken: 'pk.custom',
+            testMode: false,
             style: {
                 version: 8,
                 sources: {},
@@ -1508,9 +1609,11 @@ describe('Map#setLayerProperty', () => {
             }
         });
         await waitFor(map, 'style.load');
-        const telemetrySpy = vi.spyOn(map, '_postAddingAppearancesToStyleEvent').mockImplementation(() => {});
+        const fetch = vi.spyOn(window, 'fetch').mockImplementation(() => Promise.resolve(new window.Response()));
         map.setLayerProperty('bg', 'appearances', []);
-        expect(telemetrySpy).toHaveBeenCalledTimes(1);
+        await new Promise(r => { setTimeout(r, 0); });
+        const request = fetch.mock.calls.map(([r]) => r as Request).find(r => r.url.startsWith('https://events.mapbox.com/'));
+        expect(await request.text()).toContain('"attributes":[{"name":"maps/js/layer-animations/runtime-appearances"}]');
     });
 });
 

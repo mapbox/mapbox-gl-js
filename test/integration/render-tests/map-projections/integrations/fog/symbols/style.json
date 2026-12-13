@@ -8,9 +8,7 @@
         ["setProjection", "albers"],
         ["wait"]
       ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "skip - https://github.com/mapbox/mapbox-gl-native-internal/issues/2534"}
-      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2151"],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00035}
       ]

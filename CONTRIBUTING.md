@@ -261,3 +261,9 @@ Our labeling system is
 - [Drawing Text with Signed Distance Fields in Mapbox GL](https://blog.mapbox.com/drawing-text-with-signed-distance-fields-in-mapbox-gl-b0933af6f817)
 - [Map Label Placement in Mapbox GL](https://blog.mapbox.com/map-label-placement-in-mapbox-gl-c6f843a7caaa)
 - [Signed Distance Fields](http://bytewrangler.blogspot.com/2011/10/signed-distance-fields.html)
+
+## Restricted locations
+
+Mapbox cannot accept contributions that were written in Russia, Belarus, or China. This applies to where you were located when you wrote the change.
+
+When you open a pull request, confirm this in the pull request template. Mapbox reviewers make reasonable efforts to establish where contributors are located.

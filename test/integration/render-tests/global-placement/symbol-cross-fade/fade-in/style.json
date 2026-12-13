@@ -7,12 +7,13 @@
       "height": 64,
       "fadeDuration": 100,
       "globalPlacement": true,
+      "collisionDebug": true,
+      "mapMode": "continuous",
       "operations": [
+        ["setTimer", 0],
         ["wait"],
-        ["wait", 50]
-      ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "skip - Not yet implemented"}
+        ["setTimer", 50],
+        ["wait"]
       ]
     }
   },

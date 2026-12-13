@@ -4,9 +4,9 @@ import type {
     StructArray,
     StructArrayMember
 } from '../util/struct_array';
-import type Program from '../render/program';
 import type Context from '../gl/context';
-import type {UniformBindings} from '../render/uniform_binding';
+
+export type AttributeLocator = {getAttributeLocation: (gl: WebGL2RenderingContext, name: string) => number};
 
 /**
  * @enum {string} AttributeType
@@ -21,7 +21,7 @@ const AttributeType = {
     Int32: 'INT',
     Uint32: 'UNSIGNED_INT',
     Float32: 'FLOAT'
-};
+} as const;
 
 /**
  * The `VertexBuffer` class turns a `StructArray` into a WebGL buffer. Each member of the StructArray's
@@ -62,14 +62,18 @@ class VertexBuffer {
         this.context.bindVertexBuffer.set(this.buffer);
     }
 
-    updateData(array: StructArray) {
+    // Uploads elements [start, end) of the array; the whole array by default.
+    updateData(array: StructArray, start: number = 0, end: number = array.length) {
+        if (start === end) return;
         assert(array.length === this.length);
+        assert(start >= 0 && start <= end && end <= array.length);
         const gl = this.context.gl;
         this.bind();
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, array.arrayBuffer);
+        const bytesPerElement = array.bytesPerElement;
+        gl.bufferSubData(gl.ARRAY_BUFFER, start * bytesPerElement, array.uint8, start * bytesPerElement, (end - start) * bytesPerElement);
     }
 
-    enableAttributes(gl: WebGL2RenderingContext, program: Program<UniformBindings>) {
+    enableAttributes(gl: WebGL2RenderingContext, program: AttributeLocator) {
         for (const member of this.attributes) {
             const attribIndex = program.getAttributeLocation(gl, member.name);
             if (attribIndex !== -1) {
@@ -84,7 +88,7 @@ class VertexBuffer {
      * @param program The active WebGL program.
      * @param vertexOffset Index of the starting vertex of the segment.
      */
-    setVertexAttribPointers(gl: WebGL2RenderingContext, program: Program<UniformBindings>, vertexOffset?: number | null) {
+    setVertexAttribPointers(gl: WebGL2RenderingContext, program: AttributeLocator, vertexOffset?: number | null) {
         for (const member of this.attributes) {
             const attribIndex = program.getAttributeLocation(gl, member.name);
             if (attribIndex !== -1) {
@@ -95,7 +99,6 @@ class VertexBuffer {
                     gl.vertexAttribPointer(
                         attribIndex,
                         member.components,
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                         gl[AttributeType[member.type]],
                         !!member.normalized,
                         this.itemSize,
@@ -105,7 +108,6 @@ class VertexBuffer {
                     gl.vertexAttribIPointer(
                         attribIndex,
                         member.components,
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                         gl[AttributeType[member.type]],
                         this.itemSize,
                         byteOffset
@@ -115,9 +117,9 @@ class VertexBuffer {
         }
     }
 
-    setVertexAttribDivisor(gl: WebGL2RenderingContext, program: Program<UniformBindings>, value: number) {
+    setVertexAttribDivisor(gl: WebGL2RenderingContext, program: AttributeLocator, value: number) {
         for (let j = 0; j < this.attributes.length; j++) {
-            const member = this.attributes[j];
+            const member = this.attributes[j]!;
             const attribIndex = program.getAttributeLocation(gl, member.name);
             if (attribIndex !== -1 && this.instanceCount && this.instanceCount > 0) {
                 gl.vertexAttribDivisor(attribIndex, value);

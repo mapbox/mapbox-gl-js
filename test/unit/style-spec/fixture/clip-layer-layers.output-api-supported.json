@@ -1,0 +1,29 @@
+[
+  {
+    "message": "layers[1].layout.clip-layer-layers: array expected, string found",
+    "line": 23
+  },
+  {
+    "message": "layers[2].layout.clip-layer-layers[0]: string or object expected, number found",
+    "line": 31
+  },
+  {
+    "message": "layers[3].layout.clip-layer-layers[0]: missing required property \"featuresetId\"",
+    "line": 39
+  },
+  {
+    "message": "layers[4].layout.clip-layer-layers[0].importId: string expected, number found",
+    "line": 47
+  },
+  {
+    "message": "layers[5].layout.clip-layer-layers[0]: unknown property \"layerId\"",
+    "line": 55
+  },
+  {
+    "message": "sources[0].type: Expected one of [vector, raster, raster-dem, raster-array, model, batched-model]",
+    "line": 5
+  },
+  {
+    "message": "sources[0].url: Expected a valid Mapbox tileset url"
+  }
+]

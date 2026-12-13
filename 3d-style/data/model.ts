@@ -71,7 +71,7 @@ export type Material = {
     emissiveFactor: Color;
     alphaMode: string;
     alphaCutoff: number;
-    doubleSided: boolean;
+    doubleSided: boolean | undefined;
     defined: boolean;
 };
 
@@ -194,10 +194,10 @@ function positionModelOnTerrain(
     const meterToMercator = mercatorZfromAltitude(1, position.lat) * transform.worldSize;
     const bottomFace = getBoxBottomFace(corners, meterToMercator);
 
-    const b0 = corners[bottomFace[0]];
-    const b1 = corners[bottomFace[1]];
-    const b2 = corners[bottomFace[2]];
-    const b3 = corners[bottomFace[3]];
+    const b0 = corners[bottomFace[0]]!;
+    const b1 = corners[bottomFace[1]]!;
+    const b2 = corners[bottomFace[2]]!;
+    const b3 = corners[bottomFace[3]]!;
 
     const e0 = elevation.getAtPointOrZero(new MercatorCoordinate(b0[0] / transform.worldSize, b0[1] / transform.worldSize), 0);
     const e1 = elevation.getAtPointOrZero(new MercatorCoordinate(b1[0] / transform.worldSize, b1[1] / transform.worldSize), 0);
@@ -221,6 +221,18 @@ function positionModelOnTerrain(
         }
     }
     return Math.max(d03, d12);
+}
+
+// Translation that places a node of a tiled 3D model in its tile, to apply before model-scale. It keeps the node
+// anchor in place when scaling, and adds model-translation and the elevation. Rendering and queries must both use it,
+// so that features are queried where they are drawn.
+export function tiledModelTileTranslation(node: ModelNode, scale: vec3, translation: vec3, tileUnitsPerMeter: number, elevation: number): vec3 {
+    const anchorX = node.anchor ? node.anchor[0] : 0;
+    const anchorY = node.anchor ? node.anchor[1] : 0;
+    return [
+        -anchorX * (scale[0] - 1) + translation[0] * tileUnitsPerMeter,
+        -anchorY * (scale[1] - 1) + translation[1] * tileUnitsPerMeter,
+        elevation + translation[2]];
 }
 
 export function calculateModelMatrix(matrix: mat4, model: Readonly<Model>, state: Transform, position: LngLat, rotation: vec3, scale: vec3, translation: vec3, applyElevation: boolean, followTerrainSlope: boolean, viewportScale: boolean = false) {
@@ -277,7 +289,7 @@ export function calculateModelMatrix(matrix: mat4, model: Readonly<Model>, state
 
     const orientation = model.orientation;
 
-    const rotationScaleYZFlip = [];
+    const rotationScaleYZFlip: mat4 = [];
     rotationScaleYZFlipMatrix(
         rotationScaleYZFlip,
         [
@@ -291,7 +303,7 @@ export function calculateModelMatrix(matrix: mat4, model: Readonly<Model>, state
 
     if (applyElevation && state.elevation) {
         let elevate = 0;
-        const rotateOnTerrain = [];
+        const rotateOnTerrain: quat = [];
         if (followTerrainSlope && state.elevation) {
             elevate = positionModelOnTerrain(rotateOnTerrain, state, model.aabb, matrix, position);
             const rotationOnTerrain = mat4.fromQuat([], rotateOnTerrain);
@@ -351,7 +363,7 @@ export default class Model {
         // update local matrix
         mat4.multiply(node.globalMatrix, parentMatrix, node.localMatrix);
 
-        const nodeOverride = this.nodeOverrides.get(node.name);
+        const nodeOverride = this.nodeOverrides.get(node.name!);
         if (nodeOverride !== undefined) {
             // Apply orientation override
             if (nodeOverride.orientation) {
@@ -382,7 +394,7 @@ export default class Model {
     }
 
     computeBoundsAndApplyParent() {
-        const localMatrix = mat4.identity([]);
+        const localMatrix = mat4.identity(new Float64Array(16));
         this.aabb = new Aabb([Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]);
         for (const node of this.nodes) {
             this._applyTransformations(node, localMatrix);
@@ -421,7 +433,7 @@ export function uploadTexture(texture: ModelTexture, context: Context, useSingle
         const useMipmap = texture.sampler.minFilter >= context.gl.NEAREST_MIPMAP_NEAREST;
         texture.gfxTexture = new Texture(context, texture.image, textureFormat, {useMipmap});
         texture.uploaded = true;
-        texture.image = null;
+        texture.image = (null)!;
     }
 }
 

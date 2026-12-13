@@ -1,7 +1,7 @@
 import Color from '../style-spec/util/color';
 import StencilMode from '../gl/stencil_mode';
 import DepthMode from '../gl/depth_mode';
-import {default as ColorMode, ZERO, ONE, ONE_MINUS_SRC_ALPHA} from '../gl/color_mode';
+import {default as ColorMode, ONE, ONE_MINUS_SRC_ALPHA} from '../gl/color_mode';
 import CullFaceMode from '../gl/cull_face_mode';
 import {
     globeToMercatorTransition,
@@ -71,7 +71,7 @@ class Atmosphere {
 
     constructor() {
         this.colorModeAlphaBlendedWriteRGB = new ColorMode([ONE, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA], Color.transparent, [true, true, true, false]);
-        this.colorModeWriteAlpha = new ColorMode([ONE, ZERO, ONE, ZERO], Color.transparent, [false, false, false, true]);
+        this.colorModeWriteAlpha = new ColorMode(ColorMode.Replace, Color.transparent, [false, false, false, true]);
 
         this.params = createDefaultStarsParams();
         this.updateNeeded = true;
@@ -130,7 +130,7 @@ class Atmosphere {
             let base = 0;
             for (let i = 0; i < stars.length; ++i) {
 
-                const star = vec3.scale([], stars[i], 200.0);
+                const star = vec3.scale([], stars[i]!, 200.0);
 
                 const size = Math.max(0, 1.0 + 0.01 * sizeRange * (-0.5 + 1.0 * sRand()));
                 const intensity = Math.max(0, 1.0 + 0.01 * intensityRange * (-0.5 + 1.0 * sRand()));
@@ -270,7 +270,7 @@ class Atmosphere {
         const rotationMatrix = mat4.fromQuat(new Float32Array(16), orientation);
         const mvp = mat4.multiply([], tr.starsProjMatrix, rotationMatrix);
         const modelView3 = mat3.fromMat4([], rotationMatrix);
-        const modelviewInv = mat3.invert([], modelView3);
+        const modelviewInv = mat3.invert([], modelView3)!;
 
         let sizeMultiplier = this.params.sizeMultiplier;
         Debug.run(() => {

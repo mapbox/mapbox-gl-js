@@ -30,8 +30,9 @@
   },
   "metadata": {
     "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4343"],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "https://github.com/mapbox/mapbox-gl-native/issues/12747"}
+        {"platform-tag-contains": "native", "reason": "bug: identity functions on enum properties do not replace invalid values with the default - MAPSNAT-4343"}
       ]
     }
   }

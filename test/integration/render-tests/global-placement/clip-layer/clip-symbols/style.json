@@ -6,8 +6,10 @@
       "height": 128,
       "width": 128,
       "globalPlacement": true,
+      "collisionDebug": true,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1623"],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "https://mapbox.atlassian.net/browse/MAPS3D-1623"}
+        {"platform-tag-contains": "native", "reason": "bug: the clip layer does not reliably remove symbols and models - MAPS3D-1623"}
       ]
     }
   },

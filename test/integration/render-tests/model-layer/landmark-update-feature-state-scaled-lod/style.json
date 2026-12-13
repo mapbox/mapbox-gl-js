@@ -1,0 +1,49 @@
+{
+  "version": 8,
+  "description": "Checks that model-scale in x and y scales LOD landmarks around their own center, and that a feature-state change of the scale and color applies only to the hovered landmarks.",
+  "metadata": {
+    "test": {
+      "width": 512,
+      "height": 512,
+      "operations": [
+        ["setFeatureState", {"source": "landmark", "id": "164084343"}, {"hover": true}],
+        ["setFeatureState", {"source": "landmark", "id": "15805217"}, {"hover": true}],
+        ["setFeatureState", {"source": "landmark", "id": "3030992720"}, {"hover": true}],
+        ["setFeatureState", {"source": "landmark", "id": "15805217"}, {"hover": false}]
+      ]
+    }
+  },
+  "center": [11.5501, 48.1741],
+  "zoom": 15.4,
+  "pitch": 45,
+  "bearing": 0,
+  "sources": {
+    "landmark": {
+      "type": "batched-model",
+      "maxzoom": 14,
+      "tiles": ["local://models/landmark/mbx-lod/{x}-{y}-{z}.glb"]
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "#aaaaaa"}
+    },
+    {
+      "id": "landmark",
+      "type": "model",
+      "source": "landmark",
+      "paint": {
+        "model-color": ["case", ["boolean", ["feature-state", "hover"], false], "blue", "white"],
+        "model-color-mix-intensity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0],
+        "model-scale": [
+          "case",
+          ["boolean", ["feature-state", "hover"], false],
+          ["literal", [0.2, 0.2, 0.2]],
+          ["literal", [0.5, 0.5, 0.1]]
+        ]
+      }
+    }
+  ]
+}

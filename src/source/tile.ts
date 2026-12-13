@@ -1,3 +1,4 @@
+import assert from '../style-spec/util/assert';
 import {uniqueId, parseCacheControl} from '../util/util';
 import {deserialize as deserializeBucket} from '../data/bucket';
 import Feature from '../util/vectortile_to_geojson';
@@ -11,7 +12,6 @@ import browser from '../util/browser';
 import {Debug} from '../util/debug';
 import toEvaluationFeature from '../data/evaluation_feature';
 import EvaluationParameters from '../style/evaluation_parameters';
-import {lazyLoadRTLTextPlugin} from './rtl_text_plugin';
 import {TileSpaceDebugBuffer} from '../data/debug_viz';
 import Color from '../style-spec/util/color';
 import loadGeometry from '../data/load_geometry';
@@ -27,11 +27,15 @@ import SegmentVector from '../data/segment';
 import {transitionTileAABBinECEF, globeNormalizeECEF, tileCoordToECEF, globeToMercatorTransition, interpolateVec3} from '../geo/projection/globe_util';
 import {vec3, mat4} from 'gl-matrix';
 
+import type {ExpiryData} from '../util/util';
 import type RasterParticleState from '../render/raster_particle_state';
 import type {RenderSourceType} from './render_source_type';
 import type FeatureIndex from '../data/feature_index';
 import type {Bucket} from '../data/bucket';
 import type {TypedStyleLayer} from '../style/style_layer/typed_style_layer';
+import type StyleLayer from '../style/style_layer';
+import type {PaintPropertyBinderUBO} from '../data/bucket/paint_property_binder_ubo';
+import type {PaintPropertiesUBO} from '../data/bucket/paint_property_ubo';
 import type {WorkerSourceVectorTileResult, WorkerSourceVectorTileCallback} from './worker_source';
 import type {FrcCoveragePolygons} from './frc_coverage_snapshot';
 import type {ElevationFeature} from '../../3d-style/elevation/elevation_feature';
@@ -68,11 +72,6 @@ export type TileState =
     | 'unloaded'  // Tile data has been deleted.
     | 'errored'   // Tile data was not loaded because of an error.
     | 'expired';  // Tile data was previously loaded, but has expired per its HTTP headers and is in the process of refreshing.
-
-export type ExpiryData = {
-    cacheControl?: string;
-    expires?: Date | string;
-};
 
 // a tile bounds outline used for getting reprojected tile geometry in non-mercator projections
 const BOUNDS_FEATURE = (() => {
@@ -136,14 +135,13 @@ class Tile {
     glyphAtlasImage: AlphaImage | null | undefined;
     glyphAtlasTexture: Texture | null | undefined;
     expirationTime: number | null;
+    lastModifiedTime: number | null;
     expiredRequestCount: number;
     state: TileState;
     timeAdded!: number | null;
     fadeEndTime: number | undefined;
     collisionBoxArray: CollisionBoxArray | null | undefined;
-    redoWhenDone: boolean;
     showCollisionBoxes!: boolean;
-    placementSource: unknown;
     actor: Actor<WorkerInbox> | null | undefined;
     vtLayers!: {
         [_: string]: VectorTileLayer;
@@ -180,7 +178,6 @@ class Tile {
     symbolFadeHoldUntil: number | null | undefined;
     hasSymbolBuckets: boolean;
     hasTunnelGeometry: boolean;
-    hasRTLText: boolean;
     dependencies: Record<string, Record<StringifiedImageId, boolean>>;
     projection!: Projection;
 
@@ -202,6 +199,7 @@ class Tile {
     _hasAppearances: boolean | null;
     _lastAvailableImagesCount: number;
     _firstPrepareComplete: boolean;
+    _queryPaddingPaintVersions: Record<string, number>;
 
     worldview: string | undefined;
 
@@ -219,10 +217,10 @@ class Tile {
         this.dashIdealZ = tileID.overscaledZ;
         this.buckets = {};
         this.expirationTime = null;
+        this.lastModifiedTime = null;
         this.queryPadding = 0;
         this.hasSymbolBuckets = false;
         this.hasTunnelGeometry = false;
-        this.hasRTLText = false;
         this.dependencies = {};
         this.isRaster = isRaster;
         if (painter && painter.style) {
@@ -230,6 +228,7 @@ class Tile {
         }
         this._lastAvailableImagesCount = 0;
         this._firstPrepareComplete = false;
+        this._queryPaddingPaintVersions = {};
 
         // Counts the number of times a response was already expired when
         // received. We're using this to add a delay when making a new request
@@ -248,7 +247,7 @@ class Tile {
     }
 
     registerFadeDuration(duration: number) {
-        const fadeEndTime = duration + this.timeAdded;
+        const fadeEndTime = duration + this.timeAdded!;
         if (fadeEndTime < browser.now()) return;
         if (this.fadeEndTime !== undefined && fadeEndTime < this.fadeEndTime) return;
 
@@ -328,27 +327,20 @@ class Tile {
             }
         }
 
-        this.hasRTLText = false;
-        if (this.hasSymbolBuckets) {
-            for (const id in this.buckets) {
-                const bucket = this.buckets[id];
-                if (bucket instanceof SymbolBucket) {
-                    if (bucket.hasRTLText) {
-                        this.hasRTLText = true;
-                        lazyLoadRTLTextPlugin();
-                        break;
-                    }
-                }
-            }
-        }
-
         this.queryPadding = 0;
+        this._queryPaddingPaintVersions = {};
         for (const id in this.buckets) {
             const bucket = this.buckets[id];
+            // Assign a new unique bucket instance ID to this symbol bucket.
+            // We cannot do it in the constructor because it happens in the worker.
+            if (bucket instanceof SymbolBucket && !bucket.bucketInstanceId) {
+                bucket.bucketInstanceId = SymbolBucket.maxBucketInstanceId++;
+            }
             const layer = painter.style.getOwnLayer(id);
             if (!layer) continue;
-            const queryRadius = layer.queryRadius(bucket) || 0;
+            const queryRadius = layer.queryRadius(bucket!) || 0;
             this.queryPadding = Math.max(this.queryPadding, queryRadius);
+            this._queryPaddingPaintVersions[id] = layer.paintVersion;
         }
 
         if (data.imageAtlas) {
@@ -369,7 +361,7 @@ class Tile {
     // it comes back from the tile cache.
     resetPlacementVisibility() {
         for (const id in this.buckets) {
-            this.buckets[id].resetPlacementVisibility?.();
+            this.buckets[id]!.resetPlacementVisibility?.();
         }
     }
 
@@ -382,7 +374,7 @@ class Tile {
         if (!this.hasData()) return;
 
         for (const id in this.buckets) {
-            this.buckets[id].destroy();
+            this.buckets[id]!.destroy();
         }
         this.buckets = {};
 
@@ -472,44 +464,15 @@ class Tile {
     }
 
     getBucket(layer: TypedStyleLayer): Bucket {
-        return this.buckets[layer.fqid];
+        return this.buckets[layer.fqid]!;
     }
 
     upload(context: Context, painter?: Painter) {
         for (const id in this.buckets) {
-            const bucket = this.buckets[id];
+            const bucket = this.buckets[id]!;
             if (bucket.uploadPending()) {
-                let featureStates: FeatureStates = {};
-                let availableImages: ImageId[] = [];
-                let globalProperties = {
-                    zoom: 0,
-                    pitch: 0,
-                    brightness: 0,
-                    worldview: ""
-                };
-
-                if (painter) {
-                    if (painter.style) {
-                        availableImages = painter.style.listImages();
-
-                        const bucketLayer = bucket.layers[0];
-                        const sourceLayerId = bucketLayer['sourceLayer'] || '_geojsonTileLayer';
-                        const sourceCache = painter.style.getLayerSourceCache(bucketLayer);
-
-                        if (sourceCache) {
-                            featureStates = sourceCache._state.getState(sourceLayerId, undefined) as FeatureStates;
-                        }
-                    }
-
-                    globalProperties = {
-                        zoom: painter.transform.zoom || 0,
-                        pitch: painter.transform.pitch || 0,
-                        brightness: painter.style.getBrightness() || 0,
-                        worldview: painter.worldview || ""
-                    };
-                }
-
-                bucket.upload(context, this.tileID.canonical, featureStates, availableImages, globalProperties);
+                bucket.upload(context);
+                assert(!bucket.uploadPending(), 'bucket still pending upload after upload()');
             }
         }
 
@@ -524,7 +487,6 @@ class Tile {
             // Don't destroy old texture - it may be shared with other tiles via atlas caching.
             // The ImageAtlasCache owns destruction.
             this.imageAtlasTexture = painter.style.imageManager.imageAtlasCache.getTextureForAtlas(atlas, context, gl.RGBA8);
-            atlas.uploaded = true;
         }
 
         if (this.glyphAtlasImage) {
@@ -551,21 +513,10 @@ class Tile {
         const availableImages = painter.style.listImages();
         const currentImagesCount = availableImages.length;
 
-        // Check for paint property updates
-        const updatedPaintProps = painter.style._changes.getUpdatedPaintProperties();
-        const hasPaintUpdate = Object.keys(this.buckets).some(id => {
-            const bucket = this.buckets[id];
-            return bucket.layers.some(layer => updatedPaintProps.has(layer.fqid));
-        });
-
-        // Check for transitions (e.g., opacity animations)
-        const hasTransition = Object.keys(this.buckets).some(id => {
-            const bucket = this.buckets[id];
-            return bucket.layers.some(layer => layer.hasTransition && layer.hasTransition());
-        });
-
         // Track image count changes (only after first prepare to avoid sprite loading false positives)
         const hasImageCountChanged = this._firstPrepareComplete && currentImagesCount !== this._lastAvailableImagesCount;
+
+        this._updatePaint(painter, availableImages, brightness, hasImageCountChanged);
 
         if (this._hasAppearances === null) {
             this._hasAppearances = this.hasAppearances(painter);
@@ -576,14 +527,60 @@ class Tile {
         this._lastAvailableImagesCount = currentImagesCount;
         this._firstPrepareComplete = true;
 
-        if (!this._lastUpdatedBrightness && !brightness && !this._hasAppearances && !hasPaintUpdate && !hasTransition && !hasImageCountChanged) {
+        if (!this._lastUpdatedBrightness && !brightness && !this._hasAppearances && !hasImageCountChanged) {
             return;
         }
-        if (!this._hasAppearances && !hasPaintUpdate && !hasTransition && !hasImageCountChanged && this._lastUpdatedBrightness && brightness && Math.abs(this._lastUpdatedBrightness - brightness) < 0.001) {
+        if (!this._hasAppearances && !hasImageCountChanged && this._lastUpdatedBrightness && brightness && Math.abs(this._lastUpdatedBrightness - brightness) < 0.001) {
             return;
         }
-        this.updateBuckets(painter, isBrightnessChanged, undefined, hasImageCountChanged || hasPaintUpdate || hasTransition, updatedPaintProps, availableImages);
+        this.updateBuckets(painter, isBrightnessChanged, undefined, hasImageCountChanged, availableImages);
         this._lastUpdatedBrightness = brightness;
+    }
+
+    // Paint changes that don't relayout reach the UBO binders here instead of in updateBuckets, which re-evaluates
+    // every feature of the bucket and would otherwise do it on every frame of a transition. A change in the number
+    // of images re-evaluates every feature, since image availability can affect any data-driven property. Such
+    // changes (e.g. line-width, circle-radius) can also grow the query radius of a loaded tile.
+    _updatePaint(painter: Painter, availableImages: ImageId[], brightness: number | null | undefined, hasImageCountChanged: boolean) {
+        const style = painter.style;
+        for (const id in this.buckets) {
+            const bucket = this.buckets[id];
+            const layer = style.getOwnLayer(id);
+            if (!layer) continue;
+            if (bucket instanceof LineBucket && layer.type === 'line') {
+                this._updateBinderPaint(painter, bucket, bucket.uboBinders[layer.id], layer, availableImages, brightness, hasImageCountChanged);
+            } else if (bucket instanceof SymbolBucket && layer.type === 'symbol') {
+                this._updateBinderPaint(painter, bucket, bucket.text.uboBinder, layer, availableImages, brightness, hasImageCountChanged);
+                this._updateBinderPaint(painter, bucket, bucket.icon.uboBinder, layer, availableImages, brightness, hasImageCountChanged);
+            }
+            if (this._queryPaddingPaintVersions[id] !== layer.paintVersion) {
+                this._queryPaddingPaintVersions[id] = layer.paintVersion;
+                this.queryPadding = Math.max(this.queryPadding, layer.queryRadius(bucket!) || 0);
+            }
+        }
+    }
+
+    _updateBinderPaint<L extends StyleLayer>(
+        painter: Painter,
+        bucket: Bucket,
+        binder: PaintPropertyBinderUBO<L, unknown, PaintPropertiesUBO> | null | undefined,
+        layer: L,
+        availableImages: ImageId[],
+        brightness: number | null | undefined,
+        hasImageCountChanged: boolean
+    ) {
+        if (!binder) return;
+        const update = binder.updatePaint(layer);
+        if (update === 'unchanged' && !hasImageCountChanged) return;
+        if (update === 'features' || hasImageCountChanged) {
+            const bucketLayer = bucket.layers[0];
+            const sourceLayerId = bucketLayer!['sourceLayer'] || '_geojsonTileLayer';
+            const sourceCache = painter.style.getLayerSourceCache(bucketLayer!);
+            const states = sourceCache ? sourceCache._state.getState(sourceLayerId, undefined) : {};
+            const vtLayer = this.latestFeatureIndex!.loadVTLayers()[sourceLayerId];
+            binder.updateDynamicExpressions(layer, vtLayer!, this.tileID.canonical, availableImages, states, brightness);
+        }
+        binder.upload(painter.context);
     }
 
     // Evaluate maximum query padding required for all buckets of this tile
@@ -591,8 +588,8 @@ class Tile {
         let maxRadius = 0;
         for (const bucketId in this.buckets) {
             const bucket = this.buckets[bucketId];
-            if (bucket.evaluateQueryRenderedFeaturePadding) {
-                maxRadius = Math.max(maxRadius, bucket.evaluateQueryRenderedFeaturePadding());
+            if (bucket!.evaluateQueryRenderedFeaturePadding) {
+                maxRadius = Math.max(maxRadius, bucket!.evaluateQueryRenderedFeaturePadding());
             }
         }
         return maxRadius;
@@ -659,7 +656,7 @@ class Tile {
         const vtLayers = featureIndex.loadVTLayers();
 
         const sourceLayer = params ? params.sourceLayer : '';
-        const layer = vtLayers._geojsonTileLayer || vtLayers[sourceLayer];
+        const layer = vtLayers._geojsonTileLayer || vtLayers[sourceLayer!];
 
         if (!layer) return;
 
@@ -676,7 +673,7 @@ class Tile {
             } else if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ, {worldview: this.worldview}), feature)) {
                 continue;
             }
-            const id = featureIndex.getId(feature, sourceLayer);
+            const id = featureIndex.getId(feature, sourceLayer!);
             const geojsonFeature = new Feature(feature, z, x, y, id);
             geojsonFeature.tile = coord;
 
@@ -698,6 +695,12 @@ class Tile {
 
     setExpiryData(data: ExpiryData) {
         const prior = this.expirationTime;
+
+        // A reload without a response has no headers. Keep the time from the last response.
+        if (data.lastModified !== undefined) {
+            const lastModified = data.lastModified ? new Date(data.lastModified).getTime() : NaN;
+            this.lastModifiedTime = isNaN(lastModified) ? null : lastModified;
+        }
 
         if (data.cacheControl) {
             const parsedCC = parseCacheControl(data.cacheControl);
@@ -756,125 +759,74 @@ class Tile {
         }
     }
 
-    refreshFeatureState(painter?: Painter, states?: LayerFeatureStates) {
+    refreshFeatureState(painter?: Painter | null, states?: LayerFeatureStates) {
         if (!this.latestFeatureIndex || !(this.latestFeatureIndex.rawTileData || this.latestFeatureIndex.is3DTile) || !painter) {
             return;
         }
 
         const availableImages = painter.style.listImages();
-        this.updateBuckets(painter, false, states, undefined, undefined, availableImages);
+        this.updateBuckets(painter, false, states, undefined, availableImages);
     }
 
     hasAppearances(painter: Painter) {
         for (const id in this.buckets) {
             if (!painter.style.hasLayer(id)) continue;
             const bucket = this.buckets[id];
-            const hasAppearances = bucket.layers.some(layer => layer.appearances && layer.appearances.length > 0);
+            const hasAppearances = bucket!.layers.some(layer => layer.appearances && layer.appearances.length > 0);
             if (hasAppearances) return true;
         }
         return false;
     }
 
-    updateBuckets(painter: Painter, isBrightnessChanged?: boolean, states?: LayerFeatureStates, needsSymbolUBOUpdate?: boolean, updatedPaintProps?: Set<string>, availableImages?: ImageId[]) {
+    updateBuckets(painter: Painter, isBrightnessChanged?: boolean, states?: LayerFeatureStates, hasImageCountChanged?: boolean, availableImages?: ImageId[]) {
         if (!this.latestFeatureIndex) return;
         if (!painter.style) return;
 
         const images = availableImages || painter.style.listImages();
         const brightness = painter.style.getBrightness();
 
-        const paintProps = updatedPaintProps || new Set<string>();
-
         for (const id in this.buckets) {
             if (!painter.style.hasLayer(id)) continue;
 
-            const bucket = this.buckets[id];
+            const bucket = this.buckets[id]!;
             const bucketLayer = bucket.layers[0];
             // Buckets are grouped by common source-layer
-            const sourceLayerId = bucketLayer['sourceLayer'] || '_geojsonTileLayer';
-            const sourceCache = painter.style.getLayerSourceCache(bucketLayer);
-
-            const hasPaintUpdate = bucket.layers.some(layer => paintProps.has(layer.fqid));
-
-            // Get fresh layer reference for UBO updates when paint properties or images changed.
-            const freshLayerFromStyle = ((needsSymbolUBOUpdate || hasPaintUpdate) && bucket instanceof SymbolBucket) ? painter.style.getOwnLayer(id) : undefined;
+            const sourceLayerId = bucketLayer!['sourceLayer'] || '_geojsonTileLayer';
+            const sourceCache = painter.style.getLayerSourceCache(bucketLayer!);
 
             let sourceLayerStates: FeatureStates = (states && states[sourceLayerId]) || {};
             if (sourceCache && !states) { // only fetch the full state if it's not an incremental state update
-                sourceLayerStates = sourceCache._state.getState(sourceLayerId, undefined) as FeatureStates;
+                sourceLayerStates = sourceCache._state.getState(sourceLayerId, undefined);
             }
 
             const imagePositions: SpritePositions = this.imageAtlas ? Object.fromEntries(this.imageAtlas.patternPositions) : {};
             const withStateUpdates = Object.keys(sourceLayerStates).length > 0 && !isBrightnessChanged;
             bucket.hasAppearances = bucket.layers.some(layer => layer.appearances && layer.appearances.length > 0);
             const layers = withStateUpdates ? bucket.stateDependentLayers : bucket.layers;
-            if ((withStateUpdates && bucket.stateDependentLayers.length !== 0) || isBrightnessChanged || hasPaintUpdate || needsSymbolUBOUpdate) {
+            const featureStateChanged = withStateUpdates && bucket.stateDependentLayers.length !== 0;
+            if (featureStateChanged || isBrightnessChanged || hasImageCountChanged) {
                 const vtLayers = this.latestFeatureIndex.loadVTLayers();
                 const sourceLayer = vtLayers[sourceLayerId];
-                bucket.update(sourceLayerStates, sourceLayer, images, imagePositions, layers, isBrightnessChanged, brightness, this.tileID.canonical);
+                bucket.update(sourceLayerStates, sourceLayer!, images, imagePositions, layers, isBrightnessChanged!, brightness, this.tileID.canonical);
 
-                // Handle UBO updates for paint/image property changes in symbol buckets.
-                // Normally skipped when isBrightnessChanged because bucket.update() calls updateDynamicExpressions.
-                // Exception: when all data-driven properties are light-constant, bucket.update() skips the
-                // brightness re-evaluation, so we must handle any concurrent paint/image updates here instead.
-                const brightnessUpdateSkipped = isBrightnessChanged && bucket instanceof SymbolBucket &&
-                    ((bucket.text.uboBinder ? bucket.text.uboBinder.isLightConstant : true) ||
-                     (bucket.icon.uboBinder ? bucket.icon.uboBinder.isLightConstant : true));
-                if ((needsSymbolUBOUpdate || hasPaintUpdate) && (!isBrightnessChanged || brightnessUpdateSkipped) && bucket instanceof SymbolBucket && freshLayerFromStyle && freshLayerFromStyle.type === 'symbol') {
-                    const symbolBucket = bucket;
-
-                    // Re-evaluate all features with fresh paint properties or new images
-                    // TypeScript narrows freshLayerFromStyle to SymbolStyleLayer based on .type check
-                    if (symbolBucket.text && symbolBucket.text.uboBinder) {
-                        symbolBucket.text.uboBinder.updateDynamicExpressions(
-                            freshLayerFromStyle,
-                            sourceLayer,
-                            this.tileID.canonical,
-                            images,
-                            sourceLayerStates,
-                            brightness
-                        );
-                    }
-                    if (symbolBucket.icon && symbolBucket.icon.uboBinder) {
-                        symbolBucket.icon.uboBinder.updateDynamicExpressions(
-                            freshLayerFromStyle,
-                            sourceLayer,
-                            this.tileID.canonical,
-                            images,
-                            sourceLayerStates,
-                            brightness
-                        );
-                    }
-                }
-
-                // Upload updated UBO data for symbol buckets
                 if (bucket instanceof SymbolBucket) {
-                    const symbolBucket = bucket;
-                    const context = painter.context;
-                    if (symbolBucket.text && symbolBucket.text.uboBinder) {
-                        symbolBucket.text.uboBinder.upload(context);
-                    }
-                    if (symbolBucket.icon && symbolBucket.icon.uboBinder) {
-                        symbolBucket.icon.uboBinder.upload(context);
-                    }
+                    bucket.text.uboBinder.upload(painter.context);
+                    bucket.icon.uboBinder.upload(painter.context);
+                } else if (bucket instanceof LineBucket) {
+                    for (const {id} of bucket.layers) bucket.uboBinders[id]!.upload(painter.context);
                 }
             }
-            if ((withStateUpdates && bucket.stateDependentLayers.length !== 0) || isBrightnessChanged || bucket.hasAppearances) {
+            if (featureStateChanged || isBrightnessChanged || bucket.hasAppearances) {
                 const globalProperties = {
                     zoom: painter.transform.zoom,
                     pitch: painter.transform.pitch,
                     brightness: painter.style.getBrightness() || 0,
                     worldview: painter.worldview
                 };
-                const featureStateChanged = withStateUpdates && bucket.stateDependentLayers.length !== 0;
                 const result = bucket.updateAppearances(this.tileID.canonical, sourceLayerStates, images, globalProperties, painter.imageManager, featureStateChanged);
-                if (result && result.hasUboChanges) {
-                    const context = painter.context;
-                    if (bucket instanceof SymbolBucket && bucket.text && bucket.text.uboBinder) {
-                        bucket.text.uboBinder.upload(context);
-                    }
-                    if (bucket instanceof SymbolBucket && bucket.icon && bucket.icon.uboBinder) {
-                        bucket.icon.uboBinder.upload(context);
-                    }
+                if (result && result.hasUboChanges && bucket instanceof SymbolBucket) {
+                    bucket.text.uboBinder.upload(painter.context);
+                    bucket.icon.uboBinder.upload(painter.context);
                 }
             }
             if (bucket instanceof LineBucket || bucket instanceof FillBucket) {
@@ -960,8 +912,8 @@ class Tile {
         const debugVertices = new PosArray();
         const debugIndices = new LineStripIndexArray();
 
-        for (let i = 0; i < boundsLine.length; i++) {
-            const {x, y} = boundsLine[i];
+        for (let i = 0; i < boundsLine!.length; i++) {
+            const {x, y} = boundsLine![i]!;
             debugVertices.emplaceBack(x, y);
             debugIndices.emplaceBack(i);
         }
@@ -991,16 +943,13 @@ class Tile {
             boundsVertices = new TileBoundsArray();
             boundsIndices = new TriangleIndexArray();
 
-            for (const {x, y} of boundsLine) {
+            for (const {x, y} of boundsLine!) {
                 boundsVertices.emplaceBack(x, y, 0, 0);
             }
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
             const indices = earcut(boundsVertices.int16.subarray(0, boundsVertices.length * 4), undefined, 4);
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             for (let i = 0; i < indices.length; i += 3) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument
-                boundsIndices.emplaceBack(indices[i], indices[i + 1], indices[i + 2]);
+                boundsIndices.emplaceBack(indices[i]!, indices[i + 1]!, indices[i + 2]!);
             }
         }
         this._tileBoundsBuffer = context.createVertexBuffer(boundsVertices, boundsAttributes.members);
@@ -1019,7 +968,7 @@ class Tile {
         const phase = globeToMercatorTransition(transform.zoom);
         let worldToECEFMatrix: mat4 | undefined;
         if (phase > 0.0) {
-            worldToECEFMatrix = mat4.invert(new Float64Array(16), transform.globeMatrix);
+            worldToECEFMatrix = mat4.invert(new Float64Array(16), transform.globeMatrix)!;
         }
 
         this._makeGlobeTileDebugBorderBuffer(context, id, transform, normalizationMatrix, worldToECEFMatrix, phase);
@@ -1162,7 +1111,7 @@ class Tile {
      */
     destroy(reload: boolean = true) {
         for (const id in this.buckets) {
-            this.buckets[id].destroy(reload);
+            this.buckets[id]!.destroy(reload);
         }
 
         this.buckets = {};
@@ -1249,7 +1198,7 @@ class Tile {
             delete this.neighboringTiles;
         }
 
-        if (this.demTexture) {
+        if (reload && this.demTexture) {
             this.demTexture.destroy();
             delete this.demTexture;
         }

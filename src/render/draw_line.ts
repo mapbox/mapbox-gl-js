@@ -11,6 +11,7 @@ import {
 } from './program/line_program';
 import {lineBlendCompositeUniformValues, LINE_BLEND_MODE_MULTIPLY, LINE_BLEND_MODE_ADDITIVE} from './program/line_blend_composite_program';
 import {lineBlendReduceUniformValues} from './program/line_blend_reduce_program';
+import {maxUBOSizeVec4Define} from './program';
 import browser from '../util/browser';
 import {clamp, nextPowerOfTwo, warnOnce} from '../util/util';
 import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_utils';
@@ -21,7 +22,10 @@ import assert from '../style-spec/util/assert';
 import pixelsToTileUnits from '../source/pixels_to_tile_units';
 import Framebuffer from '../gl/framebuffer';
 import {HD} from '../../modules/hd_main';
+import {HEADER_DATA_DRIVEN_MASK} from '../data/bucket/paint_property_ubo';
+import {FLOORWIDTH_BIT} from '../data/bucket/line_property_binder_ubo';
 
+import type {LineConstantUniformValues} from '../data/bucket/line_property_binder_ubo';
 import type Context from '../gl/context';
 import type Painter from './painter';
 import type SourceCache from '../source/source_cache';
@@ -29,20 +33,19 @@ import type LineStyleLayer from '../style/style_layer/line_style_layer';
 import type LineBucket from '../data/bucket/line_bucket';
 import type {GradientTexture} from '../data/bucket/line_bucket';
 import type {StylePropertyExpression} from '../style-spec/expression/index';
-import type Program from './program';
-import type ProgramConfiguration from '../data/program_configuration';
 import type SegmentVector from '../data/segment';
 import type {UniformValues} from './uniform_binding';
 import type {OverscaledTileID} from '../source/tile_id';
 import type {DynamicDefinesType} from './program/program_uniforms';
 import type {LineUniformsType, LinePatternUniformsType} from './program/line_program';
+import type {SpritePosition} from '../util/image';
 
 export function prepare(layer: LineStyleLayer, sourceCache: SourceCache, painter: Painter) {
     layer.hasElevatedBuckets = false;
     layer.hasNonElevatedBuckets = false;
 
     // Prepare() is only needed when there is a possibility that elevated buckets exist
-    if (layer._unevaluatedLayout.getValue('line-elevation-reference') === undefined && layer._unevaluatedLayout.getValue('line-z-offset') === undefined) {
+    if (layer.getLayoutPropertyValue('line-elevation-reference')!.value === undefined && layer.getLayoutPropertyValue('line-z-offset')!.value === undefined) {
         layer.hasNonElevatedBuckets = true;
         return;
     }
@@ -127,16 +130,14 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
     const dasharray = dasharrayProperty.constantOr(1);
     const capProperty = layer.layout.get('line-cap');
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const constantDash = dasharrayProperty.constantOr(null);
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const constantCap = capProperty.constantOr(null);
     const patternProperty = layer.paint.get('line-pattern');
 
     const image = patternProperty.constantOr(1);
     const patternTransition = layer.paint.get('line-pattern-cross-fade');
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+
     const constantPattern = patternProperty.constantOr(null);
 
     const lineOpacity = layer.paint.get('line-opacity').constantOr(1.0);
@@ -152,6 +153,10 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
     const programId = image ? 'linePattern' : 'line';
 
     const definesValues = (lineDefinesValues(layer) as DynamicDefinesType[]);
+    if (!image) {
+        // Not needed for the linePattern program, which doesn't read line paint properties from a UBO.
+        definesValues.push(maxUBOSizeVec4Define(painter.context));
+    }
     if (isDraping && painter.terrain && painter.terrain.clipOrMaskOverlapStencilType()) {
         useStencilMaskRenderPass = false;
     }
@@ -194,14 +199,18 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
     // Cache line-width evaluation per bucket zoom for dash anchoring to avoid evaluating per tile.
     const floorwidthByZoom: Record<number, number> = {};
 
+    // Constant paint values are the same for every tile of the layer, so evaluate them once per draw.
+    let constantValues: LineConstantUniformValues | null = null;
+
     // Collect tiles with partial polygon coverage for second pass stencil rendering.
     // Per-level segments are looked up at draw time via bucket.frcData.frcPerLevel.get(frc) — zero alloc.
+    // `drawWithSegments` is each tile's own closure (batch loop, opacity uniforms, occlusion
+    // opacity) so the second pass draws through the same path as the first pass instead of
+    // calling program.draw directly (which would bypass UBO batching — see HD's
+    // LineCoverageTileInfo doc).
     const polygonCoverageTiles: Array<{
         coord: OverscaledTileID; bucket: LineBucket;
-        uniformValues: UniformValues<LineUniformsType | LinePatternUniformsType>;
-        programConfiguration: ProgramConfiguration;
-        program: Program<LineUniformsType | LinePatternUniformsType>;
-        depthMode: DepthMode; colorMode: Readonly<ColorMode>;
+        drawWithSegments: (stencilMode: StencilMode, segs: SegmentVector | undefined, opacityMultiplier?: number) => void;
         frcMask: number;
     }> = [];
 
@@ -230,11 +239,16 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
                 defines.push('RENDER_SHADOWS', 'NORMAL_OFFSET');
             }
 
-            const programConfiguration = bucket.programConfigurations.get(layer.id);
+            // The base `line` program's data-driven paint properties (including `line-dasharray`)
+            // are all UBO-backed now, so it needs no program configuration at all — mirrors
+            // draw_symbol.ts's `config: null` for its UBO-only path. `linePattern` is unaffected
+            // and still reads every paint property through the (full) attribute-binder path.
+            const programConfiguration = image ? bucket.programConfigurations.get(layer.id) : null;
+            const uboBinder = !image ? bucket.uboBinders[layer.id] : null;
 
             let transitionableConstantPattern = false;
-            if (constantPattern && tile.imageAtlas) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            if (programConfiguration && constantPattern && tile.imageAtlas) {
+
                 const pattern = ResolvedImage.from(constantPattern);
                 const primaryPatternImage = pattern.getPrimary().scaleSelf(pixelRatio).toString();
                 const primaryPosTo = tile.imageAtlas.patternPositions.get(primaryPatternImage);
@@ -243,24 +257,29 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
 
                 transitionableConstantPattern = !!primaryPosTo && !!secondaryPosTo;
 
-                if (primaryPosTo) programConfiguration.setConstantPatternPositions(primaryPosTo, secondaryPosTo);
+                if (primaryPosTo) programConfiguration.setConstantPatternPositions(primaryPosTo, secondaryPosTo!);
             }
 
-            if (patternTransition > 0 && (transitionableConstantPattern || !!programConfiguration.getPatternTransitionVertexBuffer('line-pattern'))) {
+            if (programConfiguration && patternTransition > 0 && (transitionableConstantPattern || !!programConfiguration.getPatternTransitionVertexBuffer('line-pattern'))) {
                 defines.push('LINE_PATTERN_TRANSITION');
             }
 
-            if (bucket.elevationGroundScaleVertexBuffer) {
+            if (elevated && !renderElevatedRoads && bucket.elevationGroundScaleVertexBuffer) {
                 defines.push('ELEVATION_GROUND_SCALE');
             }
 
             const affectedByFog = painter.isTileAffectedByFog(coord);
             const program = painter.getOrCreateProgram(programId, {config: programConfiguration, defines, overrideFog: affectedByFog});
 
+            // Constant dasharray's atlas position is per-tile (LineAtlas is per-tile), so unlike
+            // every other u_lpp_* constant it can't be resolved on the worker into
+            // getConstantUniformValues — resolve it here and feed it as a uniform below (applied
+            // once uniformValues exists, alongside the other u_lpp_* overrides). When dash is
+            // data-driven instead, the UBO block handles it and this uniform goes unread.
+            let constantDashPosTo: SpritePosition | null = null;
             if (!image && constantDash && constantCap && tile.lineAtlas) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                const posTo = tile.lineAtlas.getDash(constantDash, constantCap);
-                if (posTo) programConfiguration.setConstantPatternPositions(posTo);
+
+                constantDashPosTo = tile.lineAtlas.getDash(constantDash as number[], constantCap);
             }
 
             if (renderWithShadows) {
@@ -297,17 +316,17 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
             // keep camera floorwidth; applying the same scale there stretches dashes near the
             // horizon. Restore after draw.
             // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-            const widthProperty: {value: {kind: string; value: number}} | null = dasharray ? (layer.paint as any)._values['line-floorwidth'] : null;
+            const widthProperty: {value: {kind: string; value: number}} | null = (image && dasharray) ? (layer.paint as any)._values['line-floorwidth'] : null;
             let savedFloorwidth: number | undefined;
             const dashIdealZ = tile.dashIdealZ;
             if (widthProperty && widthProperty.value.kind === 'constant' &&
                 dashIdealZ !== tile.tileID.overscaledZ) {
                 const bz = bucket.zoom;
                 if (!(bz in floorwidthByZoom)) {
-                    floorwidthByZoom[bz] = Math.max(0.01, layer.widthExpression().evaluate({zoom: bz}));
+                    floorwidthByZoom[bz] = Math.max(0.01, layer.getPaintPropertyValue('line-width')!.expression.evaluate({zoom: bz}));
                 }
                 savedFloorwidth = widthProperty.value.value;
-                widthProperty.value.value = floorwidthByZoom[bz] * Math.pow(2, dashIdealZ - bz);
+                widthProperty.value.value = floorwidthByZoom[bz]! * Math.pow(2, dashIdealZ - bz);
             }
 
             const uniformValues: UniformValues<LineUniformsType | LinePatternUniformsType> = image ?
@@ -356,28 +375,89 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
                 gradientTexture.bind(stepInterpolant ? gl.NEAREST : gl.LINEAR, gl.CLAMP_TO_EDGE);
             };
 
+            if (uboBinder) {
+                // 'layer' is omitted from worker→main serialization (see register() in
+                // line_property_binder_ubo.ts). Reassign the current style layer before any
+                // evaluation so paint values are up-to-date.
+                uboBinder.layer = layer;
+                const renderZoom = painter.transform.zoom;
+                if (!constantValues) {
+                    const brightness = painter.style.getBrightness ? painter.style.getBrightness() : null;
+                    constantValues = uboBinder.getConstantUniformValues(brightness);
+                }
+                const cv = constantValues;
+                const lineUniformValuesRef = uniformValues as UniformValues<LineUniformsType>;
+                lineUniformValuesRef['u_lpp_color'] = cv.color_np_color;
+                lineUniformValuesRef['u_lpp_border_color'] = cv.border_np_color;
+                lineUniformValuesRef['u_lpp_opacity'] = cv.opacity;
+                lineUniformValuesRef['u_lpp_blur'] = cv.blur;
+                lineUniformValuesRef['u_lpp_width'] = cv.width;
+                lineUniformValuesRef['u_lpp_gap_width'] = cv.gap_width;
+                lineUniformValuesRef['u_lpp_offset'] = cv.offset;
+                lineUniformValuesRef['u_lpp_floorwidth'] = cv.floorwidth;
+                lineUniformValuesRef['u_lpp_border_width'] = cv.border_width;
+                lineUniformValuesRef['u_lpp_emissive_strength'] = cv.emissive_strength;
+                if (constantDashPosTo) {
+                    lineUniformValuesRef['u_lpp_dash'] = [constantDashPosTo.tl[0], constantDashPosTo.tl[1], constantDashPosTo.br[0], constantDashPosTo.br[1]];
+                }
+                // Render zoom's offset from the bucket's own floor zoom — see the analogous
+                // u_spp_zoom_fraction comment in draw_symbol.ts for the full rationale.
+                lineUniformValuesRef['u_lpp_zoom_fraction'] = renderZoom - uboBinder._floorZoom;
+
+                // Same constant-zoom-stabilization as the widthProperty mutation above (avoids
+                // dash flickering while loading ideal tiles), applied as a uniform override
+                // instead of a paint-property mutation since floorwidth is now UBO-migrated for
+                // this program. Only valid when floorwidth isn't itself data-driven — a
+                // data-driven floorwidth is read per-feature from the UBO and can't be
+                // represented by a single overridden uniform.
+                //
+                // Mirrors the stand-in-only re-anchoring above: re-anchor floorwidth only for
+                // retained stand-ins (dashIdealZ !== tile zoom), scaling by 2^(idealZ - bucketZoom)
+                // so the stand-in keeps a stable dash period until the ideal tile arrives. Ideal
+                // cover tiles — including pitched LOD rings — must keep camera floorwidth;
+                // applying the same scale there stretches dashes near the horizon.
+                if (dasharray && dashIdealZ !== tile.tileID.overscaledZ &&
+                    (uboBinder.header[HEADER_DATA_DRIVEN_MASK]! & FLOORWIDTH_BIT) === 0) {
+                    const bz = bucket.zoom;
+                    if (!(bz in floorwidthByZoom)) {
+                        floorwidthByZoom[bz] = Math.max(0.01, layer.getPaintPropertyValue('line-width')!.expression.evaluate({zoom: bz}));
+                    }
+                    lineUniformValuesRef['u_lpp_floorwidth'] = floorwidthByZoom[bz]! * Math.pow(2, dashIdealZ - bz);
+                }
+            }
+
             if (gradient) {
                 updateAndBindGradientTexture(
-                    bucket.gradients[layer.id], layer.gradientVersion, layer.stepInterpolant,
-                    layer.gradientExpression(),
+                    bucket.gradients[layer.id]!, layer.gradientVersion, layer.stepInterpolant,
+                    layer.getPaintPropertyValue('line-gradient')!.expression,
                     layer.paint.get('line-gradient-use-theme').constantOr('default') === 'none',
                     gl.TEXTURE1);
             }
             if (borderGradient) {
                 updateAndBindGradientTexture(
-                    bucket.borderGradients[layer.id], layer.borderGradientVersion, layer.borderStepInterpolant,
-                    layer.borderGradientExpression(),
+                    bucket.borderGradients[layer.id]!, layer.borderGradientVersion, layer.borderStepInterpolant,
+                    layer.getPaintPropertyValue('line-border-gradient')!.expression,
                     layer.paint.get('line-border-gradient-use-theme').constantOr('default') === 'none',
                     gl.TEXTURE2);
             }
             if (dasharray) {
+                // Texture binding only — dash's paint data is UBO-backed for the base `line`
+                // program now (see uboBinder block above), so there's no paint buffer to update
+                // here (this branch never runs for `image`; the two are mutually exclusive — see
+                // line-dasharray's `requires` in v8.json).
                 context.activeTexture.set(gl.TEXTURE0);
                 if (tile.lineAtlasTexture) {
                     tile.lineAtlasTexture.bind(gl.LINEAR, gl.REPEAT);
                 }
-                programConfiguration.updatePaintBuffers();
+            } else if (!image) {
+                // u_dash_image is always an active sampler in the line program now that
+                // dash usage is gated by the u_has_dash uniform instead of a #define. Bind a
+                // safe texture to unit 0 so it never aliases the current render target and
+                // triggers a framebuffer feedback loop.
+                context.activeTexture.set(gl.TEXTURE0);
+                painter.emptyTexture.bind(gl.LINEAR, gl.CLAMP_TO_EDGE);
             }
-            if (image) {
+            if (image && programConfiguration) {
                 context.activeTexture.set(gl.TEXTURE0);
                 if (tile.imageAtlasTexture) {
                     tile.imageAtlasTexture.bind(gl.LINEAR, gl.CLAMP_TO_EDGE);
@@ -385,39 +465,60 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
                 programConfiguration.updatePaintBuffers();
             }
 
-            if (elevated && !renderElevatedRoads) {
-                assert(painter.terrain);
+            if (elevated && !renderElevatedRoads && painter.terrain) {
                 painter.terrain.setupElevationDraw(tile, program);
             }
             painter.uploadCommonUniforms(context, program, coord.toUnwrapped());
+
+            // Defined ahead of the FRC detect call below so it can be handed to HD — the second
+            // pass draws partial-coverage tiles through this same closure (batch loop,
+            // u_opacity_multiplier, occlusion opacity) rather than calling program.draw directly.
+            const drawWithSegments = (stencilMode: StencilMode, segs: SegmentVector | undefined, opacityMultiplier?: number) => {
+                if (!segs || segs.get().length === 0) return;
+                if (lineOpacityForOcclusion != null) {
+                    lineOpacityForOcclusion.value = lineOpacity * occlusionOpacity;
+                    // The above mutation is still load-bearing for the `linePattern` (image)
+                    // path's attribute binder. For the base `line` program, opacity is UBO-
+                    // migrated and already baked into uniformValues['u_lpp_opacity'] before this
+                    // closure runs, so the mutation alone would arrive too late — patch the
+                    // uniform directly as well.
+                    if (uboBinder) (uniformValues as UniformValues<LineUniformsType>)['u_lpp_opacity'] = lineOpacity * occlusionOpacity;
+                }
+                if (opacityMultiplier !== undefined) {
+                    uniformValues['u_opacity_multiplier'] = opacityMultiplier;
+                }
+                if (uboBinder) {
+                    const {batchIndices, batchSegments} = bucket.getBatchGrouping(segs);
+                    for (const batchIndex of batchIndices) {
+                        uboBinder.bind(context, program.program, batchIndex);
+                        program.draw(painter, gl.TRIANGLES, depthMode,
+                            stencilMode, colorMode, CullFaceMode.disabled, uniformValues,
+                            layer.id, bucket.layoutVertexBuffer, bucket.indexBuffer, batchSegments.get(batchIndex)!,
+                            layer.paint, painter.transform.zoom, programConfiguration, [bucket.layoutVertexBuffer2, bucket.patternVertexBuffer, bucket.zOffsetVertexBuffer, bucket.elevationIdColVertexBuffer, bucket.elevationGroundScaleVertexBuffer],
+                            undefined, uboBinder.getUBO(batchIndex));
+                    }
+                } else {
+                    program.draw(painter, gl.TRIANGLES, depthMode,
+                        stencilMode, colorMode, CullFaceMode.disabled, uniformValues,
+                        layer.id, bucket.layoutVertexBuffer, bucket.indexBuffer, segs,
+                        layer.paint, painter.transform.zoom, programConfiguration, [bucket.layoutVertexBuffer2, bucket.patternVertexBuffer, bucket.zOffsetVertexBuffer, bucket.elevationIdColVertexBuffer, bucket.elevationGroundScaleVertexBuffer]);
+                }
+                if (opacityMultiplier !== undefined) {
+                    uniformValues['u_opacity_multiplier'] = 1.0;
+                }
+                if (lineOpacityForOcclusion != null) {
+                    lineOpacityForOcclusion.value = lineOpacity; //restore
+                    if (uboBinder) (uniformValues as UniformValues<LineUniformsType>)['u_lpp_opacity'] = lineOpacity;
+                }
+            };
 
             // FRC coverage routing (snapshot lookup, polygon-geometry probe, second-pass
             // collector push) lives in HD. When HD is not loaded, snapshot is null →
             // detect returns null → renderLine/fade pass below skip the FRC paths.
             const frcCtx = HD.drawLineFrcCoverageDetect ?
                 HD.drawLineFrcCoverageDetect(painter, bucket, coord, elevated,
-                    uniformValues, programConfiguration, program, depthMode, colorMode,
-                    polygonCoverageTiles) :
+                    drawWithSegments, polygonCoverageTiles) :
                 null;
-            const drawWithSegments = (stencilMode: StencilMode, segs: SegmentVector | undefined, opacityMultiplier?: number) => {
-                if (!segs || segs.get().length === 0) return;
-                if (lineOpacityForOcclusion != null) {
-                    lineOpacityForOcclusion.value = lineOpacity * occlusionOpacity;
-                }
-                if (opacityMultiplier !== undefined) {
-                    uniformValues['u_opacity_multiplier'] = opacityMultiplier;
-                }
-                program.draw(painter, gl.TRIANGLES, depthMode,
-                    stencilMode, colorMode, CullFaceMode.disabled, uniformValues,
-                    layer.id, bucket.layoutVertexBuffer, bucket.indexBuffer, segs,
-                    layer.paint, painter.transform.zoom, programConfiguration, [bucket.layoutVertexBuffer2, bucket.patternVertexBuffer, bucket.zOffsetVertexBuffer, bucket.elevationIdColVertexBuffer, bucket.elevationGroundScaleVertexBuffer]);
-                if (opacityMultiplier !== undefined) {
-                    uniformValues['u_opacity_multiplier'] = 1.0;
-                }
-                if (lineOpacityForOcclusion != null) {
-                    lineOpacityForOcclusion.value = lineOpacity; //restore
-                }
-            };
 
             // First-pass renderLine: draws "above" content. Per-level FRC dispatch (zero
             // alloc — N extra draw calls per uncovered level) is delegated to HD when
@@ -471,7 +572,7 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
 
             // Restore floorwidth paint property after draw
             if (savedFloorwidth !== undefined) {
-                widthProperty.value.value = savedFloorwidth;
+                widthProperty!.value.value = savedFloorwidth;
             }
         }
     };
@@ -515,16 +616,9 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
 
         // No need for tile clipping, a single pass only even for transparent lines.
         const stencilMode3D = useStencilMaskRenderPass ? painter.stencilModeFor3D() : StencilMode.disabled;
-        if (elevationReference !== 'hd-road-markup') {
-            painter.forceTerrainMode = true;
-        }
         renderTiles(coords, definesValues, depthMode, stencilMode3D, true, true);
         if (useStencilMaskRenderPass) {
             renderTiles(coords, definesValues, depthMode, stencilMode3D, true, false);
-        }
-        // It is important that this precedes resetStencilClippingMasks as in gl-js we don't clear stencil for terrain.
-        if (elevationReference !== 'hd-road-markup') {
-            painter.forceTerrainMode = false;
         }
     }
 
@@ -598,7 +692,7 @@ export class LineBlendDensityReadback {
 }
 
 type BlendMode = 'additive' | 'multiply';
-const blendModeSetup: Record<BlendMode, {clearColor: Color, colorMode?: ColorMode, compositeUniformValue: number}> = {
+const blendModeSetup: Record<BlendMode, {clearColor: Color, colorMode: ColorMode, compositeUniformValue: number}> = {
     'additive': {
         clearColor: new Color(0, 0, 0, 0),
         colorMode: ColorMode.additiveAlphaWeighted,
@@ -631,7 +725,7 @@ function scheduleGpuReduceReadback(painter: Painter, layer: LineStyleLayer, sour
     // --- Reduce passes: halve resolution until we reach 1×1 ---
     let srcWidth = sourceFbo.width;
     let srcHeight = sourceFbo.height;
-    let srcTexture = sourceFbo.colorAttachment0.get();
+    let srcTexture = sourceFbo.colorAttachment0!.get();
 
     // Create or reuse the readback object before the reduce loop so the
     // ping-pong FBOs can be stored on it.
@@ -657,7 +751,7 @@ function scheduleGpuReduceReadback(painter: Painter, layer: LineStyleLayer, sour
         context.viewport.set([0, 0, dstWidth, dstHeight]);
 
         context.activeTexture.set(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, srcTexture);
+        gl.bindTexture(gl.TEXTURE_2D, srcTexture!);
 
         painter.getOrCreateProgram('lineBlendReduce').draw(
             painter, gl.TRIANGLES,
@@ -670,7 +764,7 @@ function scheduleGpuReduceReadback(painter: Painter, layer: LineStyleLayer, sour
 
         srcWidth = dstWidth;
         srcHeight = dstHeight;
-        srcTexture = dstFbo.colorAttachment0.get();
+        srcTexture = dstFbo.colorAttachment0!.get();
         slotIndex = 1 - slotIndex;
         firstPass = false;
     }
@@ -720,8 +814,8 @@ function pollAndConsumeReduceReadback(readback: LineBlendDensityReadback, gl: We
         const pixel = new Float32Array(4);
         gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixel);
         const densitySum = pixel[0];
-        const count = pixel[1];
-        const meanOccupiedDensity = count > 0 ? densitySum / count : 0;
+        const count = pixel[1]!;
+        const meanOccupiedDensity = count > 0 ? densitySum! / count : 0;
 
         // place the occupied mean in the center of the tone-mapping curve
         const SCALE = 2.0;
@@ -793,7 +887,7 @@ function drawLineToFbo(painter: Painter, sourceCache: SourceCache, layer: LineSt
     const savedStencilIDs = painter._tileClippingMaskIDs;
     const savedNextStencilID = painter.nextStencilID;
     painter.currentStencilSource = undefined;
-    painter._tileClippingMaskIDs = {};
+    painter._tileClippingMaskIDs = new Map();
     painter.nextStencilID = 1;
     painter._renderTileClippingMasks(layer, sourceCache, coords);
 
@@ -839,7 +933,7 @@ function drawLineBlendComposite(
     }
 
     context.activeTexture.set(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, sourceFbo.colorAttachment0.get());
+    gl.bindTexture(gl.TEXTURE_2D, sourceFbo.colorAttachment0!.get()!);
 
     const colorMode = getColorMode(blendMode, painter.context);
 
@@ -877,7 +971,7 @@ function drawLineBlendDraped(painter: Painter, sourceCache: SourceCache, layer: 
     const savedStencilIDs = painter._tileClippingMaskIDs;
     const savedNextStencilID = painter.nextStencilID;
     painter.currentStencilSource = undefined;
-    painter._tileClippingMaskIDs = {};
+    painter._tileClippingMaskIDs = new Map();
     painter.nextStencilID = 1;
 
     const savedTerrain = painter._terrain;
@@ -906,5 +1000,5 @@ function drawLineBlendDraped(painter: Painter, sourceCache: SourceCache, layer: 
         updateDensityReadback(painter, layer, fbo);
     }
 
-    drawLineBlendComposite(painter, layer, blendMode, fbo, drapeFbo, bufferSize);
+    drawLineBlendComposite(painter, layer, blendMode, fbo, drapeFbo!, bufferSize);
 }

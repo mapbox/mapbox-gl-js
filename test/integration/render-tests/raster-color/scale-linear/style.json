@@ -17,12 +17,10 @@
         {
           "platform-tag-contains": "native",
           "threshold": 0.02
-        }
-      ],
-      "skip-test": [
+        },
         {
           "platform-tag-contains": "native-android",
-          "reason": "Fails due to https://mapbox.atlassian.net/browse/GLJS-844"
+          "threshold": 0.07
         }
       ],
       "operations": [

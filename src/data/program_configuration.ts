@@ -72,7 +72,7 @@ function shouldIgnoreLut(
     if (!lutExpression) return false;
 
     if (lutExpression.kind === 'composite' || lutExpression.kind === 'source') {
-        const value = lutExpression.evaluate(new EvaluationParameters(0, {brightness, worldview}), feature, featureState, canonical, availableImages, formattedSection);
+        const value = lutExpression.evaluate(new EvaluationParameters(0, {brightness, worldview} as {brightness?: number; worldview?: string}), feature, featureState, canonical, availableImages, formattedSection);
         return value === 'none';
     }
 
@@ -156,14 +156,21 @@ class ConstantBinder implements UniformBinder {
     value: unknown;
     type: string;
     uniformNames: Array<string>;
-    context: ProgramConfigurationContext;
+    context!: ProgramConfigurationContext;
     lutExpression!: PossiblyEvaluatedValue<string>;
 
-    constructor(value: unknown, names: Array<string>, type: string, context: ProgramConfigurationContext) {
-        this.value = value;
-        this.uniformNames = names.map(name => `u_${name}`);
-        this.type = type;
-        this.context = context;
+    constructor(layer: StyleLayer, property: string) {
+        const value = layer.paint.get(property) as PossiblyEvaluatedPropertyValue<unknown>;
+        const useTheme = layer.paint.get(`${property}-use-theme`) as PossiblyEvaluatedPropertyValue<string>;
+        this.value = value.constantOr(undefined);
+        this.uniformNames = paintAttributeNames(property, layer.type).map(name => `u_${name}`);
+        this.type = value.property.specification.type;
+        if (useTheme) this.lutExpression = useTheme.value;
+    }
+
+    // Everything here can be rebuilt from the layer on the main thread (see updateExpressions).
+    static serialize(): null {
+        return null;
     }
 
     setUniform(
@@ -183,8 +190,7 @@ class ConstantBinder implements UniformBinder {
         }
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    getBinding(context: Context, _: string): IUniform<any> {
+    getBinding(context: Context, _: string): UniformColor | Uniform1f {
         return (this.type === 'color') ?
             new UniformColor(context) :
             new Uniform1f(context);
@@ -199,7 +205,7 @@ class PatternConstantBinder implements UniformBinder {
     context!: ProgramConfigurationContext;
     lutExpression!: PossiblyEvaluatedValue<string>;
 
-    constructor(value: unknown, names: Array<string>) {
+    constructor(names: Array<string>) {
         this.uniformNames = names.map(name => `u_${name}`);
         this.pattern = null;
         this.patternTransition = null;
@@ -231,8 +237,7 @@ class PatternConstantBinder implements UniformBinder {
         if (pos) uniform.set(program, uniformName, pos);
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    getBinding(context: Context, name: string): IUniform<any> {
+    getBinding(context: Context, name: string): Uniform4ui | Uniform1f {
         if (name === 'u_pattern' || name === 'u_pattern_b' || name === 'u_dash') {
             return new Uniform4ui(context);
         } else {
@@ -272,7 +277,7 @@ class SourceExpressionBinder implements AttributeBinder {
         assert(Array.isArray(availableImages));
 
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const value = (this.expression.kind === 'composite' || this.expression.kind === 'source') ? this.expression.evaluate(new EvaluationParameters(0, {brightness, worldview}), feature, {}, canonical, availableImages, formattedSection) : this.expression.kind === 'constant' && this.expression.value;
+        const value = (this.expression.kind === 'composite' || this.expression.kind === 'source') ? this.expression.evaluate(new EvaluationParameters(0, {brightness, worldview} as {brightness?: number; worldview?: string}), feature, {}, canonical, availableImages, formattedSection) : this.expression.kind === 'constant' && this.expression.value;
         const ignoreLut = shouldIgnoreLut(this.lutExpression, feature, {}, availableImages, canonical, brightness, formattedSection, worldview);
 
         this.paintVertexArray.resize(newLength);
@@ -288,7 +293,7 @@ class SourceExpressionBinder implements AttributeBinder {
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    _setPaintValue(start: number, end: number, value: any, lut: LUT) {
+    _setPaintValue(start: number, end: number, value: any, lut: LUT | null) {
         if (this.type === 'color') {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             const color = packColor(value.toPremultipliedRenderColor(lut));
@@ -330,7 +335,7 @@ class CompositeExpressionBinder implements AttributeBinder, UniformBinder {
     uniformNames: Array<string>;
     type: string;
     useIntegerZoom: boolean;
-    context: ProgramConfigurationContext;
+    context!: ProgramConfigurationContext;
     maxValue: number;
     lutExpression!: PossiblyEvaluatedValue<string>;
 
@@ -338,12 +343,11 @@ class CompositeExpressionBinder implements AttributeBinder, UniformBinder {
     paintVertexAttributes: Array<StructArrayMember>;
     paintVertexBuffer: VertexBuffer | null | undefined;
 
-    constructor(expression: CompositeExpression, names: Array<string>, type: string, useIntegerZoom: boolean, context: ProgramConfigurationContext, PaintVertexArray: Class<StructArray>) {
+    constructor(expression: CompositeExpression, names: Array<string>, type: string, useIntegerZoom: boolean, PaintVertexArray: Class<StructArray>) {
         this.expression = expression;
         this.uniformNames = names.map(name => `u_${name}_t`);
         this.type = type;
         this.useIntegerZoom = useIntegerZoom;
-        this.context = context;
         this.maxValue = 0;
         this.paintVertexAttributes = names.map((name) => ({
             name: `a_${name}`,
@@ -355,8 +359,8 @@ class CompositeExpressionBinder implements AttributeBinder, UniformBinder {
     }
 
     populatePaintArray(newLength: number, feature: Feature, imagePositions: SpritePositions, availableImages: ImageId[], canonical?: CanonicalTileID, brightness?: number | null, formattedSection?: FormattedSection, worldview?: string) {
-        const min = this.expression.evaluate(new EvaluationParameters(this.context.zoom, {brightness, worldview}), feature, {}, canonical, availableImages, formattedSection);
-        const max = this.expression.evaluate(new EvaluationParameters(this.context.zoom + 1, {brightness, worldview}), feature, {}, canonical, availableImages, formattedSection);
+        const min = this.expression.evaluate(new EvaluationParameters(this.context.zoom, {brightness, worldview} as {brightness?: number; worldview?: string}), feature, {}, canonical, availableImages, formattedSection);
+        const max = this.expression.evaluate(new EvaluationParameters(this.context.zoom + 1, {brightness, worldview} as {brightness?: number; worldview?: string}), feature, {}, canonical, availableImages, formattedSection);
         const ignoreLut = shouldIgnoreLut(this.lutExpression, feature, {}, availableImages, canonical, brightness, formattedSection, worldview);
 
         const start = this.paintVertexArray.length;
@@ -364,7 +368,7 @@ class CompositeExpressionBinder implements AttributeBinder, UniformBinder {
         this._setPaintValue(start, newLength, min, max, ignoreLut ? null : this.context.lut);
     }
 
-    updatePaintArray(start: number, end: number, feature: Feature, featureState: FeatureState, availableImages: ImageId[], spritePositions: SpritePositions, brightness: number, worldview: string) {
+    updatePaintArray(start: number, end: number, feature: Feature, featureState: FeatureState, availableImages: ImageId[], spritePositions: SpritePositions, brightness: number, worldview: string | undefined) {
         const min = this.expression.evaluate({zoom: this.context.zoom, brightness, worldview}, feature, featureState, undefined, availableImages);
         const max = this.expression.evaluate({zoom: this.context.zoom + 1, brightness, worldview}, feature, featureState, undefined, availableImages);
         const ignoreLut = shouldIgnoreLut(this.lutExpression, feature, featureState, availableImages, undefined, brightness, undefined, worldview);
@@ -373,7 +377,7 @@ class CompositeExpressionBinder implements AttributeBinder, UniformBinder {
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    _setPaintValue(start: number, end: number, min: any, max: any, lut?: LUT) {
+    _setPaintValue(start: number, end: number, min: any, max: any, lut: LUT | null) {
         if (this.type === 'color') {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             const minColor = packColor(min.toPremultipliedRenderColor(lut));
@@ -410,11 +414,9 @@ class CompositeExpressionBinder implements AttributeBinder, UniformBinder {
 
     setUniform(
         program: WebGLProgram,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        uniform: IUniform<any>,
+        uniform: IUniform<number>,
         globals: GlobalProperties,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        _: PossiblyEvaluatedPropertyValue<any>,
+        _: PossiblyEvaluatedPropertyValue<unknown>,
         uniformName: string,
     ): void {
         const currentZoom = this.useIntegerZoom ? Math.floor(globals.zoom) : globals.zoom;
@@ -446,7 +448,7 @@ class PatternCompositeBinder implements AttributeBinder {
 
         this.paintVertexAttributes = (type === 'array' ? dashAttributes : patternAttributes).members;
         for (let i = 0; i < names.length; ++i) {
-            assert(!this.paintVertexAttributes[i] || `a_${names[i]}` === this.paintVertexAttributes[i].name);
+            assert(!this.paintVertexAttributes[i] || `a_${names[i]}` === this.paintVertexAttributes[i]!.name);
         }
 
         this.paintVertexArray = new PaintVertexArray();
@@ -466,14 +468,14 @@ class PatternCompositeBinder implements AttributeBinder {
     _setPaintValues(start: number, end: number, patterns: string[] | null | undefined, positions: SpritePositions) {
         if (!positions || !patterns) return;
 
-        const primaryPos = positions[patterns[0]];
-        const secondaryPos = positions[patterns[1]];
+        const primaryPos = positions[patterns[0]!];
+        const secondaryPos = positions[patterns[1]!];
         if (!primaryPos) return;
 
         if (primaryPos) {
             const {tl, br, pixelRatio} = primaryPos;
             for (let i = start; i < end; i++) {
-                this.paintVertexArray.emplace(i, tl[0], tl[1], br[0], br[1], pixelRatio);
+                this.paintVertexArray.emplace(i, tl[0], tl[1], br[0], br[1], pixelRatio!);
             }
         }
 
@@ -503,6 +505,10 @@ class PatternCompositeBinder implements AttributeBinder {
         if (this.paintVertexBuffer) this.paintVertexBuffer.destroy();
         if (this.paintTransitionVertexBuffer) this.paintTransitionVertexBuffer.destroy();
     }
+}
+
+function isAttributeBinder(binder: AttributeBinder | UniformBinder): binder is SourceExpressionBinder | CompositeExpressionBinder | PatternCompositeBinder {
+    return binder instanceof SourceExpressionBinder || binder instanceof CompositeExpressionBinder || binder instanceof PatternCompositeBinder;
 }
 
 /**
@@ -560,9 +566,7 @@ export default class ProgramConfiguration {
             const sourceException = isVariableLineCap || (valueUseTheme && valueUseTheme.value.kind !== 'constant');
 
             if (expression.kind === 'constant' && !sourceException) {
-                this.binders[property] = isPattern ?
-                    new PatternConstantBinder(expression.value, names) :
-                    new ConstantBinder(expression.value, names, type, context);
+                this.binders[property] = isPattern ? new PatternConstantBinder(names) : new ConstantBinder(baseLayer, property);
                 keys.push(`/u_${property}`);
 
             } else if (expression.kind === 'source' || sourceException || isPattern) {
@@ -575,10 +579,11 @@ export default class ProgramConfiguration {
 
             } else {
                 const StructArrayLayout = layoutType(property, type, 'composite');
-                this.binders[property] = new CompositeExpressionBinder(expression as CompositeExpression, names, type, useIntegerZoom, context, StructArrayLayout);
+                this.binders[property] = new CompositeExpressionBinder(expression as CompositeExpression, names, type, useIntegerZoom, StructArrayLayout);
                 keys.push(`/z_${property}`);
             }
 
+            this.binders[property].context = context;
             if (valueUseTheme) {
                 this.binders[property].lutExpression = valueUseTheme.value;
             }
@@ -590,13 +595,10 @@ export default class ProgramConfiguration {
     updateExpressions(layer: TypedStyleLayer) {
         const baseLayer = layer as StyleLayer;
         for (const property in this.binders) {
-            const binder = this.binders[property];
-            if (binder instanceof SourceExpressionBinder ||
-                binder instanceof CompositeExpressionBinder ||
-                binder instanceof PatternCompositeBinder) {
-                const value = baseLayer.paint.get(property) as PossiblyEvaluatedPropertyValue<unknown>;
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                (binder as {expression: any}).expression = value.value;
+            const binder = this.binders[property] || (this.binders[property] = new ConstantBinder(baseLayer, property));
+            binder.context = this.context;
+            if (isAttributeBinder(binder)) {
+                (binder as {expression: unknown}).expression = (baseLayer.paint.get(property) as PossiblyEvaluatedPropertyValue<unknown>).value;
             }
         }
     }
@@ -609,9 +611,8 @@ export default class ProgramConfiguration {
     populatePaintArrays(newLength: number, feature: Feature, imagePositions: SpritePositions, availableImages: ImageId[], canonical?: CanonicalTileID, brightness?: number | null, formattedSection?: FormattedSection, worldview?: string) {
         for (const property in this.binders) {
             const binder = this.binders[property];
-            binder.context = this.context;
-            if (binder instanceof SourceExpressionBinder || binder instanceof CompositeExpressionBinder || binder instanceof PatternCompositeBinder)
-                (binder as AttributeBinder).populatePaintArray(newLength, feature, imagePositions, availableImages, canonical, brightness, formattedSection, worldview);
+            if (isAttributeBinder(binder!))
+                binder.populatePaintArray(newLength, feature, imagePositions, availableImages, canonical, brightness, formattedSection, worldview);
         }
     }
 
@@ -652,36 +653,26 @@ export default class ProgramConfiguration {
         this.context.lut = layer.lut;
         for (const property in this.binders) {
             const binder = this.binders[property];
-            binder.context = this.context;
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-            const isExpressionNotConst = (binder as any).expression && (binder as any).expression.kind && (binder as any).expression.kind !== 'constant';
-            if ((binder instanceof SourceExpressionBinder || binder instanceof CompositeExpressionBinder ||
-                 // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-                 binder instanceof PatternCompositeBinder) && isExpressionNotConst && ((binder as any).expression.isStateDependent === true || (binder as any).expression.isLightConstant === false)) {
-                //AHM: Remove after https://github.com/mapbox/mapbox-gl-js/issues/6255
-                const baseLayer = layer as StyleLayer;
-                const value = baseLayer.paint.get(property) as PossiblyEvaluatedPropertyValue<unknown>;
-
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
-                (binder as any).expression = value.value;
-                for (const id of ids) {
-                    const state = featureStates[id.toString()];
-                    featureMap.eachPosition(id, (index, start, end) => {
-                        const feature = vtLayer.feature(index);
-                        (binder as AttributeBinder).updatePaintArray(start, end, feature, state, availableImages, imagePositions, brightness, worldview);
-                    });
-                }
-                if (!featureStateUpdate) {
-                    for (const id of featureMapWithoutIds.uniqueIds) {
-                        const state = featureStates[id.toString()];
-                        featureMapWithoutIds.eachPosition(id, (index, start, end) => {
-                            const feature = vtLayer.feature(index);
-                            (binder as AttributeBinder).updatePaintArray(start, end, feature, state, availableImages, imagePositions, brightness, worldview);
-                        });
-                    }
-                }
-                dirty = true;
+            if (!isAttributeBinder(binder!)) continue;
+            const expression = binder.expression;
+            if (expression.kind === 'constant' ||
+                !((expression.isStateDependent && !isBrightnessChanged) || expression.isLightConstant === false)) continue;
+            //AHM: Remove after https://github.com/mapbox/mapbox-gl-js/issues/6255
+            const value = (layer as StyleLayer).paint.get(property) as PossiblyEvaluatedPropertyValue<unknown>;
+            binder.expression = value.value;
+            const update = (map: FeaturePositionMap, id: string | number) => {
+                const state = featureStates[id.toString()];
+                return map.eachPosition(id, (index, start, end) => {
+                    binder.updatePaintArray(start, end, vtLayer.feature(index), state!, availableImages, imagePositions, brightness, worldview);
+                });
+            };
+            // feature state changes are sent to every tile of the source, so only re-upload if this tile has a changed feature
+            let updated = !featureStateUpdate;
+            for (const id of ids) updated = update(featureMap, id) || updated;
+            if (!featureStateUpdate) {
+                for (const id of featureMapWithoutIds.uniqueIds) update(featureMapWithoutIds, id);
             }
+            dirty = dirty || updated;
         }
         return dirty;
     }
@@ -736,10 +727,7 @@ export default class ProgramConfiguration {
 
         for (const property in this.binders) {
             const binder = this.binders[property];
-            if ((
-                binder instanceof SourceExpressionBinder ||
-                binder instanceof CompositeExpressionBinder ||
-                binder instanceof PatternCompositeBinder) && binder.paintVertexBuffer) {
+            if (isAttributeBinder(binder!) && binder.paintVertexBuffer) {
                 this._buffers.push(binder.paintVertexBuffer);
             }
 
@@ -752,7 +740,7 @@ export default class ProgramConfiguration {
     upload(context: Context) {
         for (const property in this.binders) {
             const binder = this.binders[property];
-            if (binder instanceof SourceExpressionBinder || binder instanceof CompositeExpressionBinder || binder instanceof PatternCompositeBinder)
+            if (isAttributeBinder(binder!))
                 binder.upload(context);
         }
         this.updatePaintBuffers();
@@ -761,7 +749,7 @@ export default class ProgramConfiguration {
     destroy() {
         for (const property in this.binders) {
             const binder = this.binders[property];
-            if (binder instanceof SourceExpressionBinder || binder instanceof CompositeExpressionBinder || binder instanceof PatternCompositeBinder)
+            if (isAttributeBinder(binder!))
                 binder.destroy();
         }
     }
@@ -791,11 +779,11 @@ export class ProgramConfigurationSet<Layer extends TypedStyleLayer> {
 
     populatePaintArrays(length: number, feature: Feature, index: number, imagePositions: SpritePositions, availableImages: ImageId[], canonical: CanonicalTileID, brightness?: number | null, formattedSection?: FormattedSection, worldview?: string) {
         for (const key in this.programConfigurations) {
-            this.programConfigurations[key].populatePaintArrays(length, feature, imagePositions, availableImages, canonical, brightness, formattedSection, worldview);
+            this.programConfigurations[key]!.populatePaintArrays(length, feature, imagePositions, availableImages, canonical, brightness, formattedSection, worldview);
         }
 
         if (feature.id !== undefined) {
-            this._featureMap.add(feature.id, index, this._bufferOffset, length);
+            this._featureMap.add(feature.id!, index, this._bufferOffset, length);
         } else {
             this._featureMapWithoutIds.add(this._idlessCounter, index, this._bufferOffset, length);
             this._idlessCounter += 1;
@@ -807,25 +795,27 @@ export class ProgramConfigurationSet<Layer extends TypedStyleLayer> {
 
     updatePaintArrays(featureStates: FeatureStates, vtLayer: VectorTileLayer, layers: ReadonlyArray<TypedStyleLayer>, availableImages: ImageId[], imagePositions: SpritePositions, isBrightnessChanged: boolean, brightness?: number | null, worldview?: string) {
         for (const layer of layers) {
-            this.needsUpload = this.programConfigurations[layer.id].updatePaintArrays(featureStates, this._featureMap, this._featureMapWithoutIds, vtLayer, layer, availableImages, imagePositions, isBrightnessChanged, brightness || 0, worldview) || this.needsUpload;
+            const pc = this.programConfigurations[layer.id];
+            if (!pc) continue;
+            this.needsUpload = pc.updatePaintArrays(featureStates, this._featureMap, this._featureMapWithoutIds, vtLayer, layer, availableImages, imagePositions, isBrightnessChanged, brightness || 0, worldview) || this.needsUpload;
         }
     }
 
     get(layerId: string): ProgramConfiguration {
-        return this.programConfigurations[layerId];
+        return this.programConfigurations[layerId]!;
     }
 
     upload(context: Context) {
         if (!this.needsUpload) return;
         for (const layerId in this.programConfigurations) {
-            this.programConfigurations[layerId].upload(context);
+            this.programConfigurations[layerId]!.upload(context);
         }
         this.needsUpload = false;
     }
 
     destroy() {
         for (const layerId in this.programConfigurations) {
-            this.programConfigurations[layerId].destroy();
+            this.programConfigurations[layerId]!.destroy();
         }
     }
 
@@ -872,7 +862,7 @@ const attributeNameExceptions: Record<string, string[]> = {
     'fill-tunnel-structure-color': ['structure_color']
 };
 
-function paintAttributeNames(property: string, type: string): string[] {
+export function paintAttributeNames(property: string, type: string): string[] {
     return attributeNameExceptions[property] || [property.replace(`${type}-`, '').replace(/-/g, '_')];
 }
 
@@ -914,10 +904,10 @@ function layoutType(property: string, type: LayoutType, binderType: 'source' | '
 }
 
 register(ConstantBinder, 'ConstantBinder');
-register(PatternConstantBinder, 'PatternConstantBinder');
-// `expression` is omitted from transfer; reattached post-deserialize via updateBucketExpressions
-register(SourceExpressionBinder, 'SourceExpressionBinder', {omit: ['expression']});
-register(PatternCompositeBinder, 'PatternCompositeBinder', {omit: ['expression']});
-register(CompositeExpressionBinder, 'CompositeExpressionBinder', {omit: ['expression']});
+// `expression` and `context` are omitted from transfer and reattached after deserialization in updateExpressions
+register(PatternConstantBinder, 'PatternConstantBinder', {omit: ['context']});
+register(SourceExpressionBinder, 'SourceExpressionBinder', {omit: ['expression', 'context']});
+register(PatternCompositeBinder, 'PatternCompositeBinder', {omit: ['expression', 'context']});
+register(CompositeExpressionBinder, 'CompositeExpressionBinder', {omit: ['expression', 'context']});
 register(ProgramConfiguration, 'ProgramConfiguration', {omit: ['_buffers']});
 register(ProgramConfigurationSet, 'ProgramConfigurationSet');

@@ -17,9 +17,6 @@
         ["setProjection", "lambertConformalConic"],
         ["wait"]
       ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "skip - https://github.com/mapbox/mapbox-gl-native-internal/issues/2534"}
-      ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.005}
       ]

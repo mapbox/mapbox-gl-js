@@ -9,12 +9,8 @@
         ["setProjection", "globe"],
         ["wait", 500]
       ],
-      "ignore-metrics": [
-        {"platform-tag-contains": "native", "reason": "Flaky network metrics"}
-      ],
       "image-threshold": [
-        {"platform-tag-contains": "", "threshold": 0.0004},
-        {"platform-tag-contains": "native", "threshold": 0.0004}
+        {"platform-tag-contains": "", "threshold": 0.0004}
       ]
     }
   },

@@ -2,7 +2,7 @@
 import {describe, test, expect} from '../../util/vitest';
 import {PbfReader} from 'pbf';
 import {VectorTile} from '@mapbox/vector-tile';
-import {EdgeIterator, ElevationFeature, ElevationFeatureSampler, ElevationFeatures, mergeElevationFeatures, type Edge, type Range, type Vertex} from '../../../3d-style/elevation/elevation_feature';
+import {EdgeIterator, ElevationFeature, ElevationFeatureSampler, ElevationFeatures, mergeElevationFeatures, type Edge, type Vertex} from '../../../3d-style/elevation/elevation_feature';
 import {getElevationFeature, getOverlappingElevationParts} from '../../../3d-style/elevation/get_elevation_feature';
 import {serialize, deserialize} from '../../../src/util/web_worker_transfer';
 // @ts-expect-error: Cannot find module
@@ -12,8 +12,10 @@ import vectorTileStubZ17 from '../../fixtures/elevation/17-69826-45367.mvt?array
 import {vec2} from "gl-matrix";
 import {CanonicalTileID} from '../../../src/source/tile_id';
 import {HD_ELEVATION_SOURCE_LAYER, PROPERTY_ELEVATION_ID} from '../../../3d-style/elevation/elevation_constants';
+import {ElevationFeatureParser} from '../../../3d-style/elevation/elevation_feature_parser';
 import Point from '@mapbox/point-geometry';
 
+import type {Range} from '../../../src/util/util';
 import type {Transferable} from '../../../src/types/transferable';
 import type {BucketFeature} from '../../../src/data/bucket';
 import type {Bounds} from '../../../src/style-spec/util/geometry_util';
@@ -355,7 +357,7 @@ describe('ElevationFeature', () => {
     });
 
     test('#getElevationFeature', () => {
-        const feature = {};
+        const feature: {properties?: Record<string, unknown>} = {};
         feature['properties'] = {};
         const canonical = {z: 14, x: 1, y: 2, key: 0} as CanonicalTileID;
 
@@ -372,14 +374,12 @@ describe('ElevationFeature', () => {
         }
 
         {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             feature['properties'][PROPERTY_ELEVATION_ID] = 4;
             const actual = getElevationFeature(feature as BucketFeature, ids as ElevationFeature[], undefined, canonical);
             expect(actual).toBeUndefined();
         }
 
         {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             feature['properties'][PROPERTY_ELEVATION_ID] = 2;
             const actual = getElevationFeature(feature as BucketFeature, ids as ElevationFeature[], undefined, canonical);
             expect(actual).toMatchObject({feature: {id: 2}, tileId: canonical});
@@ -608,5 +608,32 @@ describe('mergeElevationFeatures cross-zoom cojoin', () => {
             {tileId: leftChild, feature: makeLeftFeature()},
         ], consumer);
         expect(parts).toHaveLength(1);
+    });
+});
+
+describe('ElevationFeatureParser', () => {
+    test('#parse scales geometry from the layer extent to EXTENT', () => {
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        const layer = new VectorTile(new PbfReader(vectorTileStubZ17)).layers[HD_ELEVATION_SOURCE_LAYER];
+        const halfExtentLayer = {
+            length: layer.length,
+            extent: layer.extent / 2,
+            feature(i: number) {
+                const f = layer.feature(i);
+                return {
+                    type: f.type,
+                    extent: layer.extent / 2,
+                    properties: f.properties,
+                    loadGeometry: () => f.loadGeometry().map(ring => ring.map(p => new Point(p.x / 2, p.y / 2))),
+                };
+            },
+        };
+
+        const expected = ElevationFeatureParser.parse(layer);
+        // @ts-expect-error: partial VectorTileLayer
+        const actual = ElevationFeatureParser.parse(halfExtentLayer);
+
+        expect(expected.vertices.length).toBeGreaterThan(0);
+        expect(actual).toEqual(expected);
     });
 });

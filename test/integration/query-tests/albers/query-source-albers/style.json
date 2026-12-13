@@ -1,5 +1,6 @@
 {
   "version": 8,
+  "description": "querySourceFeatures under Albers with a property filter, mirroring the FIPS lookup in requirement 6. Source features come from the tile's own geometry and are never reprojected, so this must return exactly what the Mercator twin (query-source-mercator) returns - the two expected.json files are identical, and that equality is the actual assertion.",
   "metadata": {
     "test": {
       "width": 512,
@@ -15,10 +16,11 @@
           "20"
         ]
       },
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2143"],
       "skip-test": [
         {
           "platform-tag-contains": "web",
-          "reason": "querySourceFeatures is driven by metadata.test.querySource, which only the native render-test runner implements; the gl-js query harness reads queryGeometry only."
+          "reason": "runner-limitation: the gl-js query harness reads only queryGeometry, not metadata.test.querySource (querySourceFeatures) - GLJS-2143"
         }
       ]
     }
@@ -193,6 +195,5 @@
   ],
   "projection": {
     "name": "albers"
-  },
-  "_comment": "querySourceFeatures under Albers with a property filter, mirroring the FIPS lookup in requirement 6. Source features come from the tile's own geometry and are never reprojected, so this must return exactly what the Mercator twin (query-source-mercator) returns - the two expected.json files are identical, and that equality is the actual assertion."
+  }
 }

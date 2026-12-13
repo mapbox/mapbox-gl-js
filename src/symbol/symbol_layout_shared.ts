@@ -170,13 +170,13 @@ export function computeFontScale(textSize: number, textScaleFactor: number) {
 export function packSizeForVertex(layerId: string, sizeData: SizeData, evaluatedTextSize: number,
     scaleFactor: number, minZoomSize: number, maxZoomSize: number
 ) {
-    let effectiveSizeData: number[] = null;
+    let effectiveSizeData: number[] = null!;
 
     if (sizeData.kind === 'source') {
         effectiveSizeData = [
             SIZE_PACK_FACTOR * evaluatedTextSize * scaleFactor
         ];
-        if (effectiveSizeData[0] > MAX_PACKED_SIZE) {
+        if (effectiveSizeData[0]! > MAX_PACKED_SIZE) {
             warnOnce(`${layerId}: Value for "text-size" or "icon-size" is >= ${MAX_GLYPH_ICON_SIZE}. Reduce your "text-size" or "icon-size".`);
         }
     } else if (sizeData.kind === 'composite') {
@@ -184,10 +184,22 @@ export function packSizeForVertex(layerId: string, sizeData: SizeData, evaluated
             SIZE_PACK_FACTOR * minZoomSize * scaleFactor,
             SIZE_PACK_FACTOR * maxZoomSize * scaleFactor
         ];
-        if (effectiveSizeData[0] > MAX_PACKED_SIZE || effectiveSizeData[1] > MAX_PACKED_SIZE) {
+        if (effectiveSizeData[0]! > MAX_PACKED_SIZE || effectiveSizeData[1]! > MAX_PACKED_SIZE) {
             warnOnce(`${layerId}: Value for "text-size" or "icon-size" is >= ${MAX_GLYPH_ICON_SIZE}. Reduce your "text-size" or "icon-size".`);
         }
     }
 
     return effectiveSizeData;
+}
+
+// Whether `icon-rotate` / `text-rotate` is measured against the tile axes, where it must be offset by
+// `getNorthOffset` to stay relative to true north. True for map-aligned point symbols: map-pitched
+// quads are laid out in tile space, and viewport-pitched ones are rotated in the shader by the
+// on-screen angle of the tile x-axis. Line placement follows the already reprojected line geometry.
+export function rotatesInTileSpace(layer: SymbolStyleLayer, kind: 'icon' | 'text'): boolean {
+    const layout = layer.layout;
+    if (layout.get('symbol-placement') !== 'point') return false;
+    return kind === 'icon' ?
+        layout.get('icon-rotation-alignment') === 'map' :
+        layout.get('text-rotation-alignment') === 'map';
 }

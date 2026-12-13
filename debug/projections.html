@@ -6,7 +6,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <meta name="description" content="`setProjection` across every named projection, with center and parallels controls for the conic ones.">
     <meta name="mapbox:role" content="feature">
-    <meta name="mapbox:in-release-testing" content="true">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <style>
         body { margin: 0; padding: 0; }
@@ -23,7 +22,7 @@ import {Pane} from 'https://esm.sh/tweakpane@4';
 import {getAccessToken} from './access_token_generated.js';
 
 const PARAMS = {
-    projection: 'globe',
+    projection: new URLSearchParams(location.search).get('projection') || 'globe',
     centerLng: -96,
     centerLat: 37.5,
     parallelLat1: 29.5,

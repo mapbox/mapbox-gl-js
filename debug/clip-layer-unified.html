@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Mapbox GL JS debug page</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="One `clip` layer clipping raster, custom, fill-extrusion and Standard symbol/building layers, with clip-layer-layers targets, clip-layer-mode, clip-layer-fallback and a cursor-following polygon.">
+    <meta name="mapbox:role" content="feature">
+    <link rel="stylesheet" href="../dist/mapbox-gl.css" />
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+        }
+
+        html,
+        body,
+        #map {
+            height: 100%;
+        }
+
+        #config {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            max-height: 95%;
+            overflow-y: auto;
+            z-index: 100;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="map"></div>
+    <div id="config"></div>
+    <script type='module'>
+        import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
+        import {getAccessToken} from './access_token_generated.js';
+        import {Pane} from 'https://cdn.jsdelivr.net/npm/tweakpane@4.0.3/dist/tweakpane.min.js';
+
+        const center = [-122.4002, 37.7897];
+
+        // A circle, or a ring when `innerRadius` is set, as a GeoJSON polygon. Radii are in degrees of latitude.
+        function circle([lng, lat], radius, innerRadius) {
+            const ring = (r, reverse) => {
+                const points = [];
+                for (let i = 0; i <= 64; i++) {
+                    const a = (reverse ? -1 : 1) * i / 64 * Math.PI * 2;
+                    points.push([lng + r * Math.cos(a) / Math.cos(lat * Math.PI / 180), lat + r * Math.sin(a)]);
+                }
+                return points;
+            };
+            const coordinates = [ring(radius, false)];
+            if (innerRadius) coordinates.push(ring(innerRadius, true));
+            return {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates}};
+        }
+
+        // A grid of extruded boxes around the center, as a GeoJSON fill-extrusion target
+        function boxes() {
+            const features = [];
+            for (let x = -6; x <= 6; x++) {
+                for (let y = -6; y <= 6; y++) {
+                    const lng = center[0] + x * 0.0012, lat = center[1] + y * 0.0009;
+                    const s = 0.0003;
+                    features.push({
+                        type: 'Feature',
+                        properties: {height: 20 + ((x * 7 + y * 13) % 9 + 9) % 9 * 15},
+                        geometry: {type: 'Polygon', coordinates: [[[lng - s, lat - s], [lng + s, lat - s], [lng + s, lat + s], [lng - s, lat + s], [lng - s, lat - s]]]}
+                    });
+                }
+            }
+            return {type: 'FeatureCollection', features};
+        }
+
+        // A raw WebGL layer drawing animated stripes over its whole render target. It doesn't touch the stencil
+        // state, so clip layers clip it through the stencil test it starts rendering with.
+        class StripesLayer {
+            constructor() {
+                this.id = 'stripes';
+                this.type = 'custom';
+                this.renderingMode = '2d';
+            }
+
+            onAdd(map, gl) {
+                this.map = map;
+                const vertexSource = `
+                attribute vec2 a_pos;
+                varying vec2 v_pos;
+                void main() {
+                    v_pos = a_pos;
+                    gl_Position = vec4(a_pos, 0.0, 1.0);
+                }`;
+                const fragmentSource = `
+                precision mediump float;
+                uniform float u_time;
+                varying vec2 v_pos;
+                void main() {
+                    float stripe = step(0.5, fract((v_pos.x + v_pos.y) * 8.0 + u_time));
+                    gl_FragColor = vec4(0.9, 0.1, 0.6, 1.0) * 0.45 * stripe;
+                }`;
+                const compile = (type, source) => {
+                    const shader = gl.createShader(type);
+                    gl.shaderSource(shader, source);
+                    gl.compileShader(shader);
+                    return shader;
+                };
+                this.program = gl.createProgram();
+                gl.attachShader(this.program, compile(gl.VERTEX_SHADER, vertexSource));
+                gl.attachShader(this.program, compile(gl.FRAGMENT_SHADER, fragmentSource));
+                gl.linkProgram(this.program);
+                this.buffer = gl.createBuffer();
+                gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+            }
+
+            draw(gl) {
+                gl.useProgram(this.program);
+                gl.uniform1f(gl.getUniformLocation(this.program, 'u_time'), performance.now() / 2000);
+                const pos = gl.getAttribLocation(this.program, 'a_pos');
+                gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+                gl.enableVertexAttribArray(pos);
+                gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                this.map.triggerRepaint();
+            }
+
+            // Used on globe and with terrain, where the layer is draped
+            renderToTile(gl) {
+                this.draw(gl);
+            }
+
+            shouldRerenderTiles() {
+                return true;
+            }
+
+            render(gl) {
+                this.draw(gl);
+            }
+        }
+
+        const targets = {
+            'Satellite (raster)': 'satellite',
+            'Stripes (custom)': 'stripes',
+            'Boxes (GeoJSON fill-extrusion)': 'boxes',
+            'Standard POIs (featureset)': {featuresetId: 'poi', importId: 'basemap'},
+            'Standard place labels (featureset)': {featuresetId: 'place-labels', importId: 'basemap'},
+            'Standard buildings (featureset)': {featuresetId: 'buildings', importId: 'basemap'}
+        };
+
+        const params = window.params = {
+            targeting: 'explicit',
+            'Satellite (raster)': true,
+            'Stripes (custom)': true,
+            'Boxes (GeoJSON fill-extrusion)': true,
+            'Standard POIs (featureset)': true,
+            'Standard place labels (featureset)': false,
+            'Standard buildings (featureset)': false,
+            mode: 'intersect',
+            fallback: 'hide',
+            shape: 'spotlight',
+            radius: 0.002,
+            outline: true,
+            projection: 'mercator',
+            terrain: false,
+            pauseClipSource: false
+        };
+
+        const map = window.map = new mapboxgl.Map({
+            accessToken: getAccessToken(),
+            container: 'map',
+            center,
+            zoom: 15.5,
+            pitch: 50,
+            bearing: -20,
+            hash: true,
+            style: {
+                version: 8,
+                imports: [{id: 'basemap', url: 'mapbox://styles/mapbox/standard'}],
+                sources: {},
+                layers: []
+            }
+        });
+
+        let cursor = center;
+
+        function clipPolygon() {
+            switch (params.shape) {
+            case 'spotlight': return circle(cursor, params.radius);
+            case 'ring': return circle(map.getCenter().toArray(), params.radius * 2, params.radius);
+            default: return circle(center, params.radius * 2);
+            }
+        }
+
+        function updatePolygon() {
+            const source = map.getSource('clip-polygon');
+            if (source) source.setData(clipPolygon());
+        }
+
+        function updateClipLayer() {
+            if (!map.getLayer('clip')) return;
+            const explicit = params.targeting === 'explicit';
+            const layers = explicit ? Object.keys(targets).filter(label => params[label]).map(label => targets[label]) : [];
+            map.setLayoutProperty('clip', 'clip-layer-layers', layers);
+            // Implicitly, a clip layer affects the layers of its clip-layer-types below it, including Standard's
+            map.setLayoutProperty('clip', 'clip-layer-types', explicit ? [] : ['symbol', 'model', 'raster', 'custom']);
+            map.setLayoutProperty('clip', 'clip-layer-mode', params.mode);
+            map.setLayoutProperty('clip', 'clip-layer-fallback', params.fallback);
+        }
+
+        map.on('style.load', () => {
+            map.addSource('satellite', {type: 'raster', url: 'mapbox://mapbox.satellite', tileSize: 256});
+            map.addSource('boxes', {type: 'geojson', data: boxes()});
+            map.addSource('clip-polygon', {type: 'geojson', data: clipPolygon()});
+
+            map.addLayer({id: 'satellite', type: 'raster', source: 'satellite', paint: {'raster-fade-duration': 0}});
+            map.addLayer(new StripesLayer());
+            map.addLayer({
+                id: 'boxes',
+                type: 'fill-extrusion',
+                source: 'boxes',
+                paint: {
+                    'fill-extrusion-color': ['interpolate', ['linear'], ['get', 'height'], 20, '#2e86de', 140, '#ff9f43'],
+                    'fill-extrusion-height': ['get', 'height'],
+                    'fill-extrusion-opacity': 0.9
+                }
+            });
+            map.addLayer({id: 'clip', type: 'clip', source: 'clip-polygon'});
+            map.addLayer({
+                id: 'clip-outline',
+                type: 'line',
+                source: 'clip-polygon',
+                paint: {'line-color': '#ffffff', 'line-width': 2, 'line-dasharray': [2, 2]}
+            });
+            updateClipLayer();
+        });
+
+        map.on('mousemove', (e) => {
+            if (params.shape !== 'spotlight') return;
+            cursor = e.lngLat.toArray();
+            updatePolygon();
+        });
+        map.on('moveend', () => {
+            if (params.shape === 'ring') updatePolygon();
+        });
+
+        const pane = new Pane({title: 'Clip layer', expanded: true, container: document.querySelector('#config')});
+
+        const targetsFolder = pane.addFolder({title: 'Targets'});
+        targetsFolder.addBinding(params, 'targeting', {options: {'explicit (clip-layer-layers)': 'explicit', 'implicit (clip-layer-types, below)': 'implicit'}});
+        for (const label in targets) {
+            targetsFolder.addBinding(params, label);
+        }
+        targetsFolder.on('change', updateClipLayer);
+
+        const clipFolder = pane.addFolder({title: 'Clipping'});
+        clipFolder.addBinding(params, 'mode', {label: 'clip-layer-mode', options: {exclude: 'exclude', intersect: 'intersect'}});
+        clipFolder.addBinding(params, 'fallback', {label: 'clip-layer-fallback', options: {hide: 'hide', show: 'show'}});
+        clipFolder.on('change', updateClipLayer);
+
+        const shapeFolder = pane.addFolder({title: 'Polygon'});
+        shapeFolder.addBinding(params, 'shape', {options: {'spotlight (follows cursor)': 'spotlight', 'fixed circle': 'fixed', 'ring with a hole (map center)': 'ring'}});
+        shapeFolder.addBinding(params, 'radius', {min: 0.0005, max: 0.01, step: 0.0005});
+        shapeFolder.addBinding(params, 'outline').on('change', (e) => {
+            map.setLayoutProperty('clip-outline', 'visibility', e.value ? 'visible' : 'none');
+        });
+        shapeFolder.on('change', updatePolygon);
+
+        const viewFolder = pane.addFolder({title: 'View'});
+        viewFolder.addBinding(params, 'projection', {options: {mercator: 'mercator', globe: 'globe'}}).on('change', (e) => {
+            map.setProjection(e.value);
+        });
+        viewFolder.addBinding(params, 'terrain').on('change', (e) => {
+            if (!map.getSource('mapbox-dem')) {
+                map.addSource('mapbox-dem', {type: 'raster-dem', url: 'mapbox://mapbox.mapbox-terrain-dem-v1', tileSize: 512});
+            }
+            map.setTerrain(e.value ? {source: 'mapbox-dem', exaggeration: 1.5} : null);
+        });
+        // A paused clip source stops loading tiles: pan to see content where the clip data isn't known, hidden or
+        // shown depending on clip-layer-fallback (use the fixed circle, so the polygon doesn't follow the cursor)
+        viewFolder.addBinding(params, 'pauseClipSource', {label: 'pause clip source'}).on('change', (e) => {
+            for (const sourceCache of map.style.getOwnSourceCaches('clip-polygon')) {
+                if (e.value) sourceCache.pause();
+                else sourceCache.resume();
+            }
+            map.triggerRepaint();
+        });
+    </script>
+</body>
+
+</html>

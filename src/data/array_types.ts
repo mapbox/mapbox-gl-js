@@ -266,10 +266,11 @@ register(StructArrayLayout5i10, 'StructArrayLayout5i10');
  * [0]: Int16[2]
  * [4]: Uint8[4]
  * [8]: Float32[1]
+ * [12]: Float32[1]
  *
  * @private
  */
-class StructArrayLayout2i4ub1f12 extends StructArray implements IStructArrayLayout {
+class StructArrayLayout2i4ub1f1f16 extends StructArray implements IStructArrayLayout {
 
     override _refreshViews() {
         this.uint8 = new Uint8Array(this.arrayBuffer);
@@ -277,16 +278,16 @@ class StructArrayLayout2i4ub1f12 extends StructArray implements IStructArrayLayo
         this.float32 = new Float32Array(this.arrayBuffer);
     }
 
-    override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
+    override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6);
+        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
-        const o2 = i * 6;
-        const o1 = i * 12;
-        const o4 = i * 3;
+    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number): number {
+        const o2 = i * 8;
+        const o1 = i * 16;
+        const o4 = i * 4;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
         this.uint8[o1 + 4] = v2;
@@ -294,12 +295,13 @@ class StructArrayLayout2i4ub1f12 extends StructArray implements IStructArrayLayo
         this.uint8[o1 + 6] = v4;
         this.uint8[o1 + 7] = v5;
         this.float32[o4 + 2] = v6;
+        this.float32[o4 + 3] = v7;
         return i;
     }
 }
 
-StructArrayLayout2i4ub1f12.prototype.bytesPerElement = 12;
-register(StructArrayLayout2i4ub1f12, 'StructArrayLayout2i4ub1f12');
+StructArrayLayout2i4ub1f1f16.prototype.bytesPerElement = 16;
+register(StructArrayLayout2i4ub1f1f16, 'StructArrayLayout2i4ub1f1f16');
 
 /**
  * Implementation of the StructArray layout:
@@ -762,11 +764,12 @@ register(StructArrayLayout2f1f2i16, 'StructArrayLayout2f1f2i16');
  * Implementation of the StructArray layout:
  * [0]: Float32[2]
  * [8]: Float32[2]
- * [16]: Int16[2]
+ * [16]: Float32[1]
+ * [20]: Int16[2]
  *
  * @private
  */
-class StructArrayLayout2f2f2i20 extends StructArray implements IStructArrayLayout {
+class StructArrayLayout2f2f1f2i24 extends StructArray implements IStructArrayLayout {
 
     override _refreshViews() {
         this.uint8 = new Uint8Array(this.arrayBuffer);
@@ -774,27 +777,28 @@ class StructArrayLayout2f2f2i20 extends StructArray implements IStructArrayLayou
         this.int16 = new Int16Array(this.arrayBuffer);
     }
 
-    override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
+    override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5);
+        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
-        const o4 = i * 5;
-        const o2 = i * 10;
+    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
+        const o4 = i * 6;
+        const o2 = i * 12;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
         this.float32[o4 + 2] = v2;
         this.float32[o4 + 3] = v3;
-        this.int16[o2 + 8] = v4;
-        this.int16[o2 + 9] = v5;
+        this.float32[o4 + 4] = v4;
+        this.int16[o2 + 10] = v5;
+        this.int16[o2 + 11] = v6;
         return i;
     }
 }
 
-StructArrayLayout2f2f2i20.prototype.bytesPerElement = 20;
-register(StructArrayLayout2f2f2i20, 'StructArrayLayout2f2f2i20');
+StructArrayLayout2f2f1f2i24.prototype.bytesPerElement = 24;
+register(StructArrayLayout2f2f1f2i24, 'StructArrayLayout2f2f1f2i24');
 
 /**
  * Implementation of the StructArray layout:
@@ -1209,11 +1213,12 @@ register(StructArrayLayout2f8, 'StructArrayLayout2f8');
 /**
  * Implementation of the StructArray layout:
  * [0]: Uint32[1]
- * [4]: Uint16[3]
+ * [4]: Uint16[2]
+ * [8]: Uint32[1]
  *
  * @private
  */
-class StructArrayLayout1ul3ui12 extends StructArray implements IStructArrayLayout {
+class StructArrayLayout1ul2ui1ul12 extends StructArray implements IStructArrayLayout {
 
     override _refreshViews() {
         this.uint8 = new Uint8Array(this.arrayBuffer);
@@ -1233,13 +1238,13 @@ class StructArrayLayout1ul3ui12 extends StructArray implements IStructArrayLayou
         this.uint32[o4 + 0] = v0;
         this.uint16[o2 + 2] = v1;
         this.uint16[o2 + 3] = v2;
-        this.uint16[o2 + 4] = v3;
+        this.uint32[o4 + 2] = v3;
         return i;
     }
 }
 
-StructArrayLayout1ul3ui12.prototype.bytesPerElement = 12;
-register(StructArrayLayout1ul3ui12, 'StructArrayLayout1ul3ui12');
+StructArrayLayout1ul2ui1ul12.prototype.bytesPerElement = 12;
+register(StructArrayLayout1ul2ui1ul12, 'StructArrayLayout1ul2ui1ul12');
 
 /**
  * Implementation of the StructArray layout:
@@ -1405,19 +1410,19 @@ register(StructArrayLayout1ub1, 'StructArrayLayout1ub1');
 
 class CollisionBoxStruct extends Struct {
     declare _structArray: CollisionBoxArray;
-    get projectedAnchorX(): number { return this._structArray.int16[this._pos2 + 0]; }
-    get projectedAnchorY(): number { return this._structArray.int16[this._pos2 + 1]; }
-    get projectedAnchorZ(): number { return this._structArray.int16[this._pos2 + 2]; }
-    get tileAnchorX(): number { return this._structArray.int16[this._pos2 + 3]; }
-    get tileAnchorY(): number { return this._structArray.int16[this._pos2 + 4]; }
-    get x1(): number { return this._structArray.float32[this._pos4 + 3]; }
-    get y1(): number { return this._structArray.float32[this._pos4 + 4]; }
-    get x2(): number { return this._structArray.float32[this._pos4 + 5]; }
-    get y2(): number { return this._structArray.float32[this._pos4 + 6]; }
-    get padding(): number { return this._structArray.int16[this._pos2 + 14]; }
-    get featureIndex(): number { return this._structArray.uint32[this._pos4 + 8]; }
-    get sourceLayerIndex(): number { return this._structArray.uint16[this._pos2 + 18]; }
-    get bucketIndex(): number { return this._structArray.uint16[this._pos2 + 19]; }
+    get projectedAnchorX(): number { return this._structArray.int16[this._pos2 + 0]!; }
+    get projectedAnchorY(): number { return this._structArray.int16[this._pos2 + 1]!; }
+    get projectedAnchorZ(): number { return this._structArray.int16[this._pos2 + 2]!; }
+    get tileAnchorX(): number { return this._structArray.int16[this._pos2 + 3]!; }
+    get tileAnchorY(): number { return this._structArray.int16[this._pos2 + 4]!; }
+    get x1(): number { return this._structArray.float32[this._pos4 + 3]!; }
+    get y1(): number { return this._structArray.float32[this._pos4 + 4]!; }
+    get x2(): number { return this._structArray.float32[this._pos4 + 5]!; }
+    get y2(): number { return this._structArray.float32[this._pos4 + 6]!; }
+    get padding(): number { return this._structArray.int16[this._pos2 + 14]!; }
+    get featureIndex(): number { return this._structArray.uint32[this._pos4 + 8]!; }
+    get sourceLayerIndex(): number { return this._structArray.uint16[this._pos2 + 18]!; }
+    get bucketIndex(): number { return this._structArray.uint16[this._pos2 + 19]!; }
 }
 
 CollisionBoxStruct.prototype.size = 40;
@@ -1444,30 +1449,30 @@ register(CollisionBoxArray, 'CollisionBoxArray');
 
 class PlacedSymbolStruct extends Struct {
     declare _structArray: PlacedSymbolArray;
-    get projectedAnchorX(): number { return this._structArray.int16[this._pos2 + 0]; }
-    get projectedAnchorY(): number { return this._structArray.int16[this._pos2 + 1]; }
-    get projectedAnchorZ(): number { return this._structArray.int16[this._pos2 + 2]; }
-    get tileAnchorX(): number { return this._structArray.float32[this._pos4 + 2]; }
-    get tileAnchorY(): number { return this._structArray.float32[this._pos4 + 3]; }
-    get glyphStartIndex(): number { return this._structArray.uint16[this._pos2 + 8]; }
-    get numGlyphs(): number { return this._structArray.uint16[this._pos2 + 9]; }
-    get vertexStartIndex(): number { return this._structArray.uint32[this._pos4 + 5]; }
-    get lineStartIndex(): number { return this._structArray.uint32[this._pos4 + 6]; }
-    get lineLength(): number { return this._structArray.uint32[this._pos4 + 7]; }
-    get segment(): number { return this._structArray.uint16[this._pos2 + 16]; }
-    get lowerSize(): number { return this._structArray.uint16[this._pos2 + 17]; }
-    get upperSize(): number { return this._structArray.uint16[this._pos2 + 18]; }
-    get lineOffsetX(): number { return this._structArray.float32[this._pos4 + 10]; }
-    get lineOffsetY(): number { return this._structArray.float32[this._pos4 + 11]; }
-    get writingMode(): number { return this._structArray.uint8[this._pos1 + 48]; }
-    get placedOrientation(): number { return this._structArray.uint8[this._pos1 + 49]; }
+    get projectedAnchorX(): number { return this._structArray.int16[this._pos2 + 0]!; }
+    get projectedAnchorY(): number { return this._structArray.int16[this._pos2 + 1]!; }
+    get projectedAnchorZ(): number { return this._structArray.int16[this._pos2 + 2]!; }
+    get tileAnchorX(): number { return this._structArray.float32[this._pos4 + 2]!; }
+    get tileAnchorY(): number { return this._structArray.float32[this._pos4 + 3]!; }
+    get glyphStartIndex(): number { return this._structArray.uint16[this._pos2 + 8]!; }
+    get numGlyphs(): number { return this._structArray.uint16[this._pos2 + 9]!; }
+    get vertexStartIndex(): number { return this._structArray.uint32[this._pos4 + 5]!; }
+    get lineStartIndex(): number { return this._structArray.uint32[this._pos4 + 6]!; }
+    get lineLength(): number { return this._structArray.uint32[this._pos4 + 7]!; }
+    get segment(): number { return this._structArray.uint16[this._pos2 + 16]!; }
+    get lowerSize(): number { return this._structArray.uint16[this._pos2 + 17]!; }
+    get upperSize(): number { return this._structArray.uint16[this._pos2 + 18]!; }
+    get lineOffsetX(): number { return this._structArray.float32[this._pos4 + 10]!; }
+    get lineOffsetY(): number { return this._structArray.float32[this._pos4 + 11]!; }
+    get writingMode(): number { return this._structArray.uint8[this._pos1 + 48]!; }
+    get placedOrientation(): number { return this._structArray.uint8[this._pos1 + 49]!; }
     set placedOrientation(x: number) { this._structArray.uint8[this._pos1 + 49] = x; }
-    get hidden(): number { return this._structArray.uint8[this._pos1 + 50]; }
+    get hidden(): number { return this._structArray.uint8[this._pos1 + 50]!; }
     set hidden(x: number) { this._structArray.uint8[this._pos1 + 50] = x; }
-    get crossTileID(): number { return this._structArray.uint32[this._pos4 + 13]; }
+    get crossTileID(): number { return this._structArray.uint32[this._pos4 + 13]!; }
     set crossTileID(x: number) { this._structArray.uint32[this._pos4 + 13] = x; }
-    get associatedIconIndex(): number { return this._structArray.int16[this._pos2 + 28]; }
-    get flipState(): number { return this._structArray.uint8[this._pos1 + 58]; }
+    get associatedIconIndex(): number { return this._structArray.int16[this._pos2 + 28]!; }
+    get flipState(): number { return this._structArray.uint8[this._pos1 + 58]!; }
     set flipState(x: number) { this._structArray.uint8[this._pos1 + 58] = x; }
 }
 
@@ -1495,41 +1500,41 @@ register(PlacedSymbolArray, 'PlacedSymbolArray');
 
 class SymbolInstanceStruct extends Struct {
     declare _structArray: SymbolInstanceArray;
-    get tileAnchorX(): number { return this._structArray.float32[this._pos4 + 0]; }
-    get tileAnchorY(): number { return this._structArray.float32[this._pos4 + 1]; }
-    get projectedAnchorX(): number { return this._structArray.int16[this._pos2 + 4]; }
-    get projectedAnchorY(): number { return this._structArray.int16[this._pos2 + 5]; }
-    get projectedAnchorZ(): number { return this._structArray.int16[this._pos2 + 6]; }
-    get rightJustifiedTextSymbolIndex(): number { return this._structArray.int16[this._pos2 + 7]; }
-    get centerJustifiedTextSymbolIndex(): number { return this._structArray.int16[this._pos2 + 8]; }
-    get leftJustifiedTextSymbolIndex(): number { return this._structArray.int16[this._pos2 + 9]; }
-    get verticalPlacedTextSymbolIndex(): number { return this._structArray.int16[this._pos2 + 10]; }
-    get placedIconSymbolIndex(): number { return this._structArray.int16[this._pos2 + 11]; }
-    get verticalPlacedIconSymbolIndex(): number { return this._structArray.int16[this._pos2 + 12]; }
-    get key(): number { return this._structArray.uint16[this._pos2 + 13]; }
-    get textBoxStartIndex(): number { return this._structArray.uint16[this._pos2 + 14]; }
-    get textBoxEndIndex(): number { return this._structArray.uint16[this._pos2 + 15]; }
-    get verticalTextBoxStartIndex(): number { return this._structArray.uint16[this._pos2 + 16]; }
-    get verticalTextBoxEndIndex(): number { return this._structArray.uint16[this._pos2 + 17]; }
-    get iconBoxStartIndex(): number { return this._structArray.uint16[this._pos2 + 18]; }
-    get iconBoxEndIndex(): number { return this._structArray.uint16[this._pos2 + 19]; }
-    get verticalIconBoxStartIndex(): number { return this._structArray.uint16[this._pos2 + 20]; }
-    get verticalIconBoxEndIndex(): number { return this._structArray.uint16[this._pos2 + 21]; }
-    get featureIndex(): number { return this._structArray.uint16[this._pos2 + 22]; }
-    get numHorizontalGlyphVertices(): number { return this._structArray.uint16[this._pos2 + 23]; }
-    get numVerticalGlyphVertices(): number { return this._structArray.uint16[this._pos2 + 24]; }
-    get numIconVertices(): number { return this._structArray.uint16[this._pos2 + 25]; }
-    get numVerticalIconVertices(): number { return this._structArray.uint16[this._pos2 + 26]; }
-    get useRuntimeCollisionCircles(): number { return this._structArray.uint16[this._pos2 + 27]; }
-    get crossTileID(): number { return this._structArray.uint32[this._pos4 + 14]; }
+    get tileAnchorX(): number { return this._structArray.float32[this._pos4 + 0]!; }
+    get tileAnchorY(): number { return this._structArray.float32[this._pos4 + 1]!; }
+    get projectedAnchorX(): number { return this._structArray.int16[this._pos2 + 4]!; }
+    get projectedAnchorY(): number { return this._structArray.int16[this._pos2 + 5]!; }
+    get projectedAnchorZ(): number { return this._structArray.int16[this._pos2 + 6]!; }
+    get rightJustifiedTextSymbolIndex(): number { return this._structArray.int16[this._pos2 + 7]!; }
+    get centerJustifiedTextSymbolIndex(): number { return this._structArray.int16[this._pos2 + 8]!; }
+    get leftJustifiedTextSymbolIndex(): number { return this._structArray.int16[this._pos2 + 9]!; }
+    get verticalPlacedTextSymbolIndex(): number { return this._structArray.int16[this._pos2 + 10]!; }
+    get placedIconSymbolIndex(): number { return this._structArray.int16[this._pos2 + 11]!; }
+    get verticalPlacedIconSymbolIndex(): number { return this._structArray.int16[this._pos2 + 12]!; }
+    get key(): number { return this._structArray.uint16[this._pos2 + 13]!; }
+    get textBoxStartIndex(): number { return this._structArray.uint16[this._pos2 + 14]!; }
+    get textBoxEndIndex(): number { return this._structArray.uint16[this._pos2 + 15]!; }
+    get verticalTextBoxStartIndex(): number { return this._structArray.uint16[this._pos2 + 16]!; }
+    get verticalTextBoxEndIndex(): number { return this._structArray.uint16[this._pos2 + 17]!; }
+    get iconBoxStartIndex(): number { return this._structArray.uint16[this._pos2 + 18]!; }
+    get iconBoxEndIndex(): number { return this._structArray.uint16[this._pos2 + 19]!; }
+    get verticalIconBoxStartIndex(): number { return this._structArray.uint16[this._pos2 + 20]!; }
+    get verticalIconBoxEndIndex(): number { return this._structArray.uint16[this._pos2 + 21]!; }
+    get featureIndex(): number { return this._structArray.uint16[this._pos2 + 22]!; }
+    get numHorizontalGlyphVertices(): number { return this._structArray.uint16[this._pos2 + 23]!; }
+    get numVerticalGlyphVertices(): number { return this._structArray.uint16[this._pos2 + 24]!; }
+    get numIconVertices(): number { return this._structArray.uint16[this._pos2 + 25]!; }
+    get numVerticalIconVertices(): number { return this._structArray.uint16[this._pos2 + 26]!; }
+    get useRuntimeCollisionCircles(): number { return this._structArray.uint16[this._pos2 + 27]!; }
+    get crossTileID(): number { return this._structArray.uint32[this._pos4 + 14]!; }
     set crossTileID(x: number) { this._structArray.uint32[this._pos4 + 14] = x; }
-    get textOffset0(): number { return this._structArray.float32[this._pos4 + 15]; }
-    get textOffset1(): number { return this._structArray.float32[this._pos4 + 16]; }
-    get collisionCircleDiameter(): number { return this._structArray.float32[this._pos4 + 17]; }
-    get zOffset(): number { return this._structArray.float32[this._pos4 + 18]; }
+    get textOffset0(): number { return this._structArray.float32[this._pos4 + 15]!; }
+    get textOffset1(): number { return this._structArray.float32[this._pos4 + 16]!; }
+    get collisionCircleDiameter(): number { return this._structArray.float32[this._pos4 + 17]!; }
+    get zOffset(): number { return this._structArray.float32[this._pos4 + 18]!; }
     set zOffset(x: number) { this._structArray.float32[this._pos4 + 18] = x; }
-    get hasIconTextFit(): number { return this._structArray.uint8[this._pos1 + 76]; }
-    get elevationFeatureIndex(): number { return this._structArray.uint16[this._pos2 + 39]; }
+    get hasIconTextFit(): number { return this._structArray.uint8[this._pos1 + 76]!; }
+    get elevationFeatureIndex(): number { return this._structArray.uint16[this._pos2 + 39]!; }
 }
 
 SymbolInstanceStruct.prototype.size = 80;
@@ -1558,7 +1563,7 @@ register(SymbolInstanceArray, 'SymbolInstanceArray');
  * @private
  */
 export class GlyphOffsetArray extends StructArrayLayout1f4 {
-    getoffsetX(index: number): number { return this.float32[index * 1 + 0]; }
+    getoffsetX(index: number): number { return this.float32[index * 1 + 0]!; }
 }
 
 register(GlyphOffsetArray, 'GlyphOffsetArray');
@@ -1567,18 +1572,18 @@ register(GlyphOffsetArray, 'GlyphOffsetArray');
  * @private
  */
 export class SymbolLineVertexArray extends StructArrayLayout2i4 {
-    getx(index: number): number { return this.int16[index * 2 + 0]; }
-    gety(index: number): number { return this.int16[index * 2 + 1]; }
+    getx(index: number): number { return this.int16[index * 2 + 0]!; }
+    gety(index: number): number { return this.int16[index * 2 + 1]!; }
 }
 
 register(SymbolLineVertexArray, 'SymbolLineVertexArray');
 
 class FeatureIndexStruct extends Struct {
     declare _structArray: FeatureIndexArray;
-    get featureIndex(): number { return this._structArray.uint32[this._pos4 + 0]; }
-    get sourceLayerIndex(): number { return this._structArray.uint16[this._pos2 + 2]; }
-    get bucketIndex(): number { return this._structArray.uint16[this._pos2 + 3]; }
-    get layoutVertexArrayOffset(): number { return this._structArray.uint16[this._pos2 + 4]; }
+    get featureIndex(): number { return this._structArray.uint32[this._pos4 + 0]!; }
+    get sourceLayerIndex(): number { return this._structArray.uint16[this._pos2 + 2]!; }
+    get bucketIndex(): number { return this._structArray.uint16[this._pos2 + 3]!; }
+    get layoutVertexArrayOffset(): number { return this._structArray.uint32[this._pos4 + 2]!; }
 }
 
 FeatureIndexStruct.prototype.size = 12;
@@ -1588,7 +1593,7 @@ export type FeatureIndex = FeatureIndexStruct;
 /**
  * @private
  */
-export class FeatureIndexArray extends StructArrayLayout1ul3ui12 {
+export class FeatureIndexArray extends StructArrayLayout1ul2ui1ul12 {
     /**
      * Return the FeatureIndexStruct at the given location in the array.
      * @param {number} index The index of the element.
@@ -1607,17 +1612,17 @@ register(FeatureIndexArray, 'FeatureIndexArray');
  * @private
  */
 export class FillExtrusionCentroidArray extends StructArrayLayout2ui4 {
-    geta_centroid_pos0(index: number): number { return this.uint16[index * 2 + 0]; }
-    geta_centroid_pos1(index: number): number { return this.uint16[index * 2 + 1]; }
+    geta_centroid_pos0(index: number): number { return this.uint16[index * 2 + 0]!; }
+    geta_centroid_pos1(index: number): number { return this.uint16[index * 2 + 1]!; }
 }
 
 register(FillExtrusionCentroidArray, 'FillExtrusionCentroidArray');
 
 class FillExtrusionWallStruct extends Struct {
     declare _structArray: FillExtrusionWallArray;
-    get a_join_normal_inside0(): number { return this._structArray.int16[this._pos2 + 0]; }
-    get a_join_normal_inside1(): number { return this._structArray.int16[this._pos2 + 1]; }
-    get a_join_normal_inside2(): number { return this._structArray.int16[this._pos2 + 2]; }
+    get a_join_normal_inside0(): number { return this._structArray.int16[this._pos2 + 0]!; }
+    get a_join_normal_inside1(): number { return this._structArray.int16[this._pos2 + 1]!; }
+    get a_join_normal_inside2(): number { return this._structArray.int16[this._pos2 + 2]!; }
 }
 
 FillExtrusionWallStruct.prototype.size = 6;
@@ -1651,7 +1656,7 @@ export {
     StructArrayLayout3i8,
     StructArrayLayout4i8,
     StructArrayLayout5i10,
-    StructArrayLayout2i4ub1f12,
+    StructArrayLayout2i4ub1f1f16,
     StructArrayLayout3f12,
     StructArrayLayout4ui1f12,
     StructArrayLayout4ui8,
@@ -1665,7 +1670,7 @@ export {
     StructArrayLayout5i4f1i1ul2ui40,
     StructArrayLayout3i2i2i16,
     StructArrayLayout2f1f2i16,
-    StructArrayLayout2f2f2i20,
+    StructArrayLayout2f2f1f2i24,
     StructArrayLayout2ub4f20,
     StructArrayLayout3ui6,
     StructArrayLayout3i2f2ui3ul3ui2f3ub1ul1i1ub60,
@@ -1676,7 +1681,7 @@ export {
     StructArrayLayout11f44,
     StructArrayLayout9f36,
     StructArrayLayout2f8,
-    StructArrayLayout1ul3ui12,
+    StructArrayLayout1ul2ui1ul12,
     StructArrayLayout1ui2,
     StructArrayLayout4b4,
     StructArrayLayout16f64,
@@ -1695,7 +1700,7 @@ export {
     StructArrayLayout5i10 as FillExtrusionGroundLayoutArray,
     StructArrayLayout1f4 as FillExtrusionGroundRadiusLayoutArray,
     StructArrayLayout2i4 as HeatmapLayoutArray,
-    StructArrayLayout2i4ub1f12 as LineLayoutArray,
+    StructArrayLayout2i4ub1f1f16 as LineLayoutArray,
     StructArrayLayout3f12 as LineExtLayoutArray,
     StructArrayLayout3f12 as LinePatternLayoutArray,
     StructArrayLayout4ui1f12 as PatternLayoutArray,
@@ -1709,7 +1714,7 @@ export {
     StructArrayLayout2ui4 as SymbolIconTransitioningArray,
     StructArrayLayout3i2i2i16 as CollisionBoxLayoutArray,
     StructArrayLayout2f1f2i16 as CollisionCircleLayoutArray,
-    StructArrayLayout2f2f2i20 as PlacementDebugLayoutArray,
+    StructArrayLayout2f2f1f2i24 as PlacementDebugLayoutArray,
     StructArrayLayout2ub4f20 as CollisionVertexArray,
     StructArrayLayout4f16 as CollisionVertexExtArray,
     StructArrayLayout3ui6 as QuadTriangleArray,
@@ -1740,8 +1745,9 @@ export {
     StructArrayLayout2ui4 as FeatureVertexArray,
     StructArrayLayout1i2 as ParticleIndexLayoutArray,
     StructArrayLayout1ub1 as FillExtrusionHiddenByLandmarkArray,
-    StructArrayLayout3f12 as BuildingPositionArray,
-    StructArrayLayout3i6 as BuildingNormalArray,
+    StructArrayLayout2l8 as BuildingPositionArray,
+    StructArrayLayout3f12 as BuildingBloomPositionArray,
+    StructArrayLayout4b4 as BuildingNormalArray,
     StructArrayLayout3i6 as BuildingCentroidArray,
     StructArrayLayout2ui4 as BuildingColorArray,
     StructArrayLayout2ui4 as BuildingFacadePaintArray,

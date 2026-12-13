@@ -1,5 +1,4 @@
 import fs from 'fs';
-import path from 'path';
 import {fileURLToPath} from 'url';
 import {readFile} from 'node:fs/promises';
 import {transformSync} from 'esbuild';
@@ -7,7 +6,7 @@ import browserslistToEsbuild from 'browserslist-to-esbuild';
 import {plugins} from './build/rollup_plugins.ts';
 import banner from './build/banner.ts';
 
-import type {Plugin, RollupLog, RollupOptions, SourceMapInput} from 'rollup';
+import type {LogHandler, LogLevel, Plugin, RollupLog, RollupOptions, SourceMapInput} from 'rollup';
 
 const {BUILD, MINIFY} = process.env;
 const minified = MINIFY === 'true';
@@ -62,9 +61,10 @@ export default ({watch}: {watch: boolean}): RollupOptions[] => {
             chunkFileNames: 'shared.js',
             minifyInternalExports: production
         },
+        onLog,
         onwarn: production ? onwarn : undefined,
         treeshake: production ? {preset: 'recommended', moduleSideEffects: (id) => !id.endsWith('devtools.ts')} : false,
-        plugins: [preserveDynamicImport(), ...plugins({minified, production, test: false, keepClassNames: false, format: 'umd'})]
+        plugins: [preserveDynamicImport(), lowerStringifiedChunks(), ...plugins({minified, production, test: false, keepClassNames: false, format: 'umd'})]
     }, {
         // Next, bundle together the three "chunks" produced in the previous pass
         // into a single, final bundle. See rollup/bundle_prelude.js and
@@ -88,6 +88,32 @@ export default ({watch}: {watch: boolean}): RollupOptions[] => {
         ]
     }];
 };
+
+// The UMD worker is built by stringifying the shared and worker chunk factories (see rollup/bundle_prelude.js), so a
+// downstream bundler that lowers syntax into top-level helpers (e.g. Angular's esbuild builder) breaks the worker.
+// Lowering the factory bodies here, before minification, puts one copy of each helper inside the stringified code.
+// esbuild hoists helpers to the top of its input, so it gets only the body, with a blank line standing in for the
+// `define(..., (function (...) {` header to keep source lines aligned. https://github.com/mapbox/mapbox-gl-js/issues/13756
+function lowerStringifiedChunks(): Plugin {
+    return {
+        name: 'lower-stringified-chunks',
+        renderChunk(code, chunk) {
+            if (chunk.name === 'index') return null;
+            const bodyStart = code.indexOf('\n') + 1;
+            const bodyEnd = code.lastIndexOf('}));');
+            if (!code.startsWith('define(') || bodyEnd < bodyStart) throw new Error(`Unexpected AMD chunk shape in ${chunk.fileName}`);
+
+            const {code: body, map} = transformSync(`\n${code.slice(bodyStart, bodyEnd)}`, {
+                supported: {'object-rest-spread': false, 'async-await': false},
+                sourcemap: true,
+                sourcefile: chunk.fileName
+            });
+            const parsedMap = JSON.parse(map) as {mappings: string};
+            parsedMap.mappings = `;${parsedMap.mappings}`;
+            return {code: code.slice(0, bodyStart) + body + code.slice(bodyEnd), map: parsedMap as SourceMapInput};
+        }
+    };
+}
 
 function sourcemaps({watch}: {watch: boolean}): Plugin {
     const base64SourceMapRegExp = /\/\/# sourceMappingURL=data:[^,]+,([^ ]+)/;
@@ -113,11 +139,22 @@ function sourcemaps({watch}: {watch: boolean}): Plugin {
     };
 }
 
+const styleSpecValidatePath = fileURLToPath(new URL('./src/style-spec/validate/', import.meta.url));
+
+export function onLog(level: LogLevel, log: RollupLog, handler: LogHandler) {
+    // The style-spec validators are mutually recursive through the `validate` dispatcher;
+    // that cycle is benign (function-only modules).
+    if (log.code === 'CIRCULAR_DEPENDENCY' && log.ids.every(id => id.startsWith(styleSpecValidatePath))) return;
+    // Info-level progress output from `experimentalMinChunkSize`, not a warning.
+    // Chunk layout is enforced by `chunkFileNames` and `assertWorkerChunkIsolation` in rollup.config.esm.ts.
+    if (log.code === 'OPTIMIZE_CHUNK_STATUS') return;
+    handler(level, log);
+}
+
 function onwarn(warning: RollupLog) {
-    const styleSpecPath = path.resolve('src', 'style-spec');
+    // The benign style-spec validate cycle is already removed by `onLog`, so any cycle left is a regression.
     if (warning.code === 'CIRCULAR_DEPENDENCY') {
-        // Ignore circular dependencies in style-spec and throw on all others
-        if (!warning.ids[0].startsWith(styleSpecPath)) throw new Error(warning.message);
+        throw new Error(warning.message);
     } else {
         console.error(`(!) ${warning.message}`);
     }

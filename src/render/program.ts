@@ -17,6 +17,7 @@ import Color from '../style-spec/util/color';
 import {Uniform1i} from './uniform_binding';
 import {warnOnce} from '../util/util';
 import browser from '../util/browser';
+import {MAX_UBO_SIZE_VEC4} from './program/program_uniforms';
 
 import type ProgramConfiguration from '../data/program_configuration';
 import type Context from '../gl/context';
@@ -33,6 +34,7 @@ import type {UniformBindings, UniformValues, IUniform} from './uniform_binding';
 import type {BinderUniform} from '../data/program_configuration';
 import type Painter from './painter';
 import type {Segment} from "../data/segment";
+import type {PaintPropertiesUBO} from '../data/bucket/paint_property_ubo';
 import type {ProgramUniformsType, DynamicDefinesType} from '../render/program/program_uniforms';
 import type {PossiblyEvaluated} from '../style/properties';
 
@@ -74,12 +76,72 @@ const instancingUniforms = (context: Context): InstancingUniformType => ({
 
 type UniformGroupKey = 'terrainUniforms' | 'globeUniforms' | 'fogUniforms' | 'cutoffUniforms' | 'lightsUniforms' | 'shadowUniforms';
 
+// The defines that can change a program: those its source uses, plus value defines (e.g. "MAX_SYMBOL_FEATURES 128").
+function effectiveDefines(source: ShaderSource, defines: ReadonlyArray<DynamicDefinesType>): DynamicDefinesType[] {
+    return defines.filter(define => define.includes(' ') || source.usedDefines.has(define));
+}
+
+export function appendUsedDefines(key: string, source: ShaderSource, defines: DynamicDefinesType[]): string {
+    for (const define of effectiveDefines(source, defines)) key += `/${define}`;
+    return key;
+}
+
+// Number of vec4 slots available for the paint-property UBOs of line and symbol programs.
+export function maxUBOSizeVec4Define(context: Context): DynamicDefinesType {
+    const uboSizeDwords = Math.floor(context.maxUniformBlockSize / 4);
+    const maxUBOSizeVec4 = Math.floor(uboSizeDwords / 4);
+    return `${MAX_UBO_SIZE_VEC4} ${maxUBOSizeVec4}u`;
+}
+
+// The GLSL a program is compiled from.
+export function programSources(
+    context: Context,
+    source: ShaderSource,
+    configDefines: ReadonlyArray<string>,
+    fixedDefines: ReadonlyArray<DynamicDefinesType>
+): {vertexSource: string; fragmentSource: string; manualInstanceID: boolean} {
+    // Only the defines the key keeps, and the configuration's in a fixed order, so programs with the same key get the same GLSL.
+    const defines = [...configDefines].sort().concat(effectiveDefines(source, fixedDefines).map((define) => `#define ${define}`)).join('\n');
+    const definesBlock = `#version 300 es\n${defines}`;
+
+    const fragmentParts = [definesBlock, FRAGMENT_PRELUDE_BLOCK];
+    for (const include of source.fragmentIncludes) {
+        fragmentParts.push(includeMap[include]!);
+    }
+
+    fragmentParts.push(source.fragmentSource);
+    const fragmentSource = fragmentParts.join('\n');
+
+    const vertexParts = [definesBlock, VERTEX_PRELUDE_BLOCK];
+    for (const include of source.vertexIncludes) {
+        vertexParts.push(includeMap[include]!);
+    }
+
+    const manualInstanceID = !!context.forceManualRenderingForInstanceIDShaders && source.vertexSource.includes('gl_InstanceID');
+
+    if (manualInstanceID) {
+        vertexParts.push('uniform int u_instanceID;');
+    }
+
+    vertexParts.push(source.vertexSource);
+    let vertexSource = vertexParts.join('\n');
+
+    if (manualInstanceID) {
+        vertexSource = vertexSource.replaceAll('gl_InstanceID', 'u_instanceID');
+    }
+
+    return {vertexSource, fragmentSource, manualInstanceID};
+}
+
+// A program already compiled and linked from this GLSL, before drawing needs it.
+export type LinkedProgram = {program: WebGLProgram; vertexSource: string; fragmentSource: string};
+
 class Program<Us extends UniformBindings> {
     program: WebGLProgram;
     attributes: Record<string, number>;
     fixedUniforms!: Readonly<Us>;
-    // Cache fixedUniforms entries to avoid allocations during draw calls
-    fixedUniformsEntries!: ReadonlyArray<[string, IUniform<unknown>]>;
+    // Fixed uniforms present in the linked program (others are compiled out by defines)
+    activeUniforms!: ReadonlyArray<[string, IUniform<unknown>]>;
     binderUniforms!: Array<BinderUniform>;
     failedToCreate!: boolean;
     terrainUniforms: TerrainUniformsType | undefined;
@@ -94,7 +156,7 @@ class Program<Us extends UniformBindings> {
     fixedDefines: ReadonlyArray<DynamicDefinesType>;
 
     // Manually handle instancing by issuing draw calls and replacing gl_InstanceID with uniform
-    forceManualRenderingForInstanceIDShaders: boolean;
+    forceManualRenderingForInstanceIDShaders: string | boolean | null | undefined;
     instancingUniforms: InstancingUniformType | undefined;
 
     _pending: boolean;
@@ -104,29 +166,18 @@ class Program<Us extends UniformBindings> {
     _fixedUniformsFn: (arg1: Context) => Us;
     _precompiled: boolean;
 
+    // Called on every draw, so the key is concatenated directly instead of joining an array.
     static cacheKey(
         source: ShaderSource,
         name: string,
-        defines: DynamicDefinesType[],
+        globalDefines: DynamicDefinesType[],
+        defines?: DynamicDefinesType[] | null,
         programConfiguration?: ProgramConfiguration | null,
     ): string {
-        const parts: string[] = [name];
-
-        if (programConfiguration) {
-            parts.push(programConfiguration.cacheKey);
-        }
-
-        for (const define of defines) {
-            // Include known defines that are used, or all custom string defines (like MAX_SYMBOL_FEATURES)
-            if (typeof define === 'string' && define.includes(' ')) {
-                // Custom numeric define (e.g., "MAX_SYMBOL_FEATURES 128")
-                parts.push(define);
-            } else if (source.usedDefines.has(define)) {
-                parts.push(define);
-            }
-        }
-
-        return parts.join('/');
+        let key = name;
+        if (programConfiguration) key += `/${programConfiguration.cacheKey}`;
+        key = appendUsedDefines(key, source, globalDefines);
+        return defines ? appendUsedDefines(key, source, defines) : key;
     }
 
     constructor(
@@ -136,10 +187,10 @@ class Program<Us extends UniformBindings> {
         configuration: ProgramConfiguration | null | undefined,
         fixedUniforms: (arg1: Context) => Us,
         fixedDefines: DynamicDefinesType[],
-        precompiled: boolean = false
+        precompiled: boolean = false,
+        linked?: LinkedProgram | null
     ) {
         const gl = context.gl;
-        this.program = gl.createProgram();
 
         this._context = context;
         this._fixedUniformsFn = fixedUniforms;
@@ -155,36 +206,22 @@ class Program<Us extends UniformBindings> {
         else context._compileStats.onDemand++;
 
         const configDefines = configuration ? configuration.defines() : [];
-        const defines = configDefines.concat(fixedDefines.map((define) => `#define ${define}`)).join('\n');
-        const definesBlock = `#version 300 es\n${defines}`;
+        const {vertexSource, fragmentSource, manualInstanceID} = programSources(context, source, configDefines, fixedDefines);
+        this.forceManualRenderingForInstanceIDShaders = manualInstanceID;
 
-        const fragmentParts = [definesBlock, FRAGMENT_PRELUDE_BLOCK];
-        for (const include of source.fragmentIncludes) {
-            fragmentParts.push(includeMap[include]);
+        // a program linked ahead from the same GLSL needs no build
+        if (linked && linked.vertexSource === vertexSource && linked.fragmentSource === fragmentSource && !gl.isContextLost()) {
+            this.program = linked.program;
+            this._fragmentShader = null;
+            this._vertexShader = null;
+            this._finalizeWhenReady();
+            return;
         }
+        // build program from start when source differs
+        if (linked) gl.deleteProgram(linked.program);
+        this.program = gl.createProgram();
 
-        fragmentParts.push(source.fragmentSource);
-        const fragmentSource = fragmentParts.join('\n');
-
-        const vertexParts = [definesBlock, VERTEX_PRELUDE_BLOCK];
-        for (const include of source.vertexIncludes) {
-            vertexParts.push(includeMap[include]);
-        }
-
-        this.forceManualRenderingForInstanceIDShaders = context.forceManualRenderingForInstanceIDShaders && source.vertexSource.includes('gl_InstanceID');
-
-        if (this.forceManualRenderingForInstanceIDShaders) {
-            vertexParts.push('uniform int u_instanceID;');
-        }
-
-        vertexParts.push(source.vertexSource);
-        let vertexSource = vertexParts.join('\n');
-
-        if (this.forceManualRenderingForInstanceIDShaders) {
-            vertexSource = vertexSource.replaceAll('gl_InstanceID', 'u_instanceID');
-        }
-
-        const fragmentShader = (gl.createShader(gl.FRAGMENT_SHADER));
+        const fragmentShader = (gl.createShader(gl.FRAGMENT_SHADER))!;
         if (gl.isContextLost()) {
             this.failedToCreate = true;
             this._pending = false;
@@ -194,7 +231,7 @@ class Program<Us extends UniformBindings> {
         gl.compileShader(fragmentShader);
         gl.attachShader(this.program, fragmentShader);
 
-        const vertexShader = (gl.createShader(gl.VERTEX_SHADER));
+        const vertexShader = (gl.createShader(gl.VERTEX_SHADER))!;
         if (gl.isContextLost()) {
             this.failedToCreate = true;
             this._pending = false;
@@ -209,12 +246,16 @@ class Program<Us extends UniformBindings> {
         this._fragmentShader = fragmentShader;
         this._vertexShader = vertexShader;
 
+        this._finalizeWhenReady();
+    }
+
+    _finalizeWhenReady() {
         // When KHR_parallel_shader_compile isn't available, all sync paths
         // (getShaderParameter / getProgramParameter) would stall anyway — just finalize now.
-        if (!context.extParallelShaderCompile) {
+        if (!this._context.extParallelShaderCompile) {
             this._finalize();
         } else {
-            context._pendingPrograms.add(this);
+            this._context._pendingPrograms.add(this);
         }
     }
 
@@ -263,7 +304,7 @@ class Program<Us extends UniformBindings> {
         }
 
         this.fixedUniforms = this._fixedUniformsFn(context);
-        this.fixedUniformsEntries = Object.entries(this.fixedUniforms);
+        this.activeUniforms = Object.entries<IUniform<unknown>>(this.fixedUniforms).filter(([name, uniform]) => uniform.fetchUniformLocation(this.program, name));
         this.binderUniforms = this.configuration ? this.configuration.getUniforms(context) : [];
 
         if (this.forceManualRenderingForInstanceIDShaders) {
@@ -274,7 +315,7 @@ class Program<Us extends UniformBindings> {
         const name = this.name;
         // Symbol and circle layer are depth (terrain + 3d layers) occluded
         // For the sake of native compatibility depth occlusion goes via terrain uniforms block
-        if (fixedDefines.includes('TERRAIN') || fixedDefines.includes('ELEVATED') || name.includes('symbol') || name.includes('circle')) {
+        if (fixedDefines.includes('TERRAIN') || name.includes('symbol') || name.includes('circle')) {
             this.terrainUniforms = terrainUniforms(context);
         }
         if (fixedDefines.includes('GLOBE')) {
@@ -365,9 +406,10 @@ class Program<Us extends UniformBindings> {
         indexBuffer: IndexBuffer, segment: Segment,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         currentProperties: PossiblyEvaluated<any>,
-        zoom?: number,
-        configuration?: ProgramConfiguration,
-        instanceCount?: number
+        zoom?: number | null,
+        configuration?: ProgramConfiguration | null,
+        instanceCount?: number,
+        ubo?: PaintPropertiesUBO
     ) {
 
         const wireframe = painter.options.wireframe;
@@ -420,20 +462,26 @@ class Program<Us extends UniformBindings> {
 
         context.program.set(debugProgram.program);
 
-        const copyUniformValues = (group: string, pSrc: Program<Us>, pDst: Program<UniformBindings>) => {
+        // The debug program is a distinct WebGLProgram from the one that was just drawn with, so
+        // its uniform blocks default to binding point 0 until re-bound here. Without this, a
+        // property UBO's shader-side block/binding mapping never gets applied to the debug
+        // program and readLinePaintProperties() (etc.) reads the wrong block.
+        if (ubo) ubo.bind(context, debugProgram.program);
+
+        type UniformGroup = 'fixedUniforms' | 'terrainUniforms' | 'globeUniforms' | 'fogUniforms' | 'lightsUniforms' | 'shadowUniforms';
+        type UniformGroups = Readonly<Record<UniformGroup, UniformBindings | undefined>>;
+        const copyUniformValues = (group: UniformGroup, pSrc: UniformGroups, pDst: UniformGroups & {program: WebGLProgram}) => {
             if (pSrc[group] && pDst[group]) {
                 for (const name in pSrc[group]) {
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     if (pDst[group][name]) {
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-                        pDst[group][name].set(pDst.program, name, pSrc[group][name].current);
+                        pDst[group][name].set(pDst.program, name, pSrc[group][name]!.current);
                     }
                 }
             }
         };
 
         if (configuration) {
-            configuration.setUniforms(debugProgram.program, context, debugProgram.binderUniforms, currentProperties, {zoom});
+            configuration.setUniforms(debugProgram.program, context, debugProgram.binderUniforms, currentProperties, {zoom} as {zoom: number});
         }
 
         copyUniformValues("fixedUniforms", this, debugProgram);
@@ -451,13 +499,16 @@ class Program<Us extends UniformBindings> {
         context.setDepthMode(new DepthMode(depthMode.func === gl.LESS ? gl.LEQUAL : depthMode.func, DepthMode.ReadOnly, depthMode.range));
         context.setStencilMode(StencilMode.disabled);
 
+        const stats = context.performanceStatistics;
+        if (stats) stats.drawCalls += this.forceManualRenderingForInstanceIDShaders ? (instanceCount || 1) : 1;
+
         const count = segment.primitiveLength * 3 * 2; // One triangle corresponds to 3 lines (each has 2 indices)
         const offset = segment.primitiveOffset * 3 * 2 * 2; // One triangles corresponds to 3 lines (2 indices * 2 bytes per index)
 
         if (this.forceManualRenderingForInstanceIDShaders) {
             const renderInstanceCount = instanceCount ? instanceCount : 1;
             for (let i = 0; i < renderInstanceCount; ++i) {
-                debugProgram.instancingUniforms["u_instanceID"].set(this.program, "u_instanceID", i);
+                debugProgram.instancingUniforms!["u_instanceID"].set(this.program, "u_instanceID", i);
 
                 gl.drawElements(
                     gl.LINES,
@@ -518,11 +569,12 @@ class Program<Us extends UniformBindings> {
         indexBuffer: IndexBuffer | undefined,
         segments: SegmentVector,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        currentProperties?: PossiblyEvaluated<any>,
-        zoom?: number,
-        configuration?: ProgramConfiguration,
-        dynamicLayoutBuffers?: Array<VertexBuffer | null | undefined>,
-        instanceCount?: number
+        currentProperties?: PossiblyEvaluated<any> | null,
+        zoom?: number | null,
+        configuration?: ProgramConfiguration | null,
+        dynamicLayoutBuffers?: Array<VertexBuffer | null | undefined> | null,
+        instanceCount?: number,
+        ubo?: PaintPropertiesUBO
     ) {
         const context = painter.context;
         const gl = context.gl;
@@ -536,20 +588,15 @@ class Program<Us extends UniformBindings> {
         context.setColorMode(colorMode);
         context.setCullFace(cullFaceMode);
 
-        for (const [name, uniform] of this.fixedUniformsEntries) {
-            uniform.set(this.program, name, uniformValues[name]);
+        for (const [name, uniform] of this.activeUniforms) {
+            uniform.set(this.program, name, uniformValues[name as keyof Us]);
         }
 
         if (configuration) {
-            configuration.setUniforms(this.program, context, this.binderUniforms, currentProperties, {zoom});
+            configuration.setUniforms(this.program, context, this.binderUniforms, currentProperties!, {zoom} as {zoom: number});
         }
 
-        const primitiveSize = {
-            [gl.POINTS]: 1,
-            [gl.LINES]: 2,
-            [gl.TRIANGLES]: 3,
-            [gl.LINE_STRIP]: 1
-        }[drawMode];
+        const primitiveSize = drawMode === gl.TRIANGLES ? 3 : drawMode === gl.LINES ? 2 : 1;
 
         this.checkUniforms(layerID, 'RENDER_SHADOWS', this.shadowUniforms);
 
@@ -558,9 +605,13 @@ class Program<Us extends UniformBindings> {
         const shouldDrawWireframe = drawMode === gl.TRIANGLES && indexBuffer;
 
         const vertexAttribDivisorValue = instanceCount && instanceCount > 0 ? 1 : undefined;
+        const stats = context.performanceStatistics;
         for (const segment of segments.get()) {
+            if (stats) stats.drawCalls += this.forceManualRenderingForInstanceIDShaders ? (instanceCount || 1) : 1;
             const vaos = segment.vaos || (segment.vaos = {});
-            const vao: VertexArrayObject = vaos[layerID] || (vaos[layerID] = new VertexArrayObject());
+            const layerVaos = vaos[layerID] || (vaos[layerID] = new Map<WebGLProgram, VertexArrayObject>());
+            let vao = layerVaos.get(this.program);
+            if (!vao) layerVaos.set(this.program, vao = new VertexArrayObject());
             vao.bind(
                 context,
                 this,
@@ -576,7 +627,7 @@ class Program<Us extends UniformBindings> {
                 const renderInstanceCount = instanceCount ? instanceCount : 1;
 
                 for (let i = 0; i < renderInstanceCount; ++i) {
-                    this.instancingUniforms["u_instanceID"].set(this.program, "u_instanceID", i);
+                    this.instancingUniforms!["u_instanceID"].set(this.program, "u_instanceID", i);
 
                     if (indexBuffer) {
                         gl.drawElements(
@@ -609,7 +660,7 @@ class Program<Us extends UniformBindings> {
             }
             if (shouldDrawWireframe) {
                 this._drawDebugWireframe(painter, depthMode, stencilMode, colorMode, indexBuffer, segment,
-                    currentProperties, zoom, configuration, instanceCount);
+                    currentProperties!, zoom, configuration, instanceCount, ubo);
             }
         }
     }

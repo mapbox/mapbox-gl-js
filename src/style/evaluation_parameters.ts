@@ -1,5 +1,4 @@
 import {isStringInSupportedScript} from '../util/script_detection';
-import {plugin as rtlTextPlugin} from '../source/rtl_text_plugin';
 
 import type {TransitionSpecification} from '../style-spec/types';
 
@@ -27,9 +26,9 @@ class EvaluationParameters {
         this.zoom = zoom;
 
         if (options) {
-            this.now = options.now;
-            this.fadeDuration = options.fadeDuration;
-            this.transition = options.transition;
+            this.now = options.now!;
+            this.fadeDuration = options.fadeDuration!;
+            this.transition = options.transition!;
             this.pitch = options.pitch;
             this.brightness = options.brightness;
             this.worldview = options.worldview;
@@ -44,7 +43,7 @@ class EvaluationParameters {
     }
 
     isSupportedScript(str: string): boolean {
-        return isStringInSupportedScript(str, rtlTextPlugin.isLoaded());
+        return isStringInSupportedScript(str);
     }
 }
 

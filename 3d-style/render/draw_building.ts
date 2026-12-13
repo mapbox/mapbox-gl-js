@@ -19,7 +19,9 @@ import type {OverscaledTileID} from '../../src/source/tile_id';
 import type Painter from '../../src/render/painter';
 import type BuildingStyleLayer from '../style/style_layer/building_style_layer';
 import type SourceCache from '../../src/source/source_cache';
-import type {DynamicDefinesType} from '../../src/render/program/program_uniforms';
+import type {DynamicDefinesType, ProgramUniformsType} from '../../src/render/program/program_uniforms';
+import type Program from '../../src/render/program';
+import type {LayerClipping} from '../source/clip_index';
 
 export default draw;
 
@@ -42,6 +44,7 @@ interface DrawParams {
     floodLightIntensity: number;
     floodLightColor: [number, number, number];
     depthOnly?: boolean;
+    stencilMode?: Readonly<StencilMode>;
 }
 
 function drawTiles(params: DrawParams) {
@@ -72,6 +75,8 @@ function drawTiles(params: DrawParams) {
         defines = defines.concat('FLOOD_LIGHT');
     }
 
+    const receiveShadows = defines.includes('RENDER_SHADOWS');
+
     for (const coord of coords) {
         const tile = source.getTile(coord);
         const bucket = tile.getBucket(layer) as BuildingBucket;
@@ -79,10 +84,11 @@ function drawTiles(params: DrawParams) {
             continue;
         }
 
-        if (shadowRenderer) {
+        let tileDefines = defines;
+        if (shadowRenderer && receiveShadows) {
             const singleCascade = shadowRenderer.getMaxCascadeForTile(coord.toUnwrapped()) === 0;
             if (singleCascade) {
-                defines = defines.concat('SHADOWS_SINGLE_CASCADE');
+                tileDefines = defines.concat('SHADOWS_SINGLE_CASCADE');
             }
         }
 
@@ -112,11 +118,10 @@ function drawTiles(params: DrawParams) {
             uniformValues = buildingDepthUniformValues(tileShadowPassMatrix);
 
             programWithFacades = programWithoutFacades = painter.getOrCreateProgram('buildingDepth',
-                {config: programConfiguration, defines, overrideFog: false});
+                {config: programConfiguration, defines: tileDefines, overrideFog: false});
         } else if (!isBloomPass) {
 
-            const tileMatrix = painter.transform.calculatePosMatrix(coord.toUnwrapped(), painter.transform.worldSize);
-            mat4.scale(tileMatrix, tileMatrix, [1, 1, params.verticalScale]);
+            const tileMatrix = mat4.scale(new Float64Array(16), painter.transform.calculatePosMatrix(coord.toUnwrapped()), [1, 1, params.verticalScale]);
 
             // For tilespace XY, normals are ZUp. Flip Y to follow tile coordinate system orientation.
             // Take vertical scale into account and convert Z to meters.
@@ -126,7 +131,7 @@ function drawTiles(params: DrawParams) {
             const normalMatrix = normalMatrixScratch;
 
             // camera position in the tile coordinates
-            const mercCameraPos = painter.transform.getFreeCameraOptions().position;
+            const mercCameraPos = painter.transform.getFreeCameraOptions().position!;
             const tiles = 1 << coord.canonical.z;
             const cameraPos: [number, number, number] = [
                 ((mercCameraPos.x - coord.wrap) * tiles - coord.canonical.x) * EXTENT,
@@ -137,44 +142,40 @@ function drawTiles(params: DrawParams) {
             uniformValues = buildingUniformValues(matrix, normalMatrix, params.opacity, params.facadeAOIntensity, cameraPos, bucket.tileToMeter, params.facadeEmissiveChance, params.floodLightColor, params.floodLightIntensity, frontCutoffParams);
 
             programWithoutFacades =  painter.getOrCreateProgram('building',
-                {config: programConfiguration, defines, overrideFog: false});
+                {config: programConfiguration, defines: tileDefines, overrideFog: false});
 
             // Use cheaper non-facade shader for depth-only pass (used by two pass translucent rendering)
             if (params.depthOnly === true) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                 programWithFacades = programWithoutFacades;
             } else {
-                const facadeDefines = defines.concat(["BUILDING_FAUX_FACADE", "HAS_ATTRIBUTE_a_faux_facade_color_emissive"]);
+                const facadeDefines = tileDefines.concat(["BUILDING_FAUX_FACADE", "HAS_ATTRIBUTE_a_faux_facade_color_emissive"]);
                 programWithFacades =  painter.getOrCreateProgram('building',
                 {config: programConfiguration, defines: facadeDefines, overrideFog: false});
             }
 
             if (shadowRenderer) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                 shadowRenderer.setupShadowsFromMatrix(tileMatrix, programWithoutFacades, true);
 
                 if (programWithFacades !== programWithoutFacades) {
                     // Same shadow uniforms for both programs — skip the redundant cascade muls + texture binds.
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
                     programWithFacades.setShadowUniformValues(context, shadowRenderer.getShadowUniformValues());
                 }
             }
         } else {
             programWithFacades = programWithoutFacades =  painter.getOrCreateProgram('buildingBloom',
-            {config: programConfiguration, defines, overrideFog: false});
+            {config: programConfiguration, defines: tileDefines, overrideFog: false});
 
             uniformValues = buildingBloomUniformValues(matrix);
         }
 
-        const renderBuilding = (building: BuildingGeometry, program) => {
+        const renderBuilding = (building: BuildingGeometry, program: Program<ProgramUniformsType['building' | 'buildingDepth' | 'buildingBloom']>) => {
             if (!isBloomPass) {
                 const segments = building.segmentsBucket;
                 let dynamicBuffers = [building.layoutNormalBuffer, building.layoutCentroidBuffer, building.layoutColorBuffer, building.layoutFloodLightDataBuffer];
                 if (building.layoutFacadePaintBuffer) {
                     dynamicBuffers = dynamicBuffers.concat([building.layoutFacadeDataBuffer, building.layoutFacadeVerticalRangeBuffer, building.layoutFacadePaintBuffer]);
                 }
-                const stencilMode = StencilMode.disabled;
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
+                const stencilMode = params.stencilMode || StencilMode.disabled;
                 program.draw(painter, context.gl.TRIANGLES, params.depthMode, stencilMode, params.blendMode, isShadowPass ? CullFaceMode.disabled : CullFaceMode.backCW,
                     uniformValues, layer.id, building.layoutVertexBuffer, building.indexBuffer,
                     segments, layer.paint, painter.transform.zoom,
@@ -182,7 +183,6 @@ function drawTiles(params: DrawParams) {
             } else {
                 const bloomGeometry = building.entranceBloom;
                 const dynamicBuffers = [bloomGeometry.layoutAttenuationBuffer, bloomGeometry.layoutColorBuffer];
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
                 program.draw(painter, context.gl.TRIANGLES, params.depthMode, StencilMode.disabled, params.blendMode, CullFaceMode.disabled,
                     uniformValues, layer.id, bloomGeometry.layoutVertexBuffer, bloomGeometry.indexBuffer,
                     bloomGeometry.segmentsBucket, layer.paint, painter.transform.zoom,
@@ -190,7 +190,6 @@ function drawTiles(params: DrawParams) {
             }
         };
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         painter.uploadCommonUniforms(context, programWithoutFacades, coord.toUnwrapped(), null, cutoffParams);
         if (bucket.buildingWithoutFacade) {
             renderBuilding(bucket.buildingWithoutFacade, programWithoutFacades);
@@ -198,7 +197,6 @@ function drawTiles(params: DrawParams) {
 
         if (bucket.buildingWithFacade) {
             if (programWithFacades !== programWithoutFacades) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                 painter.uploadCommonUniforms(context, programWithFacades, coord.toUnwrapped(), null, cutoffParams);
             }
             renderBuilding(bucket.buildingWithFacade, programWithFacades);
@@ -246,15 +244,16 @@ function evaluateBucket(painter: Painter, source: SourceCache, layer: BuildingSt
     }
 }
 
-function updateBuildingReplacementsAndTileBorderVisibility(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, layerIndex: number, layerConflate: boolean, coords: Array<OverscaledTileID>) {
+function updateBuildingReplacementsAndTileBorderVisibility(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, replaceLayer: boolean, clipping: LayerClipping | null, coords: Array<OverscaledTileID>) {
     for (const coord of coords) {
         const tile = source.getTile(coord);
         const bucket = tile.getBucket(layer) as BuildingBucket;
         if (!bucket) {
             continue;
         }
-        if (layerConflate) {
-            bucket.updateReplacement(coord, painter.replacementSource, layerIndex);
+        // Buildings hidden by clips that no longer apply have to be revealed again
+        if (replaceLayer || clipping || bucket.activeClips) {
+            bucket.updateReplacement(coord, replaceLayer ? painter.replacementSource : null, clipping);
         }
         bucket.uploadUpdatedIndexBuffer(painter.context);
     }
@@ -292,15 +291,17 @@ function draw(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, 
         drawLayer = drawLayer && painter._debugParams.buildingsDrawTranslucentPass;
     });
 
-    if (!painter.shadowRenderer) {
+    if (!painter.shadowRenderer || !painter.shadowRenderer.enabled) {
         receiveShadowsEnabled = false;
     }
 
     // Update building layer conflation and ensure single drawing of features crossing tile borders
-    const conflateLayer = painter.conflationActive && painter.style.isLayerClipped(layer, source.getSource());
-    const layerIndex = painter.style.order.indexOf(layer.fqid);
+    const replaceLayer = painter.conflationActive && painter.style.isLayerConflated(layer, source.getSource());
+    const clips = painter.getClipsFor(layer);
+    // Whether buildings may be hidden, by replacement or by clipping
+    const conflateLayer = replaceLayer || !!clips;
 
-    updateBuildingReplacementsAndTileBorderVisibility(painter, source, layer, layerIndex, conflateLayer, coords);
+    updateBuildingReplacementsAndTileBorderVisibility(painter, source, layer, replaceLayer, clips ? {clipIndex: painter.clipIndex!, clips} : null, coords);
 
     evaluateBucket(painter, source, layer, coords);
 
@@ -361,25 +362,36 @@ function draw(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, 
         const floodLightEnabled = floodLightIntensity > 0;
 
         const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
-        if (opacity < 1.0) {
-            // Draw transparent buildings in two passes so that only the closest surface is drawn.
-            // Insert a draw call to draw all the buildings into only the depth buffer. No colors are drawn.
-            drawTiles({
-                painter,
-                source,
-                layer,
-                coords,
-                defines: definesForPass,
-                blendMode: ColorMode.disabled,
-                depthMode,
-                opacity,
-                verticalScale,
-                facadeEmissiveChance,
-                facadeAOIntensity,
-                floodLightIntensity,
-                floodLightColor,
-                depthOnly: true
-            });
+        const twoPass = layer.hasBlended3DDepthPrepass();
+
+        // Draws all the buildings into only the depth buffer. No colors are drawn.
+        const drawDepthPass = () => drawTiles({
+            painter,
+            source,
+            layer,
+            coords,
+            defines: definesForPass,
+            blendMode: ColorMode.disabled,
+            depthMode,
+            opacity,
+            verticalScale,
+            facadeEmissiveChance,
+            facadeAOIntensity,
+            floodLightIntensity,
+            floodLightColor,
+            depthOnly: true
+        });
+
+        if (painter.depthPrepassPhase) {
+            if (twoPass) drawDepthPass();
+            PerformanceUtils.measureWithDetails(PerformanceUtils.GROUP_RENDERING, `Building.draw(depth-prepass)`, "Building", perfStartTime);
+            return;
+        }
+
+        // Draw transparent buildings in two passes, so that only the closest surface is drawn.
+        // A grouped depth prepass already did the depth pass for all layers in the group.
+        if (twoPass && !painter.hasGrouped3DDepthPrepass(painter.currentLayer)) {
+            drawDepthPass();
         }
 
         const blendMode = painter.colorModeForRenderPass();
@@ -396,7 +408,10 @@ function draw(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, 
             facadeEmissiveChance,
             facadeAOIntensity,
             floodLightIntensity,
-            floodLightColor
+            floodLightColor,
+            // The stencil rejects coincident surfaces, so each pixel blends one time only.
+            // Layers in the same group share the stencil id.
+            stencilMode: twoPass ? painter.stencilModeFor3DGroup(painter.currentLayer) : undefined
         });
 
         const geFrontCutoffArray = layer.paint.get('building-front-cutoff');

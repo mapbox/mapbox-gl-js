@@ -8,10 +8,11 @@ import type {PostprocessTileContext} from '../3d-style/elevation/evaluate_portal
 import type {IndoorTileOptions} from '../src/style/indoor_data';
 import type {WorkerSourceActor} from '../src/source/worker_source';
 import type {FrcCoveragePolygons} from '../src/source/frc_coverage_snapshot';
+import type * as HDWorkerImports from './hd_worker_imports';
 
 // Live bindings — updated by `prepareHD()` once the HD chunk finishes loading.
 // Readers (e.g. worker_tile) check `loaded` before invoking the hooks.
-export let BuildingBucket;
+export let BuildingBucket: typeof HDWorkerImports.BuildingBucket | undefined;
 export let parseElevationFeatures: ((data: VectorTile, canonical: CanonicalTileID) => ElevationFeature[] | undefined) | undefined;
 export let attachExtension: ((bucket: Bucket, coverageSourceLayers: string[] | null | undefined) => void) | undefined;
 export let postprocessTile: ((ctx: PostprocessTileContext) => void) | undefined;
@@ -21,12 +22,14 @@ export let matchesCoverageSourceLayer: ((entries: string[], source: string, sour
 export let symbolAnchorInFrcCoverage: ((coveragePolygons: FrcCoveragePolygons, properties: Record<string, unknown>, anchor: {x: number; y: number}, canonical: CanonicalTileID, coverageTileZoom: number | null) => boolean) | undefined;
 export let parseActiveFloors: ((data: VectorTile, indoorTileOptions: IndoorTileOptions, actor: WorkerSourceActor, tileID: CanonicalTileID) => Set<string> | undefined) | undefined;
 export let anyDeferredElevationFeatures: ((buckets: Record<string, Bucket>) => boolean) | undefined;
-let waitForBuildingGen: (() => Promise<void> | null) | undefined;
+let waitForBuildingGen: (() => Promise<void>) | undefined;
 export let loaded = false;
 
-export async function prepareHD() {
-    try {
-        const mod = await import('./hd_worker_imports');
+let pending: Promise<void> | null = null;
+
+export function prepareHD(): Promise<void> {
+    if (pending !== null) return pending;
+    pending = import('./hd_worker_imports').then((mod) => {
         BuildingBucket = mod.BuildingBucket;
         parseElevationFeatures = mod.parseElevationFeatures;
         attachExtension = mod.attachExtension;
@@ -39,9 +42,11 @@ export async function prepareHD() {
         anyDeferredElevationFeatures = mod.anyDeferredElevationFeatures;
         waitForBuildingGen = mod.waitForBuildingGen;
         loaded = true;
-    } catch (error) {
+    }).catch(() => {
+        pending = null;
         warnOnce('Could not load HD module.');
-    }
+    });
+    return pending;
 }
 
 // Procedural-building geometry needs the building-gen WASM on top of the HD JS chunk.

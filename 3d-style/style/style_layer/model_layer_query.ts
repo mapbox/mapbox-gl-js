@@ -1,7 +1,7 @@
-import {mat4} from 'gl-matrix';
-import {calculateModelMatrix} from '../../data/model';
+import {mat4, vec3} from 'gl-matrix';
+import {calculateModelMatrix, tiledModelTileTranslation} from '../../data/model';
 import LngLat from '../../../src/geo/lng_lat';
-import {latFromMercatorY, lngFromMercatorX} from '../../../src/geo/mercator_coordinate';
+import {latFromMercatorY, lngFromMercatorX, tileToMeter} from '../../../src/geo/mercator_coordinate';
 import EXTENT from '../../../src/style-spec/data/extent';
 import {convertModelMatrixForGlobe, queryGeometryIntersectsProjectedAabb} from '../../util/model_util';
 import Feature from '../../../src/util/vectortile_to_geojson';
@@ -86,14 +86,14 @@ export function queryModelLayerRendered(
             modelFeature.properties['uri'] = model.uri;
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any
             modelFeature.properties['orientation'] = model.orientation as any;
-            modelFeature.sourceLayer = layer.sourceLayer;
+            modelFeature.sourceLayer = layer.sourceLayer!;
             modelFeature.geometry = {
                 type: 'Point',
                 coordinates: [model.position.lng, model.position.lat]
             };
             modelFeature.state = modelFeatureState;
             modelFeature.source = layer.source;
-            layerResult.push({featureIndex: modelFeatureIndex, feature: modelFeature, intersectionZ: depth});
+            layerResult!.push({featureIndex: modelFeatureIndex, feature: modelFeature, intersectionZ: depth});
         }
 
         ++modelFeatureIndex;
@@ -116,11 +116,11 @@ export function queryModelLayerIntersectsFeature(
     if (!bucket || !(bucket instanceof ModelBucket)) return false;
 
     for (const modelId in bucket.instancesPerModel) {
-        const instances = bucket.instancesPerModel[modelId];
+        const instances = bucket.instancesPerModel[modelId]!;
         const featureId = feature.id !== undefined ? feature.id :
             (feature.properties && Object.hasOwn(feature.properties, "id")) ? (feature.properties["id"] as string | number) : undefined;
-        if (Object.hasOwn(instances.idToFeaturesIndex, featureId)) {
-            const modelFeature = instances.features[instances.idToFeaturesIndex[featureId]];
+        if (Object.hasOwn(instances.idToFeaturesIndex, featureId!)) {
+            const modelFeature = instances.features[instances.idToFeaturesIndex[featureId!]!]!;
             const model = modelManager.getModel(modelId, scope || layer.scope);
             if (!model) return false;
 
@@ -133,9 +133,9 @@ export function queryModelLayerIntersectsFeature(
                 const offset = instanceOffset * 16;
 
                 const va = instances.instancedDataArray.float32;
-                const translation: [number, number, number] = [va[offset + 4], va[offset + 5], va[offset + 6]];
-                const pointX = Math.floor(va[offset]); // point.x stored in integer part
-                const pointY = Math.floor(va[offset + 1]); // point.y stored in integer part
+                const translation: [number, number, number] = [va[offset + 4]!, va[offset + 5]!, va[offset + 6]!];
+                const pointX = Math.floor(va[offset]!); // point.x stored in integer part
+                const pointY = Math.floor(va[offset + 1]!); // point.y stored in integer part
 
                 tileToLngLat(id, position, pointX, pointY);
 
@@ -180,17 +180,16 @@ export function loadMatchingModelFeature(bucket: Tiled3dModelBucket, featureInde
     // AABB check
     const node = nodeInfo.node;
     const tile = tilespaceGeometry.tile;
-    const tileMatrix = transform.calculatePosMatrix(tile.tileID.toUnwrapped(), transform.worldSize);
-    const modelMatrix = tileMatrix;
+    const tileMatrix = transform.calculatePosMatrix(tile.tileID.toUnwrapped());
     const scale = nodeInfo.evaluatedScale;
     let elevation = 0;
     if (transform.elevation && node.elevation) {
         elevation = node.elevation * transform.elevation.exaggeration();
     }
-    const anchorX = node.anchor ? node.anchor[0] : 0;
-    const anchorY = node.anchor ? node.anchor[1] : 0;
-
-    mat4.translate(modelMatrix, modelMatrix, [anchorX * (scale[0] - 1), anchorY * (scale[1] - 1), elevation]);
+    // Use the same placement as when rendering, so that features are queried where they are drawn
+    const tileUnitsPerMeter = 1.0 / tileToMeter(tile.tileID.canonical);
+    const tileTranslation = tiledModelTileTranslation(node, scale, nodeInfo.evaluatedTranslation, tileUnitsPerMeter, elevation);
+    const modelMatrix = mat4.translate(new Float64Array(16), tileMatrix, tileTranslation);
     mat4.scale(modelMatrix, modelMatrix, scale);
 
     // Collision checks are performed in screen space. Corners are in ndc space.
@@ -205,7 +204,7 @@ export function loadMatchingModelFeature(bucket: Tiled3dModelBucket, featureInde
             if (i === n.lightMeshIndex) {
                 continue;
             }
-            const depth = queryGeometryIntersectsProjectedAabb(projectedQueryGeometry, transform, worldViewProjectionForNode, mesh.aabb);
+            const depth = queryGeometryIntersectsProjectedAabb(projectedQueryGeometry, transform, worldViewProjectionForNode, mesh!.aabb);
             if (depth != null) {
                 intersectionZ = Math.min(depth, intersectionZ);
             }
@@ -217,11 +216,40 @@ export function loadMatchingModelFeature(bucket: Tiled3dModelBucket, featureInde
         }
     };
 
-    checkNode(node);
+    // Bounding boxes are only a coarse test. For point queries, test the actual geometry through the BVH picking
+    // mesh, if the model has one. Tiled models keep their meshes on root nodes, so only the root node is tested.
+    const bvh = node.meshBVH;
+    if (screenQuery.isPointQuery() && bvh) {
+        const worldViewProjection = mat4.multiply([], modelMatrix, node.globalMatrix);
+        mat4.multiply(worldViewProjection, transform.expandedFarZProjMatrix, worldViewProjection);
+        const invWorldViewProjection = mat4.invert(new Float64Array(16), worldViewProjection);
+        if (!invWorldViewProjection) return;
+
+        // Unproject the point on the near and far plane, to get the ray directly in the BVH's model space
+        const point = screenQuery.screenBounds[0]!;
+        const ndcX = point.x / transform.width * 2 - 1;
+        const ndcY = 1 - point.y / transform.height * 2;
+        const origin = vec3.transformMat4([], [ndcX, ndcY, -1], invWorldViewProjection);
+        const far = vec3.transformMat4([], [ndcX, ndcY, 1], invWorldViewProjection);
+        const dir = vec3.normalize(far, vec3.subtract(far, far, origin));
+
+        const distance = bvh.raycast(origin, dir);
+        if (distance === null) return;
+
+        // Report the depth of the hit point, to sort it correctly against other 3D features
+        const hit = vec3.scaleAndAdd(dir, origin, dir, distance);
+        intersectionZ = vec3.transformMat4(hit, hit, worldViewProjection)[2];
+    } else {
+        checkNode(node);
+    }
     if (intersectionZ === Number.MAX_VALUE) return;
 
     const position = new LngLat(0, 0);
-    tileToLngLat(tile.tileID.canonical, position, nodeInfo.node.anchor[0], nodeInfo.node.anchor[1]);
+    // Report the position where the feature is drawn
+    const translation = nodeInfo.evaluatedTranslation;
+    tileToLngLat(tile.tileID.canonical, position,
+        node.anchor[0] + translation[0] * tileUnitsPerMeter,
+        node.anchor[1] + translation[1] * tileUnitsPerMeter);
 
     return {intersectionZ, position, feature: nodeInfo.feature};
 }

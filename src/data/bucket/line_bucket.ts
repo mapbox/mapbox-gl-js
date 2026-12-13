@@ -12,6 +12,8 @@ import {members as layoutAttributesPattern} from './line_attributes_pattern';
 import SegmentVector from '../segment';
 import {ProgramConfigurationSet} from '../program_configuration';
 import {TriangleIndexArray} from '../index_array_type';
+import {LinePropertyBinderUBO, DASH_BIT} from './line_property_binder_ubo';
+import {HEADER_DATA_DRIVEN_MASK} from './paint_property_ubo';
 import EXTENT from '../../style-spec/data/extent';
 import {VectorTileFeature} from '@mapbox/vector-tile';
 const vectorTileFeatureTypes = VectorTileFeature.types;
@@ -22,7 +24,7 @@ import toEvaluationFeature from '../evaluation_feature';
 import EvaluationParameters from '../../style/evaluation_parameters';
 import assert from '../../style-spec/util/assert';
 import {Point4D, clipLine} from '../../util/line_clipping';
-import {mapRange, warnOnce} from '../../util/util';
+import {mapRange, warnOnce, type Range} from '../../util/util';
 import {tileToMeter} from '../../geo/mercator_coordinate';
 // Import LineAtlas as a module with side effects to ensure
 // it's registered as a serializable class on the main thread
@@ -31,7 +33,7 @@ import {number as interpolate} from '../../style-spec/util/interpolate';
 import {type ElevationType} from '../../../3d-style/elevation/elevation_constants';
 
 import type Point from "@mapbox/point-geometry";
-import type {ElevationFeature, Range} from '../../../3d-style/elevation/elevation_feature';
+import type {ElevationFeature} from '../../../3d-style/elevation/elevation_feature';
 import type {ElevationParams} from '../../source/elevation_coverage_snapshot';
 import type {LineHDExtension} from '../../../3d-style/data/bucket/line_hd_extension';
 import type {ProjectionSpecification} from '../../style-spec/types';
@@ -183,6 +185,9 @@ class LineBucket implements Bucket {
     hasPattern: boolean;
     tileToMeter!: number;
     hasCrossSlope: boolean;
+    // Serves the `linePattern` program only — the base `line` program's data-driven paint
+    // properties (including `line-dasharray`) are all UBO-backed now (see uboBinders below), so
+    // it no longer needs a program configuration of its own.
     programConfigurations: ProgramConfigurationSet<LineStyleLayer>;
     segments: SegmentVector;
     sourceLayerName: string;
@@ -192,7 +197,7 @@ class LineBucket implements Bucket {
     currentVertexIsOutside!: boolean;
     tessellationStep: number;
 
-    evaluationGlobals = {'zoom': 0, 'lineProgress': undefined};
+    evaluationGlobals: {'zoom': number; 'lineProgress': number | undefined} = {'zoom': 0, 'lineProgress': undefined};
 
     elevationType: ElevationType = 'none';
     isSeaLevelReference: boolean = false;
@@ -207,6 +212,27 @@ class LineBucket implements Bucket {
 
     worldview: string;
     hasAppearances: boolean | null;
+
+    maxUniformBlockSizeDwords: number | null | undefined;
+
+    // One UBO paint-property binder per style layer sharing this bucket (see class doc on
+    // LinePropertyBinderUBO). Populated in the constructor, one entry per this.layers[i].id.
+    uboBinders: {[_: string]: LinePropertyBinderUBO};
+    // UBO counterpart of programConfigurations.needsUpload: set when a feature-state or brightness update
+    // changed the stored values of a feature in this bucket, so uploadPending() lets the terrain redrape
+    // only those tiles.
+    uboUpdated: boolean;
+    // Shared across every layer's binder so a single per-vertex a_feature_index consistently
+    // indexes each layer's own UBO batching — the minimum maxFeaturesPerBatch across all layers.
+    maxFeaturesPerBatch: number;
+    // Set once per addFeature() call from whichever layer's binder has a data-driven property
+    // (they all agree, since every binder shares maxFeaturesPerBatch), then consumed by every
+    // addHalfVertex()/prepareSegment() call the feature's geometry generates.
+    currentFeatureUboIndex: number;
+    currentFeatureBatchIndex: number;
+
+    cachedBatchIndices: number[] | null;
+    cachedBatchSegments: Map<number, SegmentVector> | null;
 
     constructor(options: BucketParameters<LineStyleLayer>) {
         this.zoom = options.zoom;
@@ -232,7 +258,10 @@ class LineBucket implements Bucket {
         this.layoutVertexArray2 = new LineExtLayoutArray();
         this.patternVertexArray = new LinePatternLayoutArray();
         this.indexArray = new TriangleIndexArray();
-        this.programConfigurations = new ProgramConfigurationSet(options.layers, {zoom: options.zoom, lut: options.lut});
+        // Only the line pattern program reads paint attributes; every other layer gets its paint from UBOs.
+        // Changing line-pattern always relayouts, so the set of pattern layers is fixed for the bucket's lifetime.
+        const patternLayers = options.layers.filter(layer => !!layer.paint.get('line-pattern').constantOr(1));
+        this.programConfigurations = new ProgramConfigurationSet(patternLayers, {zoom: options.zoom, lut: options.lut});
         this.segments = new SegmentVector();
         this.sourceLayerName = options.sourceLayerName || '';
         this.maxLineLength = 0;
@@ -245,11 +274,77 @@ class LineBucket implements Bucket {
         // options.tessellationStep override is used for testing only.
         this.tessellationStep = options.tessellationStep ? options.tessellationStep : (EXTENT / 64);
 
-        this.worldview = options.worldview;
+        this.worldview = options.worldview!;
         this.hasAppearances = null;
+
+        this.maxUniformBlockSizeDwords = options.maxUniformBlockSizeDwords;
+
+        this.uboBinders = {};
+        this.uboUpdated = false;
+        this.maxFeaturesPerBatch = Number.MAX_SAFE_INTEGER;
+        for (const layer of this.layers) {
+            const binder = new LinePropertyBinderUBO(layer, options.zoom, options.lut, this.worldview, this.maxUniformBlockSizeDwords);
+            this.uboBinders[layer.id] = binder;
+            if (binder.maxFeaturesPerBatch < this.maxFeaturesPerBatch) this.maxFeaturesPerBatch = binder.maxFeaturesPerBatch;
+        }
+        // Pin every layer's binder to the shared (minimum) batch size so a single per-vertex
+        // a_feature_index maps consistently across every layer's own UBO batching.
+        for (const layer of this.layers) {
+            this.uboBinders[layer.id]!.maxFeaturesPerBatch = this.maxFeaturesPerBatch;
+        }
+
+        this.cachedBatchIndices = null;
+        this.cachedBatchSegments = null;
+        this.currentFeatureUboIndex = 0;
+        this.currentFeatureBatchIndex = 0;
     }
 
     updateFootprints(_id: UnwrappedTileID, _footprints: Array<TileFootprint>) {
+    }
+
+    /**
+     * Get cached batch grouping for UBO rendering. Computes and caches the grouping on first
+     * call, then reuses the cached result. Mirrors SymbolBucket.getBatchGrouping.
+     *
+     * Note: takes a SegmentVector parameter to detect if we're rendering all segments or just a
+     * subset (e.g., in sort-key path where segments are rendered individually).
+     * Cache is only used when rendering all segments.
+     */
+    getBatchGrouping(segments: SegmentVector): {batchIndices: number[]; batchSegments: Map<number, SegmentVector>} {
+        // Identity, not length: FRC per-level SegmentVectors (and sort-key wrappers) can have
+        // the same segment count as this.segments, which would otherwise poison the
+        // all-segments cache with one level's grouping and hand it back for every other level.
+        const isRenderingAllSegments = segments === this.segments;
+
+        if (isRenderingAllSegments && this.cachedBatchIndices && this.cachedBatchSegments) {
+            return {
+                batchIndices: this.cachedBatchIndices,
+                batchSegments: this.cachedBatchSegments
+            };
+        }
+
+        const segmentsByBatch = new Map<number, Array<typeof segments.segments[0]>>();
+        for (const segment of segments.get()) {
+            const batchIndex = segment.batchIndex !== undefined ? segment.batchIndex : 0;
+            if (!segmentsByBatch.has(batchIndex)) {
+                segmentsByBatch.set(batchIndex, []);
+            }
+            segmentsByBatch.get(batchIndex)!.push(segment);
+        }
+
+        const batchIndices = Array.from(segmentsByBatch.keys()).sort((a, b) => a - b);
+        const batchSegments = new Map<number, SegmentVector>();
+        for (const batchIndex of batchIndices) {
+            const segs = segmentsByBatch.get(batchIndex);
+            batchSegments.set(batchIndex, new SegmentVector(segs));
+        }
+
+        if (isRenderingAllSegments) {
+            this.cachedBatchIndices = batchIndices;
+            this.cachedBatchSegments = batchSegments;
+        }
+
+        return {batchIndices, batchSegments};
     }
 
     updateAppearances(_canonical?: CanonicalTileID, _featureState?: FeatureStates, _availableImages?: Array<ImageId>, _globalProperties?: GlobalProperties) {
@@ -263,15 +358,15 @@ class LineBucket implements Bucket {
         this.showElevationIdDebug = options.showElevationIdDebug;
         this.terrainEnabled = options.terrainEnabled;
         this.hasPattern = hasPattern('line', this.layers, this.pixelRatio, options);
-        const lineSortKey = this.layers[0].layout.get('line-sort-key');
+        const lineSortKey = this.layers[0]!.layout.get('line-sort-key');
 
         this.tileToMeter = tileToMeter(canonical);
 
-        const elevationReference = this.layers[0].layout.get('line-elevation-reference');
+        const elevationReference = this.layers[0]!.layout.get('line-elevation-reference');
         if (elevationReference === 'hd-road-markup') {
             this.elevationType = 'road';
         } else {
-            const zOffset = this.layers[0].layout.get('line-z-offset');
+            const zOffset = this.layers[0]!.layout.get('line-z-offset');
             const zOffsetZero = zOffset.isConstant() && !zOffset.constantOr(0);
             const seaOrGroundReference = elevationReference === 'sea' || elevationReference === 'ground';
             // The bucket has z-offset if elevationReference is 'sea' or 'ground'
@@ -283,16 +378,17 @@ class LineBucket implements Bucket {
             this.isSeaLevelReference = elevationReference === 'sea';
         }
 
-        const crossSlope = this.layers[0].layout.get('line-cross-slope');
+        const crossSlope = this.layers[0]!.layout.get('line-cross-slope');
         this.hasCrossSlope = this.elevationType === 'offset' && crossSlope !== undefined;
 
         const bucketFeatures: BucketFeature[] = [];
 
+        const globalProperties = new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors});
         for (const {feature, id, index, sourceLayerIndex} of features) {
-            const needGeometry = this.layers[0]._featureFilter.needGeometry;
+            const needGeometry = this.layers[0]!._featureFilter.needGeometry;
             const evaluationFeature = toEvaluationFeature(feature, needGeometry);
 
-            const passesFilter = this.layers[0]._featureFilter.filter(new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors}), evaluationFeature, canonical);
+            const passesFilter = this.layers[0]!._featureFilter.filter(globalProperties, evaluationFeature, canonical);
 
             if (!passesFilter) continue;
 
@@ -317,7 +413,7 @@ class LineBucket implements Bucket {
         if (lineSortKey) {
             bucketFeatures.sort((a, b) => {
                 // a.sortKey is always a number when lineSortKey is defined
-                return a.sortKey - b.sortKey;
+                return a.sortKey! - b.sortKey!;
             });
         }
 
@@ -341,8 +437,7 @@ class LineBucket implements Bucket {
                 this.addFeature(bucketFeature, geometry, index, canonical, lineAtlas.positions, options.availableImages, options.brightness, options.elevationFeatures, options.elevationParams, options.crossSourceElevationEnabled);
             }
 
-            const feature = features[index].feature;
-            featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
+            featureIndex.insert(geometry, index, sourceLayerIndex, this.index);
         }
 
         // Build per-FRC-level segments for non-pattern features (pattern features
@@ -352,6 +447,14 @@ class LineBucket implements Bucket {
             this.hdExt.buildFrcSegments(this);
         }
         if (this.hdExt) this.hdExt.endPopulate();
+
+        // Pattern buckets defer feature addition (and thus UBO population) to addFeatures(),
+        // once atlas positions are resolved — finalize() there instead.
+        if (!this.hasPattern) {
+            for (const layer of this.layers) {
+                this.uboBinders[layer.id]!.finalize();
+            }
+        }
     }
 
     addConstantDashes(lineAtlas: LineAtlas): boolean {
@@ -367,10 +470,29 @@ class LineBucket implements Bucket {
                 hasFeatureDashes = true;
 
             } else {
-                const constCap = capPropertyValue.value;
-                const constDash = dashPropertyValue.value;
-                if (!constDash) continue;
-                lineAtlas.addDash(constDash, constCap);
+                const dashExpression = layer.getPaintPropertyValue<Array<number>>('line-dasharray')?.expression;
+                const capExpression = layer.getLayoutPropertyValue<string>('line-cap')?.expression;
+                const dashStops = dashExpression && dashExpression.kind === 'camera' ? dashExpression.zoomStops : [];
+                const capStops = capExpression && capExpression.kind === 'camera' ? capExpression.zoomStops : [];
+
+                if (dashStops.length === 0 && capStops.length === 0) {
+                    const constCap = capPropertyValue.value;
+                    const constDash = dashPropertyValue.value;
+                    if (!constDash) continue;
+                    lineAtlas.addDash(constDash as number[], constCap);
+                    continue;
+                }
+
+                // draw_line.ts looks the dash up at the camera zoom, which can be on the other
+                // side of a step from the tile zoom. Dash and cap aren't interpolated, so zoom 0
+                // and each stop cover every value they can take.
+                for (const zoom of [0, ...dashStops, ...capStops]) {
+                    const parameters = new EvaluationParameters(zoom, {worldview: this.worldview});
+                    const dash = dashStops.length ? dashExpression!.evaluate<Array<number>>(parameters) : dashPropertyValue.value;
+                    const cap = capStops.length ? capExpression!.evaluate<string>(parameters) : capPropertyValue.value;
+                    if (!dash) continue;
+                    lineAtlas.addDash(dash as number[], cap);
+                }
             }
         }
 
@@ -393,7 +515,7 @@ class LineBucket implements Bucket {
             let cap: string;
 
             if (dashPropertyValue.kind === 'constant') {
-                dashArray = dashPropertyValue.value;
+                dashArray = dashPropertyValue.value as number[];
                 if (!dashArray) continue;
 
             } else {
@@ -417,6 +539,38 @@ class LineBucket implements Bucket {
 
     update(states: FeatureStates, vtLayer: VectorTileLayer, availableImages: ImageId[], imagePositions: SpritePositions, layers: ReadonlyArray<TypedStyleLayer>, isBrightnessChanged: boolean, brightness?: number | null, canonical?: CanonicalTileID, worldview?: string) {
         this.programConfigurations.updatePaintArrays(states, vtLayer, layers, availableImages, imagePositions, isBrightnessChanged, brightness, worldview);
+
+        // UBO-based updates. `layers` here is either `stateDependentLayers` or the bucket's full
+        // `layers` (see tile.ts's updateBuckets), so each layer's own binder is updated by name —
+        // mirrors SymbolBucket.update()'s brightness/feature-state handling.
+        if (canonical) {
+            if (isBrightnessChanged) {
+                for (const layer of layers as ReadonlyArray<LineStyleLayer>) {
+                    const binder = this.uboBinders[layer.id];
+                    if (binder && binder.hasLightDependentBlocks(layer) &&
+                        binder.updateDynamicExpressions(layer, vtLayer, canonical, availableImages, states, brightness)) {
+                        this.uboUpdated = true;
+                    }
+                }
+            } else if (Object.keys(states).length > 0) {
+                const featureIds = new Set<string | number>(Object.keys(states).map(id => {
+                    // Convert to number only if it's a safe integer to avoid precision loss
+                    const numId = Number(id);
+                    if (!isNaN(numId) && Number.isSafeInteger(numId) && String(numId) === id) {
+                        return numId;
+                    }
+                    return id;
+                }));
+                for (const layer of layers as ReadonlyArray<LineStyleLayer>) {
+                    const binder = this.uboBinders[layer.id];
+                    if (binder && binder.hasStateDependentPaint(layer)) {
+                        if (binder.updateFeatures(featureIds, layer, vtLayer, canonical, availableImages, states, brightness)) {
+                            this.uboUpdated = true;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     updateExpressions(layers: ReadonlyArray<TypedStyleLayer>) {
@@ -425,11 +579,20 @@ class LineBucket implements Bucket {
 
     addFeatures(options: PopulateParameters, canonical: CanonicalTileID, imagePositions: SpritePositions, availableImages: ImageId[], _: TileTransform, brightness?: number | null) {
         for (const feature of this.patternFeatures) {
-            this.addFeature(feature, feature.geometry, feature.index, canonical, imagePositions, availableImages, brightness, options.elevationFeatures, options.elevationParams, options.crossSourceElevationEnabled);
+            // `imagePositions` here is only the pattern/sprite atlas (see worker_tile.ts), so a
+            // data-driven dash on a layer that shares this bucket with a line-pattern layer must
+            // still be resolved from the tile's own LineAtlas — pass it explicitly rather than
+            // relying on addFeature()'s default (which assumes the two atlases coincide).
+            this.addFeature(feature, feature.geometry, feature.index, canonical, imagePositions, availableImages, brightness, options.elevationFeatures, options.elevationParams, options.crossSourceElevationEnabled, options.lineAtlas.positions);
         }
         if (this.hdExt) {
             this.hdExt.buildFrcSegments(this);
             this.hdExt.endPopulate();
+        }
+        // Counterpart to the guarded finalize() call in populate() — pattern buckets only reach
+        // their final feature set here, once atlas positions are resolved.
+        for (const layer of this.layers) {
+            this.uboBinders[layer.id]!.finalize();
         }
     }
 
@@ -438,7 +601,7 @@ class LineBucket implements Bucket {
     }
 
     uploadPending(): boolean {
-        return !this.uploaded || this.programConfigurations.needsUpload;
+        return !this.uploaded || this.programConfigurations.needsUpload || this.uboUpdated;
     }
 
     upload(context: Context) {
@@ -465,6 +628,10 @@ class LineBucket implements Bucket {
             this.indexBuffer = context.createIndexBuffer(this.indexArray);
         }
         this.programConfigurations.upload(context);
+        for (const layer of this.layers) {
+            this.uboBinders[layer.id]!.upload(context);
+        }
+        this.uboUpdated = false;
         this.uploaded = true;
     }
 
@@ -482,6 +649,9 @@ class LineBucket implements Bucket {
         this.layoutVertexBuffer.destroy();
         this.indexBuffer.destroy();
         this.programConfigurations.destroy();
+        for (const layer of this.layers) {
+            this.uboBinders[layer.id]!.destroy();
+        }
         this.segments.destroy();
     }
 
@@ -499,14 +669,16 @@ class LineBucket implements Bucket {
             endProp = 'mapbox_clip_end';
         }
         if (!!feature.properties && Object.hasOwn(feature.properties, startProp) && Object.hasOwn(feature.properties, endProp)) {
-            const start = +feature.properties[startProp];
-            const end = +feature.properties[endProp];
+            const start = +(feature.properties[startProp] as number);
+            const end = +(feature.properties[endProp] as number);
             return {start, end};
         }
     }
 
-    addFeature(feature: BucketFeature, geometry: Array<Array<Point>>, index: number, canonical: CanonicalTileID, imagePositions: SpritePositions, availableImages: ImageId[], brightness?: number | null, elevationFeatures?: ElevationFeature[], elevationParams?: ElevationParams | null, crossSourceElevationEnabled?: boolean) {
-        const layout = this.layers[0].layout;
+    // If the bucket doesn't have a pattern we pass the imagePositions as dashPositions,
+    // otherwise we separately dashPositions from lineAtlas and imagePositions from the sprite atlas.
+    addFeature(feature: BucketFeature, geometry: Array<Array<Point>>, index: number, canonical: CanonicalTileID, imagePositions: SpritePositions, availableImages: ImageId[], brightness?: number | null, elevationFeatures?: ElevationFeature[], elevationParams?: ElevationParams | null, crossSourceElevationEnabled?: boolean, dashPositions: SpritePositions = imagePositions) {
+        const layout = this.layers[0]!.layout;
 
         const frc = this.hdExt ? this.hdExt.trackFeatureFrc(feature.properties) : null;
         const triStartIndex = this.indexArray.length;
@@ -522,7 +694,7 @@ class LineBucket implements Bucket {
         const hasMapboxLineMetrics = !!feature.properties && Object.hasOwn(feature.properties, 'mapbox_line_metrics') ? feature.properties['mapbox_line_metrics'] : false;
         this.zOffsetValue = layout.get('line-z-offset').value;
 
-        const paint = this.layers[0].paint;
+        const paint = this.layers[0]!.paint;
         const lineWidth = paint.get('line-width').value;
         if (lineWidth.kind !== 'constant' && lineWidth.isLineProgressConstant === false) {
             this.variableWidthValue = lineWidth;
@@ -541,12 +713,56 @@ class LineBucket implements Bucket {
             }
         }
 
+        // UBO batch/index bookkeeping is shared across every layer via whichever binder has a
+        // data-driven property (they all agree, since every binder shares maxFeaturesPerBatch —
+        // see the constructor); each layer's own binder is then populated with its own paint
+        // evaluation for this feature.
+        this.currentFeatureBatchIndex = 0;
+        this.currentFeatureUboIndex = 0;
+        let haveDataDrivenBatch = false;
+        for (const layer of this.layers) {
+            // `feature.patterns[layer.id]` is set by addFeatureDashes() only when this layer's
+            // dasharray or line-cap is data-driven (constant dash+cap resolves through
+            // addConstantDashes() instead, and is handled at draw time via u_lpp_dash — see
+            // draw_line.ts). Guarded with `&&`, not just for style but because
+            // test/unit/data/line_bucket.test.ts calls addFeature() directly with a bare feature
+            // and no imagePositions/patterns, mirroring the existing `feature.patterns &&` guard
+            // in PatternCompositeBinder._setPaintValues (program_configuration.ts).
+            //
+            // Dash keys are looked up in `dashPositions`, not `imagePositions`: on the pattern
+            // path (addFeatures(), below) `imagePositions` is the *image* atlas, but dash keys
+            // (`dasharray.join(',') + lineCap`, see line_atlas.ts) only ever exist in the tile's
+            // LineAtlas. The two coincide on the non-pattern populate() path, hence the default.
+            //
+            // `feature.patterns[layer.id]` is also where addPatternDependencies() stashes an
+            // *image* pattern key for a layer with its own line-pattern (bucket-wide hasPattern
+            // only requires one layer to have a pattern, not this one) — so it must not be read
+            // as a dash key unless this layer's own binder actually has dash in its data-driven
+            // block; otherwise the image key looks up nothing in dashPositions and misfires below.
+            const binder = this.uboBinders[layer.id]!;
+            const layerHasDataDrivenDash = (binder.header[HEADER_DATA_DRIVEN_MASK]! & DASH_BIT) !== 0;
+            const dashKey = layerHasDataDrivenDash && feature.patterns && feature.patterns[layer.id] && feature.patterns[layer.id]![0];
+            const dashPosition = dashPositions && dashKey ? dashPositions[dashKey] : undefined;
+            assert(!dashKey || dashPosition, `Dash key "${dashKey}" has no LineAtlas position — addFeatureDashes() should have created one via lineAtlas.addDash().`);
+            // Read the batch index before populateUBO(), which advances featureCount.
+            const batchIndex = binder.getCurrentBatchIndex();
+            const localIndex = binder.populateUBO(feature, index, canonical, availableImages, brightness, undefined, dashPosition);
+            if (binder.isAllConstant) continue;
+            if (!haveDataDrivenBatch) {
+                this.currentFeatureBatchIndex = batchIndex;
+                this.currentFeatureUboIndex = localIndex;
+                haveDataDrivenBatch = true;
+            } else {
+                assert(batchIndex === this.currentFeatureBatchIndex && localIndex === this.currentFeatureUboIndex);
+            }
+        }
+
         const handledByElevation = this.hdExt != null && this.hdExt.handleFeature(feature, geometry, canonical, elevationFeatures, elevationParams, !!crossSourceElevationEnabled, join, cap, miterLimit, roundLimit, this);
         if (!handledByElevation) {
             for (let i = 0; i < geometry.length; i++) {
                 const line = geometry[i];
                 const multiLineMetricsIndex = hasMapboxLineMetrics && i > 0 ? i : null;
-                this.addLine(line, feature, canonical, join, cap, miterLimit, roundLimit, undefined, multiLineMetricsIndex);
+                this.addLine(line!, feature, canonical, join, cap, miterLimit, roundLimit, undefined, multiLineMetricsIndex!);
             }
         }
 
@@ -609,8 +825,8 @@ class LineBucket implements Bucket {
                 }
             }
 
-            const featureLen = +feature.properties['mapbox_clip_feature_len'];
-            const segmentLen = +feature.properties['mapbox_clip_seg_len'];
+            const featureLen = +(feature.properties['mapbox_clip_feature_len'] as number);
+            const segmentLen = +(feature.properties['mapbox_clip_seg_len'] as number);
 
             // Check if precomputed feature and segment lengths are available. Computing them manually might
             // result in some precision issues especially with longer lines.
@@ -623,7 +839,7 @@ class LineBucket implements Bucket {
             } else {
                 // Calculate the total distance, in tile units, of this tiled line feature
                 for (let i = 0; i < vertices.length - 1; i++) {
-                    this.totalDistance += vertices[i].dist(vertices[i + 1]);
+                    this.totalDistance += vertices[i]!.dist(vertices[i + 1]!);
                 }
                 const featureLen = this.totalDistance / (range.max - range.min);
                 this.totalFeatureLength = Number.isFinite(featureLen) ? featureLen : 0.0;
@@ -640,11 +856,11 @@ class LineBucket implements Bucket {
 
         // If the line has duplicate vertices at the ends, adjust start/length to remove them.
         let len = vertices.length;
-        while (len >= 2 && vertices[len - 1].equals(vertices[len - 2])) {
+        while (len >= 2 && vertices[len - 1]!.equals(vertices[len - 2]!)) {
             len--;
         }
         let first = 0;
-        while (first < len - 1 && vertices[first].equals(vertices[first + 1])) {
+        while (first < len - 1 && vertices[first]!.equals(vertices[first + 1]!)) {
             first++;
         }
 
@@ -654,7 +870,7 @@ class LineBucket implements Bucket {
         if (join === 'bevel') miterLimit = 1.05;
 
         // we could be more precise, but it would only save a negligible amount of space
-        const segment = this.segments.prepareSegment(len * 10, this.layoutVertexArray, this.indexArray);
+        const segment = this.segments.prepareSegment(len * 10, this.layoutVertexArray, this.indexArray, undefined, this.currentFeatureBatchIndex);
 
         let currentVertex: Point | undefined;
         let prevVertex: Point | undefined;
@@ -676,8 +892,8 @@ class LineBucket implements Bucket {
         this.e1 = this.e2 = -1;
 
         if (isPolygon) {
-            currentVertex = vertices[len - 2];
-            nextNormal = vertices[first].sub(currentVertex)._unit()._perp();
+            currentVertex = vertices[len - 2]!;
+            nextNormal = vertices[first]!.sub(currentVertex)._unit()._perp();
         }
 
         let lineProgressFeatures: LineProgressFeatures | null;
@@ -687,12 +903,12 @@ class LineBucket implements Bucket {
                 vertices[i + 1]; // just the next vertex
 
             // if two consecutive vertices exist, skip the current one
-            if (nextVertex && vertices[i].equals(nextVertex)) continue;
+            if (nextVertex && vertices[i]!.equals(nextVertex)) continue;
 
             if (nextNormal) prevNormal = nextNormal;
             if (currentVertex) prevVertex = currentVertex;
 
-            currentVertex = vertices[i];
+            currentVertex = vertices[i]!;
             lineProgressFeatures = this.evaluateLineProgressFeatures(prevVertex ? prevVertex.dist(currentVertex) : 0);
 
             // Calculate the normal towards the next vertex in this line. In case
@@ -709,7 +925,7 @@ class LineBucket implements Bucket {
             let currentJoin = middleVertex ? join : (isPolygon || joinNone) ? 'butt' : cap;
 
             // calculate cosines of the angle (and its half) using dot product
-            const cosAngle = prevNormal.x * nextNormal.x + prevNormal.y * nextNormal.y;
+            const cosAngle = prevNormal!.x * nextNormal!.x + prevNormal!.y * nextNormal!.y;
 
             if (joinNone) {
                 const endLineSegment = function (bucket: LineBucket) {
@@ -721,7 +937,7 @@ class LineBucket implements Bucket {
                             const offsetSign = bucket.segmentPoints[idx * 2 + 1];
                             // Integer part contains position in tile units
                             // Fractional part has offset sign 0.25 = -1, 0.5 = 0, 0.75 = 1
-                            const posAndOffset = Math.round(pos) + 0.5 + offsetSign * 0.25;
+                            const posAndOffset = Math.round(pos!) + 0.5 + offsetSign! * 0.25;
                             bucket.patternVertexArray.emplaceBack(posAndOffset, segmentLength, bucket.segmentStart);
                             bucket.patternVertexArray.emplaceBack(posAndOffset, segmentLength, bucket.segmentStart);
                         }
@@ -735,18 +951,18 @@ class LineBucket implements Bucket {
                 };
 
                 if (middleVertex && cosAngle < COS_STRAIGHT_CORNER) { // Not straight corner, create separate line segment
-                    this.updateDistance(prevVertex, currentVertex);
-                    this.addCurrentVertex(currentVertex, prevNormal, 1, 1, segment, lineProgressFeatures);
+                    this.updateDistance(prevVertex!, currentVertex);
+                    this.addCurrentVertex(currentVertex, prevNormal!, 1, 1, segment, lineProgressFeatures);
                     endLineSegment(this);
 
                     // Start new segment
-                    this.addCurrentVertex(currentVertex, nextNormal, -1, -1, segment, lineProgressFeatures);
+                    this.addCurrentVertex(currentVertex, nextNormal!, -1, -1, segment, lineProgressFeatures);
 
                     continue; // Don't apply other geometry generation logic
                 } else if (prevVertex) {
                     if (!nextVertex) { // End line string
                         this.updateDistance(prevVertex, currentVertex);
-                        this.addCurrentVertex(currentVertex, prevNormal, 1, 1, segment, lineProgressFeatures);
+                        this.addCurrentVertex(currentVertex, prevNormal!, 1, 1, segment, lineProgressFeatures);
                         endLineSegment(this);
 
                         continue; // Don't apply other geometry generation logic
@@ -762,7 +978,7 @@ class LineBucket implements Bucket {
             // prevNormal + nextNormal = (0, 0), its magnitude is 0, so the unit vector would be
             // undefined. In that case, we're keeping the joinNormal at (0, 0), so that the cosHalfAngle
             // below will also become 0 and miterLength will become Infinity.
-            let joinNormal = prevNormal.add(nextNormal);
+            let joinNormal = prevNormal!.add(nextNormal!);
             if (joinNormal.x !== 0 || joinNormal.y !== 0) {
                 joinNormal._unit();
             }
@@ -776,7 +992,7 @@ class LineBucket implements Bucket {
              *
              */
 
-            const cosHalfAngle = joinNormal.x * nextNormal.x + joinNormal.y * nextNormal.y;
+            const cosHalfAngle = joinNormal.x * nextNormal!.x + joinNormal.y * nextNormal!.y;
 
             // Calculate the length of the miter (the ratio of the miter to the width)
             // as the inverse of cosine of the angle between next and join normals
@@ -786,7 +1002,7 @@ class LineBucket implements Bucket {
             const approxAngle = 2 * Math.sqrt(2 - 2 * cosHalfAngle);
 
             const isSharpCorner = cosHalfAngle < COS_HALF_SHARP_CORNER && prevVertex && nextVertex;
-            const lineTurnsLeft = prevNormal.x * nextNormal.y - prevNormal.y * nextNormal.x > 0;
+            const lineTurnsLeft = prevNormal!.x * nextNormal!.y - prevNormal!.y * nextNormal!.x > 0;
             // Fixed offset from the corners to straighted up edges (require for pattern, gradient and trim-offset)
             const SHARP_CORNER_OFFSET = 15;
             const sharpCornerOffset = this.overscaling <= 16 ? SHARP_CORNER_OFFSET * EXTENT / (512 * this.overscaling) : 0;
@@ -825,21 +1041,21 @@ class LineBucket implements Bucket {
 
             if (currentJoin === 'miter') {
                 if (isSharpCorner) {
-                    const prevSegmentLength = currentVertex.dist(prevVertex);
+                    const prevSegmentLength = currentVertex.dist(prevVertex!);
                     if (prevSegmentLength > 2 * sharpCornerOffset) {
-                        const newPrevVertex = currentVertex.sub(currentVertex.sub(prevVertex)._mult(sharpCornerOffset / prevSegmentLength)._round());
-                        this.updateDistance(prevVertex, newPrevVertex);
-                        this.addCurrentVertex(newPrevVertex, prevNormal, 0, 0, segment, lineProgressFeatures);
+                        const newPrevVertex = currentVertex.sub(currentVertex.sub(prevVertex!)._mult(sharpCornerOffset / prevSegmentLength)._round());
+                        this.updateDistance(prevVertex!, newPrevVertex);
+                        this.addCurrentVertex(newPrevVertex, prevNormal!, 0, 0, segment, lineProgressFeatures);
                         prevVertex = newPrevVertex;
                     }
-                    this.updateDistance(prevVertex, currentVertex);
+                    this.updateDistance(prevVertex!, currentVertex);
                     joinNormal._mult(miterLength);
                     this.addCurrentVertex(currentVertex, joinNormal, 0, 0, segment, lineProgressFeatures);
-                    const nextSegmentLength = currentVertex.dist(nextVertex);
+                    const nextSegmentLength = currentVertex.dist(nextVertex!);
                     if (nextSegmentLength > 2 * sharpCornerOffset) {
-                        const newCurrentVertex = currentVertex.add(nextVertex.sub(currentVertex)._mult(sharpCornerOffset / nextSegmentLength)._round());
+                        const newCurrentVertex = currentVertex.add(nextVertex!.sub(currentVertex)._mult(sharpCornerOffset / nextSegmentLength)._round());
                         this.updateDistance(currentVertex, newCurrentVertex);
-                        this.addCurrentVertex(newCurrentVertex, nextNormal, 0, 0, segment, lineProgressFeatures);
+                        this.addCurrentVertex(newCurrentVertex, nextNormal!, 0, 0, segment, lineProgressFeatures);
                         currentVertex = newCurrentVertex;
                     }
                 } else {
@@ -850,17 +1066,17 @@ class LineBucket implements Bucket {
                 // miter is too big, flip the direction to make a beveled join
                 if (miterLength > 100) {
                     // Almost parallel lines
-                    joinNormal = nextNormal.mult(-1);
+                    joinNormal = nextNormal!.mult(-1);
 
                 } else {
-                    const bevelLength = miterLength * prevNormal.add(nextNormal).mag() / prevNormal.sub(nextNormal).mag();
+                    const bevelLength = miterLength * prevNormal!.add(nextNormal!).mag() / prevNormal!.sub(nextNormal!).mag();
                     joinNormal._perp()._mult(bevelLength * (lineTurnsLeft ? -1 : 1));
                 }
                 this.addCurrentVertex(currentVertex, joinNormal, 0, 0, segment, lineProgressFeatures);
                 this.addCurrentVertex(currentVertex, joinNormal.mult(-1), 0, 0, segment, lineProgressFeatures);
 
             } else if (currentJoin === 'bevel' || currentJoin === 'fakeround') {
-                const dist = currentVertex.dist(prevVertex);
+                const dist = currentVertex.dist(prevVertex!);
 
                 // Special handling for elevated bevel joins only
                 const isElevatedBevel = this.elevationType === 'offset' &&
@@ -879,18 +1095,14 @@ class LineBucket implements Bucket {
 
                 if (lineProgressFeatures != null && prevVertex) {
                     // Close previous segment with butt
-                    this.addCurrentVertex(currentVertex, endNormal ? endNormal : prevNormal, -capScale, -capScale, segment, lineProgressFeatures);
+                    this.addCurrentVertex(currentVertex, (endNormal ? endNormal : prevNormal)!, -capScale, -capScale, segment, lineProgressFeatures);
                 }
 
-                // On short segments also pull the fake-round fan anchor from the miter point back to
-                // the unit circle: scaled by the line width, the miter point can land outside the
-                // geometry and its fan paints border color across neighbouring segments.
-                const skipStraightEdges = dist <= 1.0 * sharpCornerOffset && currentJoin !== 'bevel';
-                const joinExtent = skipStraightEdges ? 1.0 : miterLength;
+                const skipStraightEdges = dist <= sharpCornerOffset && currentJoin !== 'bevel';
                 const join = joinNormal.mult(lineTurnsLeft ? 1.0 : -1.0);
-                join._mult(joinExtent);
-                const next = nextNormal.mult(lineTurnsLeft ? -1.0 : 1.0);
-                const prev = prevNormal.mult(lineTurnsLeft ? -1.0 : 1.0);
+                join._mult(miterLength);
+                const next = nextNormal!.mult(lineTurnsLeft ? -1.0 : 1.0);
+                const prev = prevNormal!.mult(lineTurnsLeft ? -1.0 : 1.0);
                 const lpf = this.evaluateLineProgressFeatures(this.distance);
 
                 if (lineProgressFeatures == null) {
@@ -935,7 +1147,7 @@ class LineBucket implements Bucket {
 
                 if (lineProgressFeatures != null && nextVertex) {
                     // Start next segment with a butt
-                    this.addCurrentVertex(currentVertex, startNormal ? startNormal : nextNormal, capScale, capScale, segment, lineProgressFeatures);
+                    this.addCurrentVertex(currentVertex, (startNormal ? startNormal : nextNormal)!, capScale, capScale, segment, lineProgressFeatures);
                 }
             } else if (currentJoin === 'butt') {
                 this.addCurrentVertex(currentVertex, joinNormal, 0, 0, segment, lineProgressFeatures); // butt cap
@@ -961,23 +1173,26 @@ class LineBucket implements Bucket {
                     const vertexNormal = !middleVertex && endNormal ? endNormal : prevNormal;
 
                     // Close previous segment with butt
-                    this.addCurrentVertex(currentVertex, vertexNormal, 0, 0, segment, lineProgressFeatures);
+                    this.addCurrentVertex(currentVertex, vertexNormal!, 0, 0, segment, lineProgressFeatures);
 
                     if (middleVertex || !intermediateEndPoint) {
                         // Add round cap or linejoin at end of segment
-                        this.addCurrentVertex(currentVertex, vertexNormal, 1, 1, segment, lineProgressFeatures, true);
+                        this.addCurrentVertex(currentVertex, vertexNormal!, 1, 1, segment, lineProgressFeatures, true);
                     }
+
+                    // The segment is done. Unset vertices to disconnect segments.
+                    this.e1 = this.e2 = -1;
                 }
                 if (nextVertex) {
                     const vertexNormal = !middleVertex && startNormal ? startNormal : nextNormal;
 
                     // Add round cap before first segment
                     if (middleVertex || !intermediateStartPoint) {
-                        this.addCurrentVertex(currentVertex, vertexNormal, -1, -1, segment, lineProgressFeatures, true);
+                        this.addCurrentVertex(currentVertex, vertexNormal!, -1, -1, segment, lineProgressFeatures, true);
                     }
 
                     // Start next segment with a butt
-                    this.addCurrentVertex(currentVertex, vertexNormal, 0, 0, segment, lineProgressFeatures);
+                    this.addCurrentVertex(currentVertex, vertexNormal!, 0, 0, segment, lineProgressFeatures);
                 }
             }
         }
@@ -1191,7 +1406,10 @@ class LineBucket implements Bucket {
             ((dir === 0 ? 0 : (dir < 0 ? -1 : 1)) + 1),
             0, // unused
             // a_linesofar
-            this.lineSoFar - this.segmentStartf32);
+            this.lineSoFar - this.segmentStartf32,
+            // a_feature_index — local index into this feature's UBO batch (see
+            // currentFeatureUboIndex doc above)
+            this.currentFeatureUboIndex);
 
         // Constructs a second vertex buffer with higher precision line progress
         if (this.lineClips) {
@@ -1252,6 +1470,6 @@ function pointOutsideBounds(p: Point, min: number, max: number) {
     return (p.x < min || p.x > max || p.y < min || p.y > max);
 }
 
-register(LineBucket, 'LineBucket', {omit: ['layers', 'patternFeatures', 'currentVertex', 'currentVertexIsOutside']});
+register(LineBucket, 'LineBucket', {omit: ['layers', 'patternFeatures', 'currentVertex', 'currentVertexIsOutside', 'lineFeature', 'cachedBatchIndices', 'cachedBatchSegments']});
 
 export default LineBucket;

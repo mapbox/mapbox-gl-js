@@ -1,0 +1,83 @@
+{
+  "description": "clip-layer-layers restricts a clip layer to only the named symbol layer: poi-a must be hidden by the eraser polygon while poi-b, whose location is covered by the same eraser polygon, remains visible.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not implemented in gl-native yet - MAPSNAT-4548"}
+      ],
+      "height": 128,
+      "width": 128,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00085}
+      ]
+    }
+  },
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "zoom": 16.5,
+  "center": [-122.4027, 37.7845],
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {"type": "Feature", "properties": {"target": "a"}, "geometry": {"type": "Point", "coordinates": [-122.40320, 37.7845]}},
+          {"type": "Feature", "properties": {"target": "b"}, "geometry": {"type": "Point", "coordinates": [-122.40220, 37.7845]}}
+        ]
+      }
+    },
+    "eraser": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-122.40370, 37.78370],
+          [-122.40170, 37.78370],
+          [-122.40170, 37.78530],
+          [-122.40370, 37.78530],
+          [-122.40370, 37.78370]
+        ]]
+      }
+    }
+  },
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "lightgray"}},
+    {
+      "id": "poi-a",
+      "type": "symbol",
+      "source": "points",
+      "filter": ["==", ["get", "target"], "a"],
+      "layout": {
+        "text-field": "A",
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-size": 40,
+        "text-allow-overlap": true,
+        "text-ignore-placement": true
+      }
+    },
+    {
+      "id": "poi-b",
+      "type": "symbol",
+      "source": "points",
+      "filter": ["==", ["get", "target"], "b"],
+      "layout": {
+        "text-field": "B",
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-size": 40,
+        "text-allow-overlap": true,
+        "text-ignore-placement": true
+      }
+    },
+    {
+      "id": "eraser",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-types": ["symbol"],
+        "clip-layer-layers": ["poi-a"]
+      }
+    }
+  ]
+}

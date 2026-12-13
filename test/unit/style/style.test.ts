@@ -15,11 +15,6 @@ import StyleLayer from '../../../src/style/style_layer';
 import Transform from '../../../src/geo/transform';
 import {Event} from '../../../src/util/evented';
 import styleSpec from '../../../src/style-spec/reference/latest';
-import {
-    setRTLTextPlugin,
-    clearRTLTextPlugin,
-    evented as rtlTextPluginEvented
-} from '../../../src/source/rtl_text_plugin';
 import Tile from '../../../src/source/tile';
 import {OverscaledTileID} from '../../../src/source/tile_id';
 import {ImageId} from '../../../src/style-spec/expression/types/image_id';
@@ -29,9 +24,35 @@ import {RGBAImage} from '../../../src/util/image';
 import {ImageVariant} from '../../../src/style-spec/expression/types/image_variant';
 import {AtlasContentDescriptor} from '../../../src/render/atlas_content_descriptor';
 import ImageAtlas from '../../../src/render/image_atlas';
+import browser from '../../../src/util/browser';
+import {PbfReader} from 'pbf';
+import {VectorTile} from '@mapbox/vector-tile';
+import {CollisionBoxArray} from '../../../src/data/array_types';
+import {performSymbolLayout, postRasterizationSymbolLayout} from '../../../src/symbol/symbol_layout';
+import FeatureIndex from '../../../src/data/feature_index';
+import SymbolBucket from '../../../src/data/bucket/symbol_bucket';
+import {createSymbolBucket} from '../../util/create_symbol_layer';
+import {getProjection} from '../../../src/geo/projection/index';
+import {TilePlacementRelationsIndex} from '../../../src/placement/tile_placement_relations_index';
+import vectorStub from '../../fixtures/mbsv5-6-18-23.vector.pbf?arraybuffer';
+import glyphData from '../../fixtures/fontstack-glyphs.json';
 
 import type {StyleImageMap} from '../../../src/style/style_image';
 import type {StringifiedImageVariant} from '../../../src/style-spec/expression/types/image_variant';
+
+// Real point feature + glyph fixtures reused from symbol_bucket.test.ts, so
+// Style#_updatePlacement's global-placement path can be driven with a real
+// SymbolBucket instead of an empty one.
+/*eslint new-cap: 0*/
+// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+const symbolPlacementVectorTile = new VectorTile(new PbfReader(vectorStub));
+const symbolPlacementFeature = symbolPlacementVectorTile.layers.place_label.feature(10);
+const symbolPlacementStacks = {'Test': glyphData};
+const symbolPlacementGlyphPositions = {'Test': {}};
+for (const id in glyphData.glyphs) {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
+    symbolPlacementGlyphPositions['Test'][id] = glyphData.glyphs[id].rect;
+}
 
 function createStyleJSON(properties) {
     return {"version": 8,
@@ -58,58 +79,6 @@ function createGeoJSONSource() {
         }
     };
 }
-
-describe('Style', () => {
-    test('registers plugin state change listener', () => {
-        clearRTLTextPlugin();
-        mockFetch({
-            '.*': () => new Response(null)
-        });
-        vi.spyOn(Style, 'registerForPluginStateChange');
-        const style = new Style(new StubMap());
-        vi.spyOn(style.dispatcher, 'send').mockImplementation(() => Promise.resolve([]));
-        expect(Style.registerForPluginStateChange).toHaveBeenCalledTimes(1);
-
-        setRTLTextPlugin("/plugin.js",);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        expect(style.dispatcher.send.mock.calls[0][0]).toEqual("syncRTLPluginState");
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        expect(style.dispatcher.send.mock.calls[0][1]).toEqual({
-            pluginStatus: 'deferred',
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            pluginURL: expect.stringContaining("/plugin.js")
-        });
-        // window.clearFakeWorkerPresence();
-    });
-
-    /**
-     * @note Currently we cannot mock workers
-     * @see https://github.com/vitest-dev/vitest/issues/4033
-     * @todo Test with `@vitest/web-worker`
-     */
-    test.skip('loads plugin immediately if already registered', async () => {
-        clearRTLTextPlugin();
-        mockFetch({
-            '/plugin.js': () => new Response("doesn't matter")
-        });
-        window.URL.createObjectURL = () => 'blob:';
-
-        await new Promise(resolve => {
-            let firstError = true;
-            setRTLTextPlugin("/plugin.js", (error) => {
-                // Getting this error message shows the bogus URL was succesfully passed to the worker
-                // We'll get the error from all workers, only pay attention to the first one
-                if (firstError) {
-                    expect(error.message).toEqual('RTL Text Plugin failed to import scripts from /plugin.js');
-                    firstError = false;
-                    resolve();
-                }
-            });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-            new Style(createStyleJSON());
-        });
-    });
-});
 
 describe('Style#loadURL', () => {
     test('fires "dataloading"', () => {
@@ -437,18 +406,6 @@ describe('Style#_remove', () => {
         expect(sourceCache.clearTiles).toHaveBeenCalledTimes(1);
     });
 
-    test('deregisters plugin listener', async () => {
-        const style = new Style(new StubMap());
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        style.loadJSON(createStyleJSON());
-        vi.spyOn(style.dispatcher, 'broadcast');
-
-        await waitFor(style, "style.load");
-        style._remove();
-
-        rtlTextPluginEvented.fire(new Event('pluginStateChange'));
-        expect(style.dispatcher.broadcast).not.toHaveBeenCalledWith('syncRTLPluginState');
-    });
 });
 
 test('Style#update', () => {
@@ -1259,28 +1216,6 @@ describe('Style#removeLayer', () => {
         });
     });
 
-    test('releases the removed layer\'s symbol id range', async () => {
-        const style = new Style(new StubMap());
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        style.loadJSON(createStyleJSON({
-            layers: [{
-                id: 'background',
-                type: 'background'
-            }]
-        }));
-
-        await waitFor(style, 'style.load');
-
-        const layer = style._layers.background;
-        style.symbolIdRangeAllocator.allocateRange(layer.runtimeLayerUID, 5);
-
-        style.removeLayer('background');
-
-        // A re-allocation for the same runtimeLayerUID restarts from zero, proving the
-        // allocator's counter for this layer was dropped rather than left stale.
-        expect(style.symbolIdRangeAllocator.allocateRange(layer.runtimeLayerUID, 1)).toEqual(0);
-    });
-
     test('fires an error on non-existence', async () => {
         const style = new Style(new StubMap());
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -1487,7 +1422,6 @@ describe('Style#setPaintProperty', () => {
                         style.setPaintProperty('circle', 'circle-color', {type: 'identity', property: 'foo'});
                     }
 
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     if (begun && e.sourceDataType === 'content') {
                         // setData() worker-side work is complete; simulate an
                         // animation frame a few ms later, so that this test can
@@ -1772,7 +1706,6 @@ describe('Style#setLayerProperty', () => {
                         style.setLayerProperty('circle', 'circle-color', {type: 'identity', property: 'foo'});
                     }
 
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     if (begun && e.sourceDataType === 'content') {
                         // setData() worker-side work is complete; simulate an
                         // animation frame a few ms later, so that this test can
@@ -2354,16 +2287,12 @@ test('Style#hasLayer, Style#has*Layers()', () => {
         expect(style.hasLayer('non_existing_fill_id')).toBeFalsy();
         expect(style.hasLayer('non_existing_line_id')).toBeFalsy();
 
-        expect(style.hasSymbolLayers()).toBeTruthy();
         expect(style.has3DLayers()).toBeFalsy();
-        expect(style.hasCircleLayers()).toBeFalsy();
 
         style.addLayer({id: 'first', source: 'geojson', type: 'fill-extrusion'});
         style.removeLayer('symbol_id');
 
-        expect(style.hasSymbolLayers()).toBeFalsy();
         expect(style.has3DLayers()).toBeTruthy();
-        expect(style.hasCircleLayers()).toBeFalsy();
     });
 });
 
@@ -2858,6 +2787,75 @@ describe('Style#setColorTheme', () => {
     });
 });
 
+describe('Style#_remove while a color theme LUT is loading', () => {
+    // 1×1 PNG: a valid LUT, since its width equals its height squared
+    const lutData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+
+    // Removes the style once the LUT image exists, and collects what throws until the image settles
+    async function removeStyleWhileLutLoads(style: Style, loadLut: () => void): Promise<unknown[]> {
+        const lutImageCreated = new Promise<HTMLImageElement>((resolve) => {
+            vi.stubGlobal('Image', class extends Image {
+                constructor() {
+                    super();
+                    resolve(this);
+                }
+            });
+        });
+        loadLut();
+        const lutImage = await lutImageCreated;
+        style._remove();
+
+        const errors: unknown[] = [];
+        const onError = (e: ErrorEvent) => {
+            errors.push(e.error);
+            e.preventDefault();
+        };
+        const onRejection = (e: PromiseRejectionEvent) => {
+            errors.push(e.reason);
+            e.preventDefault();
+        };
+        window.addEventListener('error', onError);
+        window.addEventListener('unhandledrejection', onRejection);
+        // Listeners run in registration order, so this one runs after the style's onload / onerror
+        await new Promise((resolve) => {
+            lutImage.addEventListener('load', resolve);
+            lutImage.addEventListener('error', resolve);
+        });
+        // A rejection is reported in a later task
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+        window.removeEventListener('error', onError);
+        window.removeEventListener('unhandledrejection', onRejection);
+        return errors;
+    }
+
+    test('loading a style', async () => {
+        const style = new Style(new StubMap());
+        const errors = await removeStyleWhileLutLoads(style, () => {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            style.loadJSON(createStyleJSON({'color-theme': {data: lutData}}));
+        });
+        expect(errors).toEqual([]);
+    });
+
+    test('loading a style with an invalid LUT', async () => {
+        const style = new Style(new StubMap());
+        const errors = await removeStyleWhileLutLoads(style, () => {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            style.loadJSON(createStyleJSON({'color-theme': {data: 'invalid'}}));
+        });
+        expect(errors).toEqual([]);
+    });
+
+    test('Style#setColorTheme', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON());
+        await waitFor(style, 'style.load');
+        const errors = await removeStyleWhileLutLoads(style, () => style.setColorTheme({data: lutData}));
+        expect(errors).toEqual([]);
+    });
+});
+
 test('Style#addImage', async () => {
     const style = new Style(new StubMap());
     // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -3091,8 +3089,8 @@ test('Style#checkAtlasCache does not leak atlas content across style scopes', as
     const publicIcons: StyleImageMap<StringifiedImageVariant> = new Map([[variantId, publicStyle.imageManager.getImage(imageId, 'public')]]);
     const noPatterns: StyleImageMap<StringifiedImageVariant> = new Map();
 
-    const privateVersions = privateStyle.imageManager.getImageVersions('private');
-    const publicVersions = publicStyle.imageManager.getImageVersions('public');
+    const privateVersions = privateStyle.imageManager.imageVersions.get('private');
+    const publicVersions = publicStyle.imageManager.imageVersions.get('public');
 
     const privateDescriptor = new AtlasContentDescriptor(privateIcons, noPatterns, privateVersions, null, 'private');
     const publicDescriptor = new AtlasContentDescriptor(publicIcons, noPatterns, publicVersions, null, 'public');
@@ -3127,7 +3125,7 @@ test('Style#_updateTilesForChangedImages', async () => {
     const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
 
     const tile = new Tile(tileID);
-    sourceCache._tiles[tileID.key] = tile;
+    sourceCache._tiles.set(tileID.key, tile);
     vi.spyOn(tile, 'setDependencies');
 
     expect(tile.hasDependency(['icons'], [imageIdStr])).toEqual(false);
@@ -3345,6 +3343,87 @@ describe('Style#_updatePlacement', () => {
 
         expect(style.globalPlacement).toBeTruthy();
         expect(placeSymbolsSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('reports needing another frame while a global-placement fade is still animating', async () => {
+        const map = new StubMap();
+        // @ts-expect-error - painter is not part of StubMap but required for _updatePlacement
+        map.painter = {scaleFactor: 1};
+        const replacementSource = {updateTime: 0};
+
+        const style = new Style(map);
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [{
+                "id": "symbol",
+                "type": "symbol",
+                "source": "geojson"
+            }]
+        });
+
+        await waitFor(style, 'style.load');
+
+        const tr = map.transform;
+        tr.resize(512, 512);
+
+        const FADE_DURATION = 300;
+        style.update({zoom: tr.zoom, fadeDuration: FADE_DURATION});
+
+        try {
+            // Warm up the legacy pauseablePlacement/placement pair (with no real symbol tiles yet)
+            // well before FADE_DURATION, so its own commit-time bookkeeping (lastPlacementChangeTime)
+            // settles at t=0 instead of overlapping the fade window we're about to test -- otherwise
+            // Placement#hasTransitions would report a transition for unrelated reasons and mask the bug.
+            browser.setNow(0);
+            style._updatePlacement(tr, false, FADE_DURATION, false, replacementSource, 'global');
+
+            // Build a real, non-colliding symbol and wire it onto a real Tile registered under the
+            // "symbol" layer's fqid, exactly as SymbolStyleLayer#placeSymbols looks it up.
+            const projection = getProjection({name: 'mercator'});
+            const collisionBoxArray = new CollisionBoxArray();
+            const bucket = createSymbolBucket('symbol', 'Test', 'abcde', collisionBoxArray, {globalPlacement: true});
+            bucket.populate([{feature: symbolPlacementFeature}], {iconDependencies: {}, glyphDependencies: {}});
+            const bucketData = performSymbolLayout(bucket, symbolPlacementStacks, symbolPlacementGlyphPositions, null, null, null, null, null, projection);
+            postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
+            bucket.bucketInstanceId = SymbolBucket.maxBucketInstanceId++;
+
+            const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
+            const tile = new Tile(tileID, 512, 0, {transform: {projection}});
+            tile.latestFeatureIndex = new FeatureIndex(tileID);
+            tile.collisionBoxArray = collisionBoxArray;
+            tile.buckets = {[style.getLayer('symbol').fqid]: bucket};
+
+            vi.spyOn(style, 'getLayerSourceCache').mockReturnValue({
+                getRenderableIds: () => [0],
+                getTileByID: () => tile,
+                _state: {getState: () => ({})},
+                placementRelations: new TilePlacementRelationsIndex()
+            });
+
+            // t=1000: the symbol has no colliding neighbor, so it places and starts a
+            // FADE_DURATION-long fade-in, referenced to this timestamp.
+            browser.setNow(1000);
+            style._updatePlacement(tr, false, FADE_DURATION, false, replacementSource, 'global');
+            expect(bucket.text.fade.running[0]).toEqual(1);
+
+            // t=1150: the camera has stopped (nothing else changed -- same transform, same
+            // replacementSource, no new symbol buckets), but the fade is only half done.
+            browser.setNow(1150);
+            const stillAnimating = style._updatePlacement(tr, false, FADE_DURATION, false, replacementSource, 'global');
+
+            expect(bucket.text.fade.running[0]).toEqual(1); // fade is genuinely still in flight
+            // Map._update() treats this as "nothing to do" and stops scheduling frames, freezing
+            // u_now (and therefore the shader's fade math) mid-animation.
+            expect(stillAnimating).toBe(true);
+        } finally {
+            browser.restoreNow();
+        }
     });
 
     test('returns true when symbol layer is added after load due to symbolBucketsChanged', async () => {

@@ -59,6 +59,7 @@ import skyboxVert from './skybox.vertex.glsl';
 import preludeTerrainVert from './_prelude_terrain.vertex.glsl';
 import preludeFogVert from './_prelude_fog.vertex.glsl';
 import preludeFogFrag from './_prelude_fog.fragment.glsl';
+import preludeUBOProperties from './_prelude_ubo_properties.glsl';
 import preludeLighting from './_prelude_lighting.glsl';
 import preludeRasterArrayFrag from './_prelude_raster_array.glsl';
 import preludeIndicatorCutoutFrag from './_prelude_indicator_cutout.fragment.glsl';
@@ -102,6 +103,7 @@ export const includeMap: Record<string, string> = {
     '_prelude_fog.fragment.glsl': preludeFogFrag,
     '_prelude_shadow.fragment.glsl': preludeShadowFrag,
     '_prelude_lighting.glsl': preludeLighting,
+    '_prelude_ubo_properties.glsl': preludeUBOProperties,
     '_prelude_raster_array.glsl': preludeRasterArrayFrag,
     '_prelude_indicator_cutout.fragment.glsl': preludeIndicatorCutoutFrag,
     '_prelude_feature_cutout.fragment.glsl': preludeFeatureCutoutFrag,
@@ -122,6 +124,7 @@ const preludeFragExtensions = `
 
 export const preludeShaders = {
     preludeTerrain: compile('', preludeTerrainVert),
+    preludeUBOProperties: compile('', preludeUBOProperties),
     preludeFog: compile(preludeFogFrag, preludeFogVert),
     preludeShadow: compile(preludeShadowFrag, preludeShadowVert),
     preludeRasterArray: compile(preludeRasterArrayFrag, ''),
@@ -221,8 +224,6 @@ export function compile(fragmentSource: string, vertexSource: string): ShaderSou
     assert(!vertexSource.includes('flat out'), 'The usage of "flat" qualifier is disallowed, see: https://bugs.webkit.org/show_bug.cgi?id=268071');
 
     let usedDefines: Set<DynamicDefinesType> = new Set(commonDefines);
-    parseUsedPreprocessorDefines(fragmentSource, usedDefines);
-    parseUsedPreprocessorDefines(vertexSource, usedDefines);
 
     for (const includePath of [...vertexIncludes, ...fragmentIncludes]) {
         // Check for *registration*, not truthiness: a prelude can legitimately be empty. The
@@ -242,7 +243,7 @@ export function compile(fragmentSource: string, vertexSource: string): ShaderSou
         usedDefines = new Set([...usedDefines, ...defineMap[includePath]]);
     }
 
-    fragmentSource = fragmentSource.replace(PRAGMA_REGEX, (_, operation, precision, type: string, name: string) => {
+    fragmentSource = fragmentSource.replace(PRAGMA_REGEX, ((_: string, operation: string, precision: string, type: string, name: string) => {
         fragmentPragmas.add(name);
         if (operation === 'define') {
             const interpolation = isIntegerType(type) ? 'flat ' : '';
@@ -268,13 +269,11 @@ uniform ${precision} ${type} u_${name};
         } else if (operation === 'initialize-attribute') {
             return '';
         }
-    });
+    }) as (substring: string, ...args: string[]) => string);
 
-    vertexSource = vertexSource.replace(PRAGMA_REGEX, (_, operation, precision, type: string, name: string) => {
+    vertexSource = vertexSource.replace(PRAGMA_REGEX, ((_: string, operation: string, precision: string, type: string, name: string) => {
 
-        const materialOffsetNameDefineName = `MATERIAL_ATTRIBUTE_OFFSET_${name}`;
         const attrType = type === 'float' ? 'vec2' : type;
-        const materialAttribExpression = `GET_ATTRIBUTE_${attrType}(a_${name}, materialInfo, ${materialOffsetNameDefineName})`;
         const unpackType = name.includes('color') ? 'color' : attrType;
 
         if (operation === 'define-attribute-vertex-shader-only') {
@@ -289,9 +288,7 @@ in ${precision} ${type} a_${name};
                 return `
 #ifndef HAS_UNIFORM_u_${name}
 uniform lowp float u_${name}_t;
-    #if !defined(${materialOffsetNameDefineName})
-        in ${precision} ${attrType} a_${name};
-    #endif
+in ${precision} ${attrType} a_${name};
 ${interpolation}out ${precision} ${type} ${name};
 #else
 uniform ${precision} ${type} u_${name};
@@ -310,11 +307,7 @@ uniform ${precision} ${type} u_${name};
                 } else {
                     return `
 #if !defined(HAS_UNIFORM_u_${name})
-    #ifdef ${materialOffsetNameDefineName}
-        ${name} = unpack_mix_${unpackType}(${materialAttribExpression}, u_${name}_t);
-    #else
-        ${name} = unpack_mix_${unpackType}(a_${name}, u_${name}_t);
-    #endif
+    ${name} = unpack_mix_${unpackType}(a_${name}, u_${name}_t);
 #else
     ${precision} ${type} ${name} = u_${name};
 #endif
@@ -339,9 +332,7 @@ uniform ${precision} ${type} u_${name};
                 return `
 #ifndef HAS_UNIFORM_u_${name}
 uniform lowp float u_${name}_t;
-    #if !defined(${materialOffsetNameDefineName})
-        in ${precision} ${attrType} a_${name};
-    #endif
+in ${precision} ${attrType} a_${name};
 #else
 uniform ${precision} ${type} u_${name};
 #endif
@@ -378,11 +369,7 @@ uniform ${precision} ${type} u_${name};
                     // vec4 attributes are only used for cross-faded properties, and are not packed
                     return `
 #ifndef HAS_UNIFORM_u_${name}
-    #ifdef ${materialOffsetNameDefineName}
-        ${precision} ${type} ${name} = ${materialAttribExpression};
-    #else
-        ${precision} ${type} ${name} = a_${name};
-    #endif
+    ${precision} ${type} ${name} = a_${name};
 #else
     ${precision} ${type} ${name} = u_${name};
 #endif
@@ -390,11 +377,7 @@ uniform ${precision} ${type} u_${name};
                 } else /* */ {
                     return `
 #ifndef HAS_UNIFORM_u_${name}
-    #ifdef ${materialOffsetNameDefineName}
-        ${precision} ${type} ${name} = unpack_mix_${unpackType}(${materialAttribExpression}, u_${name}_t);
-    #else
-        ${precision} ${type} ${name} = unpack_mix_${unpackType}(a_${name}, u_${name}_t);
-    #endif
+    ${precision} ${type} ${name} = unpack_mix_${unpackType}(a_${name}, u_${name}_t);
 #else
     ${precision} ${type} ${name} = u_${name};
 #endif
@@ -402,7 +385,11 @@ uniform ${precision} ${type} u_${name};
                 }
             }
         }
-    });
+    }) as (substring: string, ...args: string[]) => string);
+
+    // Parsed after the pragmas expand, as they add `#ifdef`s of their own (e.g. `HAS_ATTRIBUTE_a_<name>`).
+    parseUsedPreprocessorDefines(fragmentSource, usedDefines);
+    parseUsedPreprocessorDefines(vertexSource, usedDefines);
 
     return {fragmentSource, vertexSource, usedDefines, vertexIncludes, fragmentIncludes};
 }

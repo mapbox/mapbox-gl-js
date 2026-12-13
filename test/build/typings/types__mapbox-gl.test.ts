@@ -49,16 +49,6 @@ mapboxgl.maxParallelImageRequests = 10;
  */
 mapboxgl.clearStorage(() => {});
 
-/**
- * Get RTL Text Plugin Status
- */
-mapboxgl.getRTLTextPluginStatus() satisfies mapboxgl.PluginStatus;
-
-/**
- * Set RTL Text Plugin
- */
-mapboxgl.setRTLTextPlugin("https://github.com", e => {}, false) satisfies void;
-
 mapboxgl.prewarm() satisfies void;
 
 mapboxgl.clearPrewarmedResources() satisfies void;
@@ -161,6 +151,16 @@ expectType<mapboxgl.MapboxOptions>({
     container: "map",
     cooperativeGestures: true,
 });
+
+map.fire('telemetry', {eventType: 'metrics', attributes: [{name: 'maps/js/my-area/my-metric', value: 'on'}], counters: [{name: 'maps/js/my-area/count', value: 1}]});
+// @ts-expect-error Only metrics events can be sent.
+map.fire('telemetry', {eventType: 'map.load'});
+// @ts-expect-error The event type is required.
+map.fire('telemetry', {attributes: [{name: 'maps/js/my-area/my-metric'}]});
+// @ts-expect-error Metric names must look like maps/js/<area>/<metric>.
+map.fire('telemetry', {eventType: 'metrics', attributes: [{name: 'draw/mode'}]});
+// @ts-expect-error Counter values must be numbers.
+map.fire('telemetry', {eventType: 'metrics', counters: [{name: 'maps/js/draw/features', value: 'many'}]});
 
 /**
  * Create and style marker clusters
@@ -454,6 +454,8 @@ if (rasterSource) {
     rasterSource.reload() satisfies void;
     rasterSource.setTiles(["a", "b"]) satisfies mapboxgl.RasterTileSource;
     rasterSource.setUrl("https://github.com") satisfies mapboxgl.RasterTileSource;
+    rasterSource.setMinzoom(2) satisfies mapboxgl.RasterTileSource;
+    rasterSource.setMaxzoom(12) satisfies mapboxgl.RasterTileSource;
 }
 
 /**
@@ -464,6 +466,8 @@ if (vectorSource) {
     vectorSource.reload() satisfies void;
     vectorSource.setTiles(["a", "b"]) satisfies mapboxgl.VectorTileSource;
     vectorSource.setUrl("https://github.com") satisfies mapboxgl.VectorTileSource;
+    vectorSource.setMinzoom(2) satisfies mapboxgl.VectorTileSource;
+    vectorSource.setMaxzoom(12) satisfies mapboxgl.VectorTileSource;
 }
 
 /**

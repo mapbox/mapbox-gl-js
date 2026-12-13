@@ -1,0 +1,271 @@
+{
+  "description": "Two clip layers with different targets: the western clip lists the red layer and the eastern clip lists the blue one, so only the eastern red extrusion and the western blue extrusion remain.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {
+          "platform-tag-contains": "native",
+          "reason": "not implemented in gl-native yet - MAPSNAT-4548"
+        }
+      ],
+      "width": 64,
+      "height": 64
+    }
+  },
+  "zoom": 3,
+  "center": [
+    0,
+    0
+  ],
+  "sources": {
+    "red": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.5,
+                    0.5
+                  ],
+                  [
+                    -0.5,
+                    0.5
+                  ],
+                  [
+                    -0.5,
+                    2.5
+                  ],
+                  [
+                    -2.5,
+                    2.5
+                  ],
+                  [
+                    -2.5,
+                    0.5
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.5,
+                    0.5
+                  ],
+                  [
+                    2.5,
+                    0.5
+                  ],
+                  [
+                    2.5,
+                    2.5
+                  ],
+                  [
+                    0.5,
+                    2.5
+                  ],
+                  [
+                    0.5,
+                    0.5
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "blue": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.5,
+                    -2.5
+                  ],
+                  [
+                    -0.5,
+                    -2.5
+                  ],
+                  [
+                    -0.5,
+                    -0.5
+                  ],
+                  [
+                    -2.5,
+                    -0.5
+                  ],
+                  [
+                    -2.5,
+                    -2.5
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.5,
+                    -2.5
+                  ],
+                  [
+                    2.5,
+                    -2.5
+                  ],
+                  [
+                    2.5,
+                    -0.5
+                  ],
+                  [
+                    0.5,
+                    -0.5
+                  ],
+                  [
+                    0.5,
+                    -2.5
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "west": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -10,
+              -10
+            ],
+            [
+              0,
+              -10
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -10,
+              10
+            ],
+            [
+              -10,
+              -10
+            ]
+          ]
+        ]
+      }
+    },
+    "east": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0,
+              -10
+            ],
+            [
+              10,
+              -10
+            ],
+            [
+              10,
+              10
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              0,
+              -10
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "red",
+      "type": "fill-extrusion",
+      "source": "red",
+      "paint": {
+        "fill-extrusion-color": "red",
+        "fill-extrusion-height": 10
+      }
+    },
+    {
+      "id": "blue",
+      "type": "fill-extrusion",
+      "source": "blue",
+      "paint": {
+        "fill-extrusion-color": "blue",
+        "fill-extrusion-height": 10
+      }
+    },
+    {
+      "id": "clip-west",
+      "type": "clip",
+      "source": "west",
+      "layout": {
+        "clip-layer-layers": [
+          "red"
+        ]
+      }
+    },
+    {
+      "id": "clip-east",
+      "type": "clip",
+      "source": "east",
+      "layout": {
+        "clip-layer-layers": [
+          "blue"
+        ]
+      }
+    }
+  ]
+}

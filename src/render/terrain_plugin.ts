@@ -18,6 +18,7 @@ export type ITerrainRenderer =
         | 'update' | 'updateTileBinding'
         | 'renderBatch' | 'postRender' | 'prepareDrawTile'
         | 'setupElevationDraw' | 'stencilModeForRTTOverlap' | 'clipOrMaskOverlapStencilType'
+        | 'getCurrentProxiedCoords' | 'getCurrentProxyMatrix'
         | '_clearRenderCacheForTile' | 'resetTileLookupCache' | 'getScaledDemTileSize'
         | 'attenuationRange' | 'getDemUpscale'
         | 'destroy'

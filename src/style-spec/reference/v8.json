@@ -196,7 +196,7 @@
     },
     "projection": {
       "type": "projection",
-      "doc": "The projection the map should be rendered in. Supported projections are Mercator, Globe, Albers, Equal Earth, Equirectangular (WGS84), Lambert conformal conic, Natural Earth, and Winkel Tripel. Terrain, sky and fog are supported by only Mercator and globe. CustomLayerInterface is not supported outside of Mercator.",
+      "doc": "The projection the map should be rendered in. Supported projections are Mercator, Globe, Albers, Equal Earth, Equirectangular (WGS84), Lambert conformal conic, Natural Earth, and Winkel Tripel. Terrain, sky and fog are supported by only Mercator and globe. CustomLayerInterface is supported by only Mercator and globe.",
       "example": {
         "name": "albers",
         "center": [-154, 50],
@@ -275,6 +275,20 @@
       "type": "array",
       "value": "selector",
       "doc": "A collection of categorized selectors."
+    }
+  },
+  "clipLayerTarget": {
+    "experimental": true,
+    "featuresetId": {
+      "experimental": true,
+      "type": "string",
+      "required": true,
+      "doc": "The id of a featureset."
+    },
+    "importId": {
+      "experimental": true,
+      "type": "string",
+      "doc": "The id of the import that defines the featureset. When omitted, the featureset is looked up in the same style as the clip layer."
     }
   },
   "selector": {
@@ -1493,6 +1507,28 @@
       "value": "string",
       "doc": "An array of one or more tile source URLs, as in the TileJSON spec. Requires `batched-model` source type."
     },
+    "bounds": {
+      "type": "array",
+      "value": "number",
+      "length": 4,
+      "default": [
+        -180,
+        -85.051129,
+        180,
+        85.051129
+      ],
+      "doc": "An array containing the longitude and latitude of the southwest and northeast corners of the source's bounding box in the following order: `[sw.lng, sw.lat, ne.lng, ne.lat]`. When this property is included in a source, no tiles outside of the given bounds are requested by Mapbox GL. Requires `batched-model` source type."
+    },
+    "extra_bounds": {
+      "type": "array",
+      "value": {
+        "type": "array",
+        "value": "number",
+        "length": 4,
+        "doc": "An array containing the longitude and latitude of the southwest and northeast corners of the source's bounding box in the following order: `[sw.lng, sw.lat, ne.lng, ne.lat]`."
+      },
+      "doc": "An array of additional discrete geographic regions where tiles are available. When used alongside the `bounds` property, these regions act as an additional filter - Mapbox GL will only request tiles that are both within the `bounds` and any of the regions defined in `extra_bounds`. When used independently (without `bounds`), Mapbox GL will request tiles that fall within any of the regions in `extra_bounds`. This allows for more fine-grained control over tile requests, particularly when dealing with sparse data coverage. Requires `batched-model` source type."
+    },
     "models": {
       "type": "modelSourceModels",
       "doc": "Defines properties of 3D models in collection. Requires `model` source type."
@@ -1656,7 +1692,7 @@
           "experimental": true
         },
         "clip": {
-          "doc": "Layer that removes 3D content from map.",
+          "doc": "Layer that removes 3D content from map. By default, a clip layer removes landmarks and buildings (`building` layers and fill-extrusions used for buildings) below it, plus the layer types in `clip-layer-types`.",
           "sdk-support": {
             "basic functionality": {
               "js": "3.5.0",
@@ -1912,6 +1948,24 @@
         },
         "symbol": {
           "doc": "If present the clip layer would remove all symbol layers below it."
+        },
+        "raster": {
+          "doc": "If present the clip layer would clip all raster layers below it, per pixel.",
+          "experimental": true,
+          "sdk-support": {
+            "basic functionality": {
+              "js": "3.x.0"
+            }
+          }
+        },
+        "custom": {
+          "doc": "If present the clip layer would clip all custom layers below it, per pixel.",
+          "experimental": true,
+          "sdk-support": {
+            "basic functionality": {
+              "js": "3.x.0"
+            }
+          }
         }
       },
       "default": [],
@@ -1932,7 +1986,7 @@
       "type": "array",
       "value": "string",
       "default": [],
-      "doc": "Removes content from layers with the specified scope. By default all layers are affected. For example specifying `basemap` will only remove content from the Mapbox Standard style layers which have the same scope",
+      "doc": "Removes content from layers with the specified scope. By default, layers in all scopes are affected. Only applies to the layer types in `clip-layer-types`: landmarks and buildings are removed regardless of scope. For example specifying `basemap` will only remove content from the Mapbox Standard style layers which have the same scope",
       "sdk-support": {
         "basic functionality": {
           "js": "3.6.0",
@@ -1940,6 +1994,78 @@
           "ios": "11.7.0"
         }
       },
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "clip-layer-layers": {
+      "type": "array",
+      "value": "clipLayerTarget",
+      "default": [],
+      "doc": "Layers and featuresets this clip layer affects, regardless of their position in the layer order or their type. A string entry is the id of a layer in the same style as the clip layer. An object entry references a featureset by `featuresetId`, optionally in the import named by `importId`. Layers of imported styles can only be targeted through their featuresets. When empty (default), the clip layer affects the layers of `clip-layer-types` below it, within `clip-layer-scope`. Fill-extrusion layers that aren't used for buildings are only affected when listed here.",
+      "example": ["my-raster", {"featuresetId": "buildings", "importId": "basemap"}],
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "property-type": "data-constant"
+    },
+    "clip-layer-geometry": {
+      "type": "clipLayerTarget",
+      "doc": "Polygons of other layers to clip with, instead of the clip layer's own `source`: the id of a `fill` layer in the same style as the clip layer, or a featureset referenced by `featuresetId`, optionally in the import named by `importId`, whose `fill` layers are used. A clip layer with `clip-layer-geometry` doesn't set `source`. Where the polygons aren't available, because the import or featureset is missing or still loading, `clip-layer-fallback` applies.",
+      "example": {"featuresetId": "water", "importId": "basemap"},
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "property-type": "data-constant"
+    },
+    "clip-layer-mode": {
+      "type": "enum",
+      "values": {
+        "exclude": {
+          "doc": "Content inside the clip layer's polygons is removed."
+        },
+        "intersect": {
+          "doc": "Content outside the clip layer's polygons is removed."
+        }
+      },
+      "default": "exclude",
+      "doc": "Which content the clip layer removes. Symbols and models are tested at their anchor. Fill-extrusions and buildings are removed when they touch a polygon with `exclude`, and when their center is outside every polygon with `intersect`.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "clip-layer-fallback": {
+      "type": "enum",
+      "values": {
+        "hide": {
+          "doc": "Affected content is hidden where the clip layer's data isn't available."
+        },
+        "show": {
+          "doc": "Affected content is shown where the clip layer's data isn't available, and clipped once the data loads."
+        }
+      },
+      "default": "hide",
+      "doc": "What happens to affected content where the clip layer's data isn't available, because its source is still loading or failed to load. Areas where the source has no data, such as outside its bounds or below its minimum zoom, are not affected. When unset, clip layers that set neither `clip-layer-layers` nor `clip-layer-mode` use `show`.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
       "expression": {
         "interpolated": false
       },
@@ -2464,7 +2590,6 @@
       "minimum": 0,
       "units": "meters",
       "doc": "The height of the procedural buildings.",
-      "transition": true,
       "private": true,
       "sdk-support": {
         "basic functionality": {
@@ -2489,7 +2614,6 @@
       "minimum": 0,
       "units": "meters",
       "doc": "The height with which to extrude the base of this layer. Must be less than or equal to `building-height`.",
-      "transition": true,
       "requires": [
         "building-height"
       ],
@@ -2522,7 +2646,6 @@
       "requires": [
         "lights"
       ],
-      "transition": true,
       "expression": {
         "interpolated": true,
         "parameters": [
@@ -2553,7 +2676,6 @@
       "requires": [
         "lights"
       ],
-      "transition": true,
       "expression": {
         "interpolated": true,
         "parameters": [
@@ -2580,7 +2702,6 @@
       "private": true,
       "default": false,
       "doc": "Flips the orientation of the roofs for the buildings. This only affects simple geometries. Namely buildings whose footprints form a quadrilateral. By default (false), the roof ridge takes the direction of the longer edge of the quadrilateral.",
-      "transition": true,
       "requires": [
         "building-roof-shape"
       ],
@@ -2924,7 +3045,6 @@
       "requires": [
         "line-z-offset"
       ],
-      "transition": true,
       "property-type": "data-driven"
     }
   },
@@ -3037,13 +3157,13 @@
       "type": "enum",
       "values": {
         "auto": {
-          "doc": "Sorts symbols by `symbol-sort-key` if set. Otherwise, sorts symbols by their y-position relative to the viewport if `icon-allow-overlap` or `text-allow-overlap` is set to `true` or `icon-ignore-placement` or `text-ignore-placement` is `false`."
+          "doc": "Behaves as `source`, if `symbol-sort-key` is set. Otherwise behaves as `viewport-y`. I.e.: Sorts symbols by `symbol-sort-key` if `symbol-sort-key` is set. Otherwise, sorts symbols by their y-position relative to the viewport if any of the following is set to `true`: `icon-allow-overlap`, `text-allow-overlap`, `icon-ignore-placement`, `text-ignore-placement`. Or else, no sorting is applied; symbols are rendered in the same order as the source data."
         },
         "viewport-y": {
-          "doc": "Sorts symbols by their y-position relative to the viewport if any of the following is set to `true`: `icon-allow-overlap`, `text-allow-overlap`, `icon-ignore-placement`, `text-ignore-placement`."
+          "doc": "Sorts symbols by their y-position relative to the viewport if any of the following is set to `true`: `icon-allow-overlap`, `text-allow-overlap`, `icon-ignore-placement`, `text-ignore-placement`. Otherwise, no sorting is applied; symbols are rendered in the same order as the source data."
         },
         "source": {
-          "doc": "Sorts symbols by `symbol-sort-key` if set. Otherwise, no sorting is applied; symbols are rendered in the same order as the source data."
+          "doc": "Sorts symbols by `symbol-sort-key` if `symbol-sort-key` is set. Otherwise, no sorting is applied; symbols are rendered in the same order as the source data."
         }
       },
       "default": "auto",
@@ -6919,7 +7039,9 @@
       ],
       "sdk-support": {
         "basic functionality": {
-          "js": "2.6.0"
+          "js": "2.6.0",
+          "android": "11.37.0",
+          "ios": "11.37.0"
         }
       }
     },
@@ -6946,7 +7068,9 @@
       ],
       "sdk-support": {
         "basic functionality": {
-          "js": "2.6.0"
+          "js": "2.6.0",
+          "android": "11.37.0",
+          "ios": "11.37.0"
         }
       }
     }
@@ -7349,7 +7473,7 @@
       "default": 1,
       "minimum": 0,
       "maximum": 1,
-      "doc": "The opacity of the entire fill extrusion layer. This is rendered on a per-layer, not per-feature, basis, and data-driven styling is not available.",
+      "doc": "The opacity of the entire fill extrusion layer. This is rendered on a per-layer, not per-feature, basis, and data-driven styling is not available. When consecutive `fill-extrusion` and `building` layers are semi-transparent, they are rendered together: they occlude each other and are only transparent against other layers. If another layer type is placed between them, each layer is blended separately and later layers are visible through earlier ones.",
       "transition": true,
       "sdk-support": {
         "basic functionality": {
@@ -8077,7 +8201,7 @@
       "default": 1,
       "minimum": 0,
       "maximum": 1,
-      "doc": "The opacity of the entire procedural buildings layer. This is rendered on a per-layer, not per-feature, basis, and data-driven styling is not available.",
+      "doc": "The opacity of the entire procedural buildings layer. This is rendered on a per-layer, not per-feature, basis, and data-driven styling is not available. When consecutive `fill-extrusion` and `building` layers are semi-transparent, they are rendered together: they occlude each other and are only transparent against other layers. If another layer type is placed between them, each layer is blended separately and later layers are visible through earlier ones.",
       "transition": true,
       "private": true,
       "sdk-support": {
@@ -10774,6 +10898,64 @@
       },
       "expression": {
         "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "raster-mask": {
+      "type": "string",
+      "required": false,
+      "experimental": true,
+      "private": true,
+      "doc": "The id of a `fill` layer in the same style whose polygons should clip this layer. Only the geometry is used: set `fill-opacity` to 0 to keep the layer invisible, but don't hide it with `visibility`, `minzoom` or `maxzoom`. To use a featureset from another import, see `raster-mask-import`. Elevated `fill` layers and `raster-elevation` are not supported. This layer is only drawn where the mask's data has loaded, and not at all if the mask can't be used.",
+      "example": "water",
+      "transition": false,
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.34.0"
+        }
+      },
+      "property-type": "data-constant"
+    },
+    "raster-mask-import": {
+      "type": "string",
+      "required": false,
+      "experimental": true,
+      "private": true,
+      "doc": "The id of an import of this style. When set, `raster-mask` is the id of a featureset of that import instead of a layer id, and the mask is made of the `fill` layers the featureset selects. If the featureset can't be found, or selects no `fill` layers, this layer is not drawn.",
+      "example": "basemap",
+      "transition": false,
+      "requires": [
+        "raster-mask"
+      ],
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.34.0"
+        }
+      },
+      "property-type": "data-constant"
+    },
+    "raster-mask-mode": {
+      "type": "enum",
+      "doc": "Whether this layer is drawn inside or outside the mask.",
+      "values": {
+        "clip-path-intersect": {
+          "doc": "Draw only where the mask layer's geometry covers the map."
+        },
+        "clip-path-exclude": {
+          "doc": "Draw only where the mask layer's geometry does not cover the map."
+        }
+      },
+      "default": "clip-path-intersect",
+      "experimental": true,
+      "private": true,
+      "transition": false,
+      "requires": [
+        "raster-mask"
+      ],
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.34.0"
+        }
       },
       "property-type": "data-constant"
     }

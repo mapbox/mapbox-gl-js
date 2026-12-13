@@ -1,0 +1,218 @@
+{
+  "description": "A clip layer listing a landmark layer in clip-layer-layers removes its landmarks regardless of layer order: the eraser is below the landmark layer and covers the east half of the view, so the eastern landmark is removed and the western one remains.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {
+          "platform-tag-contains": "native",
+          "reason": "not implemented in gl-native yet - MAPSNAT-4548"
+        }
+      ],
+      "width": 256,
+      "height": 256,
+      "operations": [
+        [
+          "wait"
+        ]
+      ],
+      "image-threshold": [
+        {
+          "platform-tag-contains": "",
+          "threshold": 0.0016
+        }
+      ]
+    }
+  },
+  "lights": [
+    {
+      "type": "ambient",
+      "id": "environment"
+    },
+    {
+      "type": "directional",
+      "id": "sun_light",
+      "properties": {
+        "cast-shadows": true,
+        "intensity": 0.8599999904632569,
+        "direction": [
+          311.9219970703125,
+          82.37799835205078
+        ]
+      }
+    }
+  ],
+  "sources": {
+    "composite": {
+      "type": "vector",
+      "maxzoom": 16,
+      "tiles": [
+        "local://tiles/{z}-{x}-{y}.vector.pbf"
+      ]
+    },
+    "file-system-tiles": {
+      "type": "batched-model",
+      "maxzoom": 14,
+      "tiles": [
+        "local://models/landmark/mbx/{x}-{y}-{z}.glb"
+      ]
+    },
+    "eraser": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              11.574606,
+              48.0
+            ],
+            [
+              11.7,
+              48.0
+            ],
+            [
+              11.7,
+              48.3
+            ],
+            [
+              11.574606,
+              48.3
+            ],
+            [
+              11.574606,
+              48.0
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "zoom": 15.1,
+  "center": [
+    11.574606,
+    48.138809
+  ],
+  "layers": [
+    {
+      "type": "background",
+      "paint": {
+        "background-color": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          11.0,
+          [
+            "rgba",
+            239.00001525878906,
+            233.00001525878906,
+            225.00001525878906,
+            1.0
+          ],
+          13.0,
+          [
+            "rgba",
+            230.00001525878906,
+            228.00001525878906,
+            224.00001525878906,
+            1.0
+          ]
+        ]
+      },
+      "id": "land"
+    },
+    {
+      "id": "eraser",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-layers": [
+          "landmarks"
+        ]
+      }
+    },
+    {
+      "minzoom": 14.0,
+      "type": "model",
+      "source": "file-system-tiles",
+      "paint": {
+        "model-color-mix-intensity": [
+          "match",
+          [
+            "get",
+            "part"
+          ],
+          "logo",
+          0.0,
+          "roof",
+          0.0,
+          1.0
+        ],
+        "model-emissive-strength": [
+          "match",
+          [
+            "get",
+            "part"
+          ],
+          "door",
+          1.7,
+          "logo",
+          0.0,
+          "window",
+          0.456,
+          0.0
+        ],
+        "model-scale": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "model-color": [
+          "match",
+          [
+            "get",
+            "part"
+          ],
+          "door",
+          [
+            "rgba",
+            128.0,
+            255.0,
+            255.0,
+            1.0
+          ],
+          "roof",
+          [
+            "rgba",
+            178.5,
+            178.5,
+            178.5,
+            1.0
+          ],
+          "window",
+          [
+            "rgba",
+            255.0,
+            255.0,
+            0.0,
+            1.0
+          ],
+          [
+            "rgba",
+            255.0,
+            255.0,
+            255.0,
+            1.0
+          ]
+        ],
+        "model-opacity": 1.0
+      },
+      "id": "landmarks"
+    }
+  ]
+}

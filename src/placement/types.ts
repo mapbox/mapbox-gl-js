@@ -1,58 +1,18 @@
-// Origin of a symbol's identity: whether it was reused from a source feature ID or
-// generated because the feature had no stable ID of its own.
-export const SymbolIdOrigin = {
-    REUSED_FROM_SOURCE_FEATURE: 0,
-    GENERATED: 1,
-} as const;
-
-export type SymbolIdOriginValue = typeof SymbolIdOrigin[keyof typeof SymbolIdOrigin];
+import type {TextAnchor} from '../symbol/symbol_layout_shared';
 
 /**
- * Unique ID of a symbol within an origin (see SymbolIdOrigin).
+ * Identity of a specific variant of a symbol: distinguishes alternatives of the same symbol,
+ * either different text-variable-anchor values or upcoming alternatives.
+ * https://docs.google.com/document/d/1FlJVwpQ8K7kq4qRTlZPktEawGgIiX3iV6cGshO8gsqo/edit?tab=t.50jxdmq297xl#heading=h.v0ilikc309b9
  *
- * Used to determine if a different variant of a symbol or the same symbol from a different
- * tile (including tiles from different zoom levels) was placed.
- *
- * Generated as follows:
- * - Feature has an ID and a source layer doesn't have repeated IDs for different features
- *   - Feature has a multipoint geometry
- *       We generate a unique ID for each point.
- *   - Symbols are repeated along/within a feature geometry
- *     - Features have additional metrics
- *         We generate a unique ID for each repetition.
- *     - Otherwise
- *         IDs are generated only if symbols have alternatives, as such symbols are never placed
- *         behind tile borders. Symbols are not stable across zoom levels.
- *   - Feature ID is a number
- *       We use it directly.
- *   - Otherwise
- *       We generate a unique ID.
- * - Otherwise
- *   - Symbol positions are fixed, i.e. a feature has a point or multipoint geometry,
- *     or anchor position is calculated stably from a feature geometry, like for symbols
- *     placed at line middle points
- *       We generate a unique ID.
- *       We will try to find matching features in parent/child tiles based on geometry and other
- *       parameters, but we can't guarantee the result. If we fail, symbols will not preserve visibility
- *       when switching between tiles from different zoom levels, and they may be displayed twice
- *       if both parent and child tiles are displayed at the same time.
- *   - Otherwise
- *       IDs are generated only if symbols have alternatives, as such symbols are never placed
- *       behind tile borders.
- *       Symbols do not preserve visibility when switching between tiles from different zoom levels,
- *       and they may be displayed twice if both parent and child tiles are displayed at the same time.
- */
-export type SymbolId = {
-    styleLayerId: number;
-    symbolIdOrigin: SymbolIdOriginValue;
-    symbolId: number;
-};
-
-/**
- * Identity of a specific variant (alternative, or optional icon/text part) of a symbol.
+ * Parts of a symbol are not variants: mandatory parts are the parts of one variant
+ * (GlobalPlacement#addSymbolVariantPart), while an optional text/icon part (for layers with
+ * *-optional: true) is a separate symbol tied to the mandatory one by PlacementRules.onlyIfPlaced.
  */
 export type SymbolVariantId = {
-    symbolId: SymbolId;
+    // Unique among the symbols fed to placement, generated from the symbol's bucket instance and
+    // its index in the bucket
+    symbolId: number;
     variantIdx: number;
 };
 
@@ -77,3 +37,31 @@ export const SymbolVariantVisibility = {
 } as const;
 
 export type SymbolVariantVisibilityValue = typeof SymbolVariantVisibility[keyof typeof SymbolVariantVisibility];
+
+// The anchor bits of a symbol variant's key for each text anchor it can be laid out with
+const SYMBOL_VARIANT_ANCHORS: Record<TextAnchor, number> = {
+    'center': 0,
+    'left': 1,
+    'right': 2,
+    'top': 3,
+    'bottom': 4,
+    'top-left': 5,
+    'top-right': 6,
+    'bottom-left': 7,
+    'bottom-right': 8,
+};
+
+export const SymbolVariantOrientation = {
+    HORIZONTAL: 0,
+    VERTICAL: 1,
+} as const;
+
+export type SymbolVariantOrientationValue = typeof SymbolVariantOrientation[keyof typeof SymbolVariantOrientation];
+
+// Key of a symbol variant, see SymbolBucket#symbolVariantKeys: its text anchor in the low 4 bits and its
+// orientation in bit 4. Unique within a symbol, it identifies the same variant of the symbol in the
+// buckets it's laid out in, which may lay out different variants of it, when placement state is
+// transferred between them (see SymbolBucket#takePlacementStateFrom).
+export function symbolVariantKey(anchor: TextAnchor, orientation: SymbolVariantOrientationValue): number {
+    return SYMBOL_VARIANT_ANCHORS[anchor] | (orientation << 4);
+}

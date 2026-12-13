@@ -11,13 +11,9 @@
             600
         ]
       ],
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-608"],
       "skip-test": [
-        {"platform-tag-contains": "web", "reason": "Flaky, https://mapbox.atlassian.net/browse/GLJS-608"},
-        {"platform-tag-contains": "web-linux-chrome", "reason": "Timing out https://mapbox.atlassian.net/browse/GLJS-398"},
-        {"platform-tag-contains": "native-ios", "reason": "Needs to be investigated"}
-      ],
-      "ignore-metrics": [
-        {"platform-tag-contains": "native", "reason": "Flaky, under development"}
+        {"platform-tag-contains": "web", "reason": "flaky: on all web platforms, some CI runs fail with a large diff (checked oct-2026) - GLJS-608"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0003}

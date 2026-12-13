@@ -1,5 +1,6 @@
 import {
     BuildingPositionArray,
+    BuildingBloomPositionArray,
     BuildingNormalArray,
     BuildingCentroidArray,
     BuildingColorArray,
@@ -18,6 +19,7 @@ import {clamp, warnOnce, isWorker} from '../../../src/util/util';
 import EvaluationParameters from '../../../src/style/evaluation_parameters';
 import {
     buildingPositionAttributes,
+    buildingBloomPositionAttributes,
     buildingNormalAttributes,
     buildingCentroidAttributes,
     buildingColorAttributes,
@@ -92,8 +94,15 @@ import type {ProjectionSpecification} from '../../../src/style-spec/types';
 import type {BucketWithGroundEffect} from '../../../src/render/draw_fill_extrusion';
 import type {AreaLight} from '../model';
 import type {NonPremultipliedRenderColor} from '../../../src/style-spec/util/color';
+import type {ActiveClip, LayerClipping, TileClipping} from '../../source/clip_index';
 
 const MAX_INT_16 = 32767.0;
+const MIN_INT_16 = -32768.0;
+const MAX_INT_8 = 127.0;
+
+// Scratch used to reinterpret a float's bit pattern as an int32.
+const floatBitsScratch = new Float32Array(1);
+const floatBitsScratchInt = new Int32Array(floatBitsScratch.buffer);
 
 // Refer to https://github.com/mapbox/geodata-exports/blob/e863d358e04ade6301db95c6f96d1340560f7b93/pipelines/export_map_data/dags/mts_recipes/procedural_buildings_v1/procedural_buildings.json#L62
 const BUILDING_TILE_PADDING = 163; // ~= 2.0% * 8192 according to the buffer_size used to generate the tile set.
@@ -158,7 +167,7 @@ interface BuildingFootprint {
     promoteId: string | number;
     feature: EvaluationFeature,
     parts: BuildingFeaturePart[],
-    buildingBloom: BuildingFeaturePart
+    buildingBloom: BuildingFeaturePart | null
 }
 
 type BuildingFeatureOnBorder = {
@@ -167,12 +176,12 @@ type BuildingFeatureOnBorder = {
 };
 
 let buildingGenLoading: Promise<void> | null = null;
-let buildingGenError: Error = null;
+let buildingGenError: unknown = null;
 let buildingGen: BuildingGen | null = null;
 
 export function waitForBuildingGen(): Promise<void> {
-    if (!isWorker(self)) return null; // only load building WASM on the worker thread
-    if (buildingGen != null || buildingGenError != null) return null;
+    if (!isWorker(self)) return Promise.resolve(); // only load building WASM on the worker thread
+    if (buildingGen != null || buildingGenError != null) return Promise.resolve();
     if (buildingGenLoading != null) return buildingGenLoading;
     const m = PerformanceUtils.now();
     const wasmData = fetch(getBuildingGenUrl());
@@ -183,14 +192,13 @@ export function waitForBuildingGen(): Promise<void> {
     }).catch((error) => {
         warnOnce('Could not load building-gen');
         buildingGenLoading = null;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         buildingGenError = error;
     });
     return buildingGenLoading;
 }
 
 class BuildingBloomGeometry {
-    layoutVertexArray = new BuildingPositionArray();
+    layoutVertexArray = new BuildingBloomPositionArray();
     layoutVertexBuffer!: VertexBuffer;
 
     layoutAttenuationArray = new BuildingBloomAttenuationArray();
@@ -219,13 +227,13 @@ export class BuildingGeometry {
     layoutColorArray: BuildingColorArray;
     layoutColorBuffer!: VertexBuffer;
 
-    layoutFacadePaintArray: BuildingFacadePaintArray = null;
+    layoutFacadePaintArray: BuildingFacadePaintArray = (null)!;
     layoutFacadePaintBuffer!: VertexBuffer;
 
-    layoutFacadeDataArray: BuildingFacadeDataArray = null;
+    layoutFacadeDataArray: BuildingFacadeDataArray = (null)!;
     layoutFacadeDataBuffer!: VertexBuffer;
 
-    layoutFacadeVerticalRangeArray: BuildingFacadeVerticalRangeArray = null;
+    layoutFacadeVerticalRangeArray: BuildingFacadeVerticalRangeArray = (null)!;
     layoutFacadeVerticalRangeBuffer!: VertexBuffer;
 
     layoutFloodLightDataArray: BuildingFloodLightWallRadiusArray;
@@ -323,6 +331,9 @@ export class BuildingBucket implements BucketWithGroundEffect {
     groundEffect: GroundEffect;
     replacementUpdateTime: number = 0;
     activeReplacements: Region[] = [];
+    activeTileClipping: TileClipping | null = null;
+    activeClips: ReadonlyArray<ActiveClip> | null = null;
+    clipVersion: number = 0;
 
     footprints: Array<BuildingFootprint> = [];
     footprintsVertices: StructArrayLayout2f8 = new StructArrayLayout2f8();
@@ -357,8 +368,8 @@ export class BuildingBucket implements BucketWithGroundEffect {
         this.layerIds = this.layers.map(layer => layer.fqid);
         this.index = options.index;
         this.hasPattern = false;
-        this.worldview = options.worldview;
-        this.lut = options.lut;
+        this.worldview = options.worldview!;
+        this.lut = options.lut!;
 
         this.programConfigurations = new ProgramConfigurationSet(options.layers, {zoom: options.zoom, lut: options.lut});
         this.stateDependentLayerIds = this.layers.filter((l) => l.isStateDependent()).map((l) => l.id);
@@ -372,7 +383,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
     updateFootprints(_id: UnwrappedTileID, _footprints: Array<TileFootprint>) {
         const emptyGrid: TriangleGridIndex = new TriangleGridIndex([], [], 1);
         const footprintForBucket: Footprint = {
-            vertices: [],
+            vertices: new Float64Array(0),
             indices: new Uint32Array(0),
             grid: emptyGrid,
             min: this.footprintsMin,
@@ -419,6 +430,10 @@ export class BuildingBucket implements BucketWithGroundEffect {
         buildingGen.setStructuralOptions(true);
         buildingGen.setFacadeClassifierOptions(3.0);
 
+        const featureFilter = this.layers[0]!._featureFilter;
+        const needGeometry = featureFilter.needGeometry;
+        const filterParameters = new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors});
+
         // First, we process facade data. For building parts, facades are linked to the
         // parent building, so we also create a map linking feature id to source id to
         // query later.
@@ -428,16 +443,12 @@ export class BuildingBucket implements BucketWithGroundEffect {
         for (const {feature} of features) {
             const isFacade = vectorTileFeatureTypes[feature.type] === 'LineString';
             if (!isFacade) {
-                featureSourceIdMap.set(feature.id, feature.properties.source_id);
+                featureSourceIdMap.set(feature.id!, feature.properties.source_id!);
                 continue;
             }
 
-            const needGeometry = this.layers[0]._featureFilter.needGeometry;
-            if (needGeometry && !this.layers[0]._featureFilter.filter(new EvaluationParameters(this.zoom), feature, canonical))
-                continue;
-
             const evaluationFeature = toEvaluationFeature(feature, needGeometry);
-            if (!needGeometry && !this.layers[0]._featureFilter.filter(new EvaluationParameters(this.zoom), evaluationFeature, canonical))
+            if (!featureFilter.filter(filterParameters, evaluationFeature, canonical))
                 continue;
 
             const geometry = loadRenderGeometry(feature, evaluationFeature, needGeometry, canonical, tileTransform);
@@ -458,7 +469,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                 sourceId: 0
             };
 
-            const sourceId = feature.properties.source_id;
+            const sourceId = feature.properties.source_id!;
             let facades = facadeDataForFeature.get(sourceId);
             if (!facades) {
                 facades = [];
@@ -504,10 +515,6 @@ export class BuildingBucket implements BucketWithGroundEffect {
                 continue;
             }
 
-            const needGeometry = this.layers[0]._featureFilter.needGeometry;
-            if (needGeometry && !this.layers[0]._featureFilter.filter(new EvaluationParameters(this.zoom), feature, canonical))
-                continue;
-
             let buildingId: number | null = null;
             if (feature.properties && Object.hasOwn(feature.properties, 'building_id')) {
                 buildingId = Number(feature.properties['building_id']);
@@ -517,7 +524,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
             }
 
             const evaluationFeature = toEvaluationFeature(feature, needGeometry);
-            if (!needGeometry && !this.layers[0]._featureFilter.filter(new EvaluationParameters(this.zoom), evaluationFeature, canonical))
+            if (!featureFilter.filter(filterParameters, evaluationFeature, canonical))
                 continue;
 
             const geometry = loadRenderGeometry(feature, evaluationFeature, needGeometry, canonical, tileTransform);
@@ -544,7 +551,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                 continue;
             }
 
-            const layer = this.layers[0];
+            const layer = this.layers[0]!;
             const roofShapeString = layer.layout.get('building-roof-shape').evaluate(feature, {}, canonical);
             const roofType = translateRoofType(roofShapeString);
 
@@ -579,8 +586,8 @@ export class BuildingBucket implements BucketWithGroundEffect {
             floodLightWallRadius = clamp(floodLightWallRadius, 0.0, FLOOD_LIGHT_MAX_RADIUS_METER);
             const floodLightWallRadiusNormalized = floodLightWallRadius / FLOOD_LIGHT_MAX_RADIUS_METER * MAX_INT_16;
 
-            const sourceId = featureSourceIdMap.get(id);
-            const facades: Facade[] = facadeDataForFeature.get(sourceId) || [];
+            const sourceId = featureSourceIdMap.get(id!);
+            const facades: Facade[] = facadeDataForFeature.get(sourceId!) || [];
 
             const hasFauxFacade = facades.length !== 0 && layer.layout.get('building-facade').evaluate(feature, {}, canonical);
             buildingGen.setFacadeOptions(4.0, true);
@@ -613,7 +620,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                     let facadeHeight = 4.0;
                     if (height > 100) {
                         const facadeHeights = [10.0, 13.0, 15.0];
-                        facadeHeight = facadeHeights[feature.id ? feature.id % facadeHeights.length : 0];
+                        facadeHeight = facadeHeights[feature.id ? feature.id % facadeHeights.length : 0]!;
                     } else if (height <= 10) {
                         facadeHeight = 3.0;
                     }
@@ -650,24 +657,24 @@ export class BuildingBucket implements BucketWithGroundEffect {
                 a1 = normalizedFloorYTile;
             }
 
-            const buildingGenFeatures = Array(classifiedRings.length);
+            const buildingGenFeatures = Array<Feature>(classifiedRings.length);
             const bboxMin = {x: Infinity, y: Infinity};
             const bboxMax = {x: -Infinity, y: -Infinity};
             const centroid = {x: 0, y: 0};
             let pointCount = 0;
             for (let p = 0; p < classifiedRings.length; p++) {
-                const polygon = classifiedRings[p];
+                const polygon = classifiedRings[p]!;
                 if (polygon.length > 0) {
                     const coordinates = [];
                     const ringIndices = Array<number>(polygon.length + 1);
                     ringIndices[0] = 0;
                     for (let r = 0; r < polygon.length; r++) {
-                        const ring = polygon[r];
+                        const ring = polygon[r]!;
                         // We need to flip the footprint for now, but ideally
                         // building-gen will support the winding received from
                         // the source data.
                         for (let i = 0; i < ring.length; i++) {
-                            const point = ring[ring.length - i - 1];
+                            const point = ring[ring.length - i - 1]!;
                             bboxMin.x = Math.min(bboxMin.x, point.x);
                             bboxMin.y = Math.min(bboxMin.y, point.y);
                             bboxMax.x = Math.max(bboxMax.x, point.x);
@@ -689,7 +696,6 @@ export class BuildingBucket implements BucketWithGroundEffect {
                         minHeight: base,
                         sourceId: 0,
                         roofType,
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                         coordinates,
                         ringIndices
                     };
@@ -701,7 +707,6 @@ export class BuildingBucket implements BucketWithGroundEffect {
             centroid.y /= pointCount || 1;
 
             const perfBeforeGenMesh = PerformanceUtils.now();
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             const result = buildingGen.generateMesh(buildingGenFeatures, facades);
             perfBuildingGenTime += PerformanceUtils.now() - perfBeforeGenMesh;
             ++perfBuildingGenCount;
@@ -726,7 +731,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
 
             const segment = building.segmentsBucket.prepareSegment(vertexCount, building.layoutVertexArray, building.indexArray);
             const buildingParts: BuildingFeaturePart[] = [];
-            let buildingBloom: BuildingFeaturePart = null;
+            let buildingBloom: BuildingFeaturePart | null = null;
             let bloomIndicesOffset = 0;
             let bloomIndicesLength = -1;
 
@@ -779,13 +784,13 @@ export class BuildingBucket implements BucketWithGroundEffect {
                     // corners to calculate the position and normal of the area light, and only one
                     // of the top vertices to calculate the door height.
                     for (let i = 0; i < mesh.positions.length; i += 12) {
-                        const x0 = mesh.positions[i + 0];
-                        const y0 = mesh.positions[i + 1];
-                        const x1 = mesh.positions[i + 3];
-                        const y1 = mesh.positions[i + 4];
+                        const x0 = mesh.positions[i + 0]!;
+                        const y0 = mesh.positions[i + 1]!;
+                        const x1 = mesh.positions[i + 3]!;
+                        const y1 = mesh.positions[i + 4]!;
 
-                        const elevation = mesh.positions[i + 2];
-                        const height = mesh.positions[i + 8] - elevation;
+                        const elevation = mesh.positions[i + 2]!;
+                        const height = mesh.positions[i + 8]! - elevation;
 
                         const depth = 1.0;
 
@@ -834,21 +839,29 @@ export class BuildingBucket implements BucketWithGroundEffect {
                     };
                 }
 
-                building.layoutVertexArray.float32.set(mesh.positions, partVertexOffset * 3);
                 const partVertexCount = mesh.positions.length / 3;
                 for (let v = 0; v < partVertexCount; ++v) {
                     const vertIdx = v * 3;
-                    footprintHeight = Math.max(footprintHeight, mesh.positions[vertIdx + 2]);
+                    const z = mesh.positions[vertIdx + 2];
+                    footprintHeight = Math.max(footprintHeight, z!);
 
-                    const nx = mesh.normals[vertIdx] * MAX_INT_16;
-                    const ny = mesh.normals[vertIdx + 1] * MAX_INT_16;
-                    const nz = mesh.normals[vertIdx + 2] * MAX_INT_16;
-                    const nrmIdx = (partVertexOffset + v) * 3;
-                    building.layoutNormalArray.int16[nrmIdx] = nx;
-                    building.layoutNormalArray.int16[nrmIdx + 1] = ny;
-                    building.layoutNormalArray.int16[nrmIdx + 2] = nz;
+                    const idx = (partVertexOffset + v) * 2;
+                    // Pack each vertex as { int16 x, int16 y, float z } instead of 3xfloat, saving 4 bytes.
+                    // x,y are tile-space coordinates that fit int16 (plus tile border padding); z stays float
+                    // for full precision (read back using intBitsToFloat in the shader).
+                    const x = clamp(Math.round(mesh.positions[vertIdx]!), MIN_INT_16, MAX_INT_16);
+                    const y = clamp(Math.round(mesh.positions[vertIdx + 1]!), MIN_INT_16, MAX_INT_16);
+                    floatBitsScratch[0] = z!;
+                    building.layoutVertexArray.int32[idx + 0] =  (x << 16) | (y & 0xffff);
+                    building.layoutVertexArray.int32[idx + 1] = floatBitsScratchInt[0]!;
 
-                    const ao = mesh.ao[v];
+                    const nrmIdx = (partVertexOffset + v) * 4;
+                    building.layoutNormalArray.int8[nrmIdx + 0] = clamp(mesh.normals[vertIdx + 0]! * MAX_INT_8, -MAX_INT_8, MAX_INT_8);
+                    building.layoutNormalArray.int8[nrmIdx + 1] = clamp(mesh.normals[vertIdx + 1]! * MAX_INT_8, -MAX_INT_8, MAX_INT_8);
+                    building.layoutNormalArray.int8[nrmIdx + 2] = clamp(mesh.normals[vertIdx + 2]! * MAX_INT_8, -MAX_INT_8, MAX_INT_8);
+                    building.layoutNormalArray.int8[nrmIdx + 3] = 0; // unused.
+
+                    const ao = mesh.ao[v]!;
                     building.layoutAOArray.uint8[partVertexOffset + v] = ao * 255;
 
                     const colorFactor = 1.0 + (ao - 1.0) * aoIntensity;
@@ -903,7 +916,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                     for (let v = 0; v < partVertexCount; ++v) {
                         const uvIdx = v * 2;
                         if (mesh.isFauxFacade[v]) {
-                            const edgeDistanceTile = mesh.uv[uvIdx] * result.outerRingLength;
+                            const edgeDistanceTile = mesh.uv[uvIdx]! * result.outerRingLength;
 
                             const normalizedEdgeDistance = Math.min(0xFFFF, Math.floor(edgeDistanceTile));
                             const r1 = normalizedEdgeDistance | 0x1;
@@ -924,9 +937,9 @@ export class BuildingBucket implements BucketWithGroundEffect {
                 for (let i = 0; i < indexCount; ++i) {
                     const idx = i * 3;
                     const o = indexOffset * 3 + idx;
-                    building.indexArray.uint16[o] = triangleIndex + mesh.indices[idx];
-                    building.indexArray.uint16[o + 1] = triangleIndex + mesh.indices[idx + 1];
-                    building.indexArray.uint16[o + 2] = triangleIndex + mesh.indices[idx + 2];
+                    building.indexArray.uint16[o] = triangleIndex + mesh.indices[idx]!;
+                    building.indexArray.uint16[o + 1] = triangleIndex + mesh.indices[idx + 1]!;
+                    building.indexArray.uint16[o + 2] = triangleIndex + mesh.indices[idx + 2]!;
                 }
 
                 if (mesh.buildingPart === BUILDING_PART_ROOF || mesh.buildingPart === BUILDING_PART_WALL ||
@@ -968,11 +981,11 @@ export class BuildingBucket implements BucketWithGroundEffect {
 
                 for (let i = 0; i < ring.length; i += 2) {
                     const reverseIdx = ring.length - i - 2;
-                    boundsMin.x = Math.min(boundsMin.x, ring[reverseIdx]);
-                    boundsMin.y = Math.min(boundsMin.y, ring[reverseIdx + 1]);
-                    boundsMax.x = Math.max(boundsMax.x, ring[reverseIdx]);
-                    boundsMax.y = Math.max(boundsMax.y, ring[reverseIdx + 1]);
-                    const point = new Point(ring[reverseIdx], ring[reverseIdx + 1]);
+                    boundsMin.x = Math.min(boundsMin.x, ring[reverseIdx]!);
+                    boundsMin.y = Math.min(boundsMin.y, ring[reverseIdx + 1]!);
+                    boundsMax.x = Math.max(boundsMax.x, ring[reverseIdx]!);
+                    boundsMax.y = Math.max(boundsMax.y, ring[reverseIdx + 1]!);
+                    const point = new Point(ring[reverseIdx]!, ring[reverseIdx + 1]!);
                     if (useGroundEffect) {
                         groundPolyline.push(point);
                     }
@@ -992,20 +1005,19 @@ export class BuildingBucket implements BucketWithGroundEffect {
             }
 
             const groundEffectVertexLength = this.groundEffect.vertexArray.length - groundEffectVertexOffset;
-            this.groundEffect.groundRadiusArray.reserveForAdditional(groundEffectVertexLength);
+            this.groundEffect.groundRadiusArray!.reserveForAdditional(groundEffectVertexLength);
             for (let v = 0; v < groundEffectVertexLength; v++) {
-                this.groundEffect.groundRadiusArray.emplaceBack(floodLightGroundRadius);
+                this.groundEffect.groundRadiusArray!.emplaceBack(floodLightGroundRadius);
             }
 
             // Check if the feature crosses tile borders
             if (bboxMin.x < 0 || bboxMax.x > EXTENT || bboxMin.y < 0 || bboxMax.y > EXTENT) {
-                this.featuresOnBorder.push({featureId: feature.id, footprintIndex: this.footprints.length});
+                this.featuresOnBorder.push({featureId: feature.id!, footprintIndex: this.footprints.length});
             }
 
             // Store footprint data for later conflation with fill-extrusions and model layers
             {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-                const indices = earcut(footprintFlattened, null, 2) as Array<number>;
+                const indices = earcut(footprintFlattened, null, 2);
                 assert(indices.length % 3 === 0);
                 assert(footprintFlattened.length / 2 < 0xFFFF); // enforce 16bit indices
 
@@ -1013,7 +1025,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                 this.footprintsIndices.uint16.set(indices, footprintIndexOffset);
 
                 const buildingOrFeatureId = buildingId ?? feature.id;
-                this.buildingIds.add(buildingOrFeatureId);
+                this.buildingIds.add(buildingOrFeatureId!);
                 this.footprintsMin.x = Math.min(this.footprintsMin.x, footprintBoundsMin.x);
                 this.footprintsMin.y = Math.min(this.footprintsMin.y, footprintBoundsMin.y);
                 this.footprintsMax.x = Math.max(this.footprintsMax.x, footprintBoundsMax.x);
@@ -1035,7 +1047,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                     groundEffectVertexLength,
                     hasFauxFacade,
                     height: footprintHeight,
-                    promoteId: id,
+                    promoteId: id!,
                     feature: evaluationFeature,
                     parts: buildingParts,
                     buildingBloom
@@ -1051,13 +1063,13 @@ export class BuildingBucket implements BucketWithGroundEffect {
             this.programConfigurations.populatePaintArrays(building.layoutVertexArray.length, feature, index, {}, options.availableImages, canonical, options.brightness);
             this.groundEffect.addPaintPropertiesData(feature, index, {}, options.availableImages, canonical, options.brightness);
 
-            options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index, vertexArrayOffset);
+            options.featureIndex.insert(geometry, index, sourceLayerIndex, this.index, vertexArrayOffset);
         }
 
         disabledFootprintLookup.forEach(({buildingId, footprintIndex}) => {
             if (disabledBuildings.has(buildingId)) {
                 const footprint = this.footprints[footprintIndex];
-                footprint.hiddenFlags |= BUILDING_HIDDEN_WITH_INCOMPLETE_PARTS;
+                footprint!.hiddenFlags |= BUILDING_HIDDEN_WITH_INCOMPLETE_PARTS;
             }
         });
 
@@ -1085,7 +1097,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
         this.programConfigurations.updatePaintArrays(states, vtLayer, layers, availableImages, imagePositions, isBrightnessChanged, brightness);
         this.groundEffect.update(states, vtLayer, layers, availableImages, imagePositions, isBrightnessChanged, brightness);
 
-        this.evaluate(this.layers[0], states, isBrightnessChanged);
+        this.evaluate(this.layers[0]!, states, isBrightnessChanged);
         this.colorBufferUploaded = false;
 
         PerformanceUtils.measureWithDetails(PerformanceUtils.GROUP_COMMON, 'BuildingBucket.update', 'BuildingBucket', perfStartTime);
@@ -1120,7 +1132,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
             }
 
             if (building.entranceBloom.layoutVertexArray.length) {
-                building.entranceBloom.layoutVertexBuffer = context.createVertexBuffer(building.entranceBloom.layoutVertexArray, buildingPositionAttributes.members);
+                building.entranceBloom.layoutVertexBuffer = context.createVertexBuffer(building.entranceBloom.layoutVertexArray, buildingBloomPositionAttributes.members);
                 building.entranceBloom.layoutAttenuationBuffer = context.createVertexBuffer(building.entranceBloom.layoutAttenuationArray, buildingBloomAttenuationAttributes.members);
             }
             this.uploadUpdatedColorBuffer(context);
@@ -1178,7 +1190,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
             this.groundEffect.hiddenByLandmarkVertexArray.resize(this.groundEffect.vertexArray.length);
         }
         for (const footprintIndex of footprintIndices) {
-            const footprint = this.footprints[footprintIndex];
+            const footprint = this.footprints[footprintIndex]!;
             const newHiddenFlags = (footprint.hiddenFlags & andMask) | orMask;
             if (footprint.hiddenFlags !== newHiddenFlags) {
                 footprint.hiddenFlags = newHiddenFlags;
@@ -1300,7 +1312,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
             if (buildingFeature.hiddenFlags & BUILDING_HIDDEN_WITH_INCOMPLETE_PARTS) {
                 return;
             }
-            const state = featureState[buildingFeature.promoteId];
+            const state = featureState[buildingFeature.promoteId]!;
             const feature = buildingFeature.feature;
 
             feature.properties['building-part'] = 'roof';
@@ -1322,7 +1334,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
             const building = buildingFeature.hasFauxFacade ? this.buildingWithFacade : this.buildingWithoutFacade;
             for (const buildingPart of buildingFeature.parts) {
                 let color = roofColor;
-                let emissive: number;
+                let emissive!: number;
                 if (buildingPart.part === BUILDING_PART_ROOF) {
                     color = roofColor;
                     emissive = roofEmissive;
@@ -1342,7 +1354,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
 
                 for (let i = 0; i < buildingPart.vertexLength; i++) {
                     const vertexOffset = buildingPart.vertexOffset + i;
-                    const colorFactor = 1.0 + (building.layoutAOArray.uint8[vertexOffset] / 255.0 - 1.0) * aoIntensity;
+                    const colorFactor = 1.0 + (building.layoutAOArray.uint8[vertexOffset]! / 255.0 - 1.0) * aoIntensity;
 
                     const r = color.r * colorFactor * 255;
                     const g = color.g * colorFactor * 255;
@@ -1387,7 +1399,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
             for (const id of changedIds) {
                 const footprintIndex = this.featureFootprintLookup.get(Number(id));
                 if (footprintIndex === undefined) continue;
-                evaluateFootprint(this.footprints[footprintIndex]);
+                evaluateFootprint(this.footprints[footprintIndex]!);
             }
         } else {
             for (const buildingFeature of this.footprints) {
@@ -1402,21 +1414,37 @@ export class BuildingBucket implements BucketWithGroundEffect {
         return !this.colorBufferUploaded;
     }
 
-    updateReplacement(coord: OverscaledTileID, source: ReplacementSource, layerIndex: number) {
+    // Hides buildings replaced by landmarks (when a replacement source is given), and buildings touching
+    // polygons of the clips affecting this layer
+    updateReplacement(coord: OverscaledTileID, source: ReplacementSource | null, clipping: LayerClipping | null) {
         const perfStartTime = PerformanceUtils.now();
+        let changed = false;
 
         // Replacement has to be re-checked if the source has been updated since last time
-        if (source.updateTime === this.replacementUpdateTime) {
-            return;
-        }
-        this.replacementUpdateTime = source.updateTime;
+        if (source && source.updateTime !== this.replacementUpdateTime) {
+            this.replacementUpdateTime = source.updateTime;
 
-        // Check if replacements have changed
-        const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped());
-        if (regionsEquals(this.activeReplacements, newReplacements)) {
+            // Check if replacements have changed
+            const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped());
+            if (!regionsEquals(this.activeReplacements, newReplacements)) {
+                this.activeReplacements = newReplacements;
+                changed = true;
+            }
+        }
+
+        // Clipping has to be re-checked when the clips, their polygons or their coverage changed
+        const clips = clipping ? clipping.clips : null;
+        const clipVersion = clipping ? clipping.clipIndex.getVersion(clips) : 0;
+        if (clips !== this.activeClips || clipVersion !== this.clipVersion) {
+            this.activeClips = clips;
+            this.clipVersion = clipVersion;
+            this.activeTileClipping = clipping ? clipping.clipIndex.getTileClipping(clips, coord.toUnwrapped()) : null;
+            changed = true;
+        }
+
+        if (!changed) {
             return;
         }
-        this.activeReplacements = newReplacements;
 
         for (const footprint of this.footprints) {
             footprint.hiddenFlags &= ~BUILDING_HIDDEN_BY_REPLACEMENT;
@@ -1424,10 +1452,17 @@ export class BuildingBucket implements BucketWithGroundEffect {
 
         const transformedVertices: Array<Point> = [];
 
-        // Hide all centroids that are overlapping with footprints from the replacement source
-        for (const region of this.activeReplacements) {
-            if ((region.order < layerIndex)) continue;
+        const tileClipping = this.activeTileClipping;
+        if (tileClipping) {
+            for (const footprint of this.footprints) {
+                if (tileClipping.isCenterClipped((footprint.min.x + footprint.max.x) / 2, (footprint.min.y + footprint.max.y) / 2)) {
+                    footprint.hiddenFlags |= BUILDING_HIDDEN_BY_REPLACEMENT;
+                }
+            }
+        }
 
+        // Hide all footprints that are overlapping with polygons of exclude clips or footprints from the replacement source
+        for (const region of [...(tileClipping ? tileClipping.excludeRegions : []), ...this.activeReplacements]) {
             // Apply slight padding to footprints. This reduces false positives where two adjacent lines
             // would be reported overlapping due to limited precision (16 bit) of tile units.
             const padding = Math.max(1.0, Math.pow(2.0, region.footprintTileId.canonical.z - coord.canonical.z));
@@ -1480,7 +1515,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
         if (feature.id !== undefined) {
             assert(this.featureFootprintLookup.has(feature.id));
             const footprintIndex = this.featureFootprintLookup.get(feature.id);
-            return this.footprints[footprintIndex];
+            return this.footprints[footprintIndex!]!;
         }
 
         return null;
@@ -1545,15 +1580,15 @@ public static bool PointInTriangle(Point p, Point p0, Point p1, Point p2)
 
 function pointInTriangleMesh(pt: Point, vertices: Float32Array, indices: Uint32Array | Uint16Array) {
     for (let triIndex = 0; triIndex < indices.length; triIndex += 3) {
-        const i0 = indices[triIndex];
-        const i1 = indices[triIndex + 1];
-        const i2 = indices[triIndex + 2];
-        const p0X = vertices[i0 * 2 + 0];
-        const p0Y = vertices[i0 * 2 + 1];
-        const p1X = vertices[i1 * 2 + 0];
-        const p1Y = vertices[i1 * 2 + 1];
-        const p2X = vertices[i2 * 2 + 0];
-        const p2Y = vertices[i2 * 2 + 1];
+        const i0 = indices[triIndex]!;
+        const i1 = indices[triIndex + 1]!;
+        const i2 = indices[triIndex + 2]!;
+        const p0X = vertices[i0 * 2 + 0]!;
+        const p0Y = vertices[i0 * 2 + 1]!;
+        const p1X = vertices[i1 * 2 + 0]!;
+        const p1Y = vertices[i1 * 2 + 1]!;
+        const p2X = vertices[i2 * 2 + 0]!;
+        const p2Y = vertices[i2 * 2 + 1]!;
 
         const s = (p0X - p2X) * (pt.y - p2Y) - (p0Y - p2Y) * (pt.x - p2X);
         const t = (p1X - p0X) * (pt.y - p0Y) - (p1Y - p0Y) * (pt.x - p0X);
@@ -1576,8 +1611,8 @@ function transformFootprintVerticesFloat32(vertices: StructArrayLayout2f8, offse
         let x = vertices.float32[(i + offset) * 2 + 0];
         let y = vertices.float32[(i + offset) * 2 + 1];
 
-        x = (x + centroidId.x * EXTENT) * zDiff - footprintId.x * EXTENT;
-        y = (y + centroidId.y * EXTENT) * zDiff - footprintId.y * EXTENT;
+        x = (x! + centroidId.x * EXTENT) * zDiff - footprintId.x * EXTENT;
+        y = (y! + centroidId.y * EXTENT) * zDiff - footprintId.y * EXTENT;
 
         out.push(new Point(x, y));
     }

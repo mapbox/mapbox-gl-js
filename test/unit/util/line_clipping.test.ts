@@ -1,7 +1,9 @@
-import {EdgeIterator, type Range} from '../../../3d-style/elevation/elevation_feature';
+import {EdgeIterator} from '../../../3d-style/elevation/elevation_feature';
 import {clipLine, clipLines, lineSubdivision, Point4D, type LineInfo} from '../../../src/util/line_clipping';
 import {describe, test, expect} from '../../util/vitest';
 import Point from '@mapbox/point-geometry';
+
+import type {Range} from '../../../src/util/util';
 
 function compareLineInfo(actual: LineInfo, expected: LineInfo, tolerance: number): boolean {
     return Math.abs(actual.progress.min - expected.progress.min) <= tolerance &&
@@ -56,8 +58,7 @@ describe('clipLines', () => {
     const minY = -200;
     const maxY = 200;
 
-    const clipLineTest = (lines, linesInfo?: LineInfo[]) => {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+    const clipLineTest = (lines: Parameters<typeof clipLines>[0], linesInfo?: LineInfo[]) => {
         return clipLines(lines, minX, minY, maxX, maxY, linesInfo);
     };
 
@@ -184,7 +185,7 @@ describe('clipLines', () => {
             new Point(131.2356763, 0.956732)
         ];
 
-        expect(clipLineTest([line])[1]).toEqual(line[0][1]);
+        expect(clipLineTest([line])[1]).toEqual((line[0] as unknown as unknown[])[1]);
     });
 
     test('Non-clipped 4D points are bit exact', () => {
@@ -193,7 +194,7 @@ describe('clipLines', () => {
             new Point4D(131.2356763, 0.956732, 12.34521, 0.583421)
         ];
 
-        expect(clipLineTest([line])[1]).toEqual(line[0][1]);
+        expect(clipLineTest([line])[1]).toEqual((line[0] as unknown as unknown[])[1]);
     });
 
     test('Clipped points are rounded to the nearest integer', () => {
