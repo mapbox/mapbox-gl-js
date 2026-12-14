@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 3.38.0-rc.1
+
 - Fix `model-scale` with an x or y scale other than 1 moving 3D landmarks away from their center.
 - Fix `queryRenderedFeatures` reporting wrong positions for 3D landmarks, and missing landmarks that use `model-translation`.
 - Fix `queryRenderedFeatures` and tap interactions returning 3D landmarks for points in empty space near a building, and in the wrong order when landmarks overlap.
