@@ -5,7 +5,8 @@
     "test": {
       "height": 256,
       "operations": [
-        ["wait", 1500]
+        ["setTimer", 1500],
+        ["wait"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0004}

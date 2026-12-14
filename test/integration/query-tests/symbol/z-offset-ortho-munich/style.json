@@ -5,7 +5,8 @@
       "width": 512,
       "height": 512,
       "operations": [
-        ["wait", 300],
+        ["setTimer", 300],
+        ["wait"],
         ["wait"]
       ],
       "queryGeometry": [

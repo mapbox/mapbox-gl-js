@@ -21,8 +21,7 @@
               "bottom": 10,
               "right": 15
             }
-          },
-          ["wait", 500]
+          }
         ]
       ],
       "skip-test": [

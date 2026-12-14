@@ -14,7 +14,8 @@
           "source": "rgbterrain",
           "exaggeration": 30.0
         }],
-        ["wait", 500]
+        ["setTimer", 500],
+        ["wait"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.041}

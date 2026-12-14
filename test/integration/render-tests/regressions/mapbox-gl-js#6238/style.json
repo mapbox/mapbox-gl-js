@@ -14,10 +14,7 @@
           "fill-outline-color",
           "black"
         ],
-        [
-          "wait",
-          0
-        ]
+        ["wait"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.001}

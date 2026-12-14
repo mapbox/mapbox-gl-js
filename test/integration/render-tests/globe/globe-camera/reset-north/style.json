@@ -6,7 +6,8 @@
       "width": 256,
       "operations": [
         ["resetNorth"],
-        ["wait", 1000]
+        ["setTimer", 1000],
+        ["wait"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0015}

@@ -5,7 +5,8 @@
       "width": 256,
       "height": 256,
       "operations": [
-        ["wait", 100]
+        ["setTimer", 100],
+        ["wait"]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4287"],
       "image-threshold": [

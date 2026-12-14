@@ -6,9 +6,8 @@
       "height": 256,
       "width": 256,
       "operations": [
-        [
-          "wait", 100
-        ]
+        ["setTimer", 100],
+        ["wait"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00033},

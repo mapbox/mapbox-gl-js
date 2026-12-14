@@ -16,10 +16,8 @@
             }
           }
         ],
-        [
-          "wait",
-          500
-        ],
+        ["setTimer", 500],
+        ["wait"],
         [
           "easeTo",
           {
@@ -31,10 +29,8 @@
             }
           }
         ],
-        [
-          "wait",
-          500
-        ]
+        ["setTimer", 1000],
+        ["wait"]
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-native/issues/16212"],
       "skip-test": [

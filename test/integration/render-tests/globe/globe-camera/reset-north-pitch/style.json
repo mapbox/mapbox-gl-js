@@ -6,7 +6,8 @@
       "width": 256,
       "operations": [
         ["resetNorthPitch"],
-        ["wait", 1000]
+        ["setTimer", 1000],
+        ["wait"]
       ]
     }
   },

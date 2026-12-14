@@ -4,12 +4,10 @@
     "test": {
       "height": 512,
       "operations": [
-        [
-          "wait", 100
-        ],
-        [
-          "wait", 100
-        ]
+        ["setTimer", 100],
+        ["wait"],
+        ["setTimer", 200],
+        ["wait"]
       ]
     }
   },

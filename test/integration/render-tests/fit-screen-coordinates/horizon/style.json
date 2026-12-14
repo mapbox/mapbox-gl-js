@@ -18,7 +18,8 @@
         {
           "duration":0
         }],
-        ["wait", 100]
+        ["setTimer", 100],
+        ["wait"]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3865"],
       "skip-test": [

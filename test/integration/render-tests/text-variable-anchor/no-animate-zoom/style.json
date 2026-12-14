@@ -7,15 +7,16 @@
       "width": 256,
       "fadeDuration": 100,
       "operations": [
-        ["wait", 100],
-        ["wait", 100],
+        ["setTimer", 100],
+        ["wait"],
+        ["setTimer", 200],
+        ["wait"],
         ["setZoom", 0.5],
         ["wait"],
-        ["wait", 100],
-        [
-          "wait",
-          50
-        ]
+        ["setTimer", 300],
+        ["wait"],
+        ["setTimer", 350],
+        ["wait"]
       ]
     }
   },

@@ -6,9 +6,8 @@
       "width": 200,
       "collisionDebug": true,
       "operations": [
-        [
-          "wait", 1500
-        ]
+        ["setTimer", 1500],
+        ["wait"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0037}

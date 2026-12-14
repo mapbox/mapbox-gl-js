@@ -12,10 +12,8 @@
           "source": "rgbterrain",
           "exaggeration": 12.0
         }],
-        [
-          "wait",
-          500
-        ]
+        ["setTimer", 500],
+        ["wait"]
       ]
     }
   },

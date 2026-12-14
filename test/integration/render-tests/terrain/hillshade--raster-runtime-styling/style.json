@@ -14,18 +14,16 @@
           "background-color",
           "pink"
         ],
-        [
-          "wait", 100
-        ],
+        ["setTimer", 100],
+        ["wait"],
         [
           "setPaintProperty",
           "background",
           "background-color",
           "green"
         ],
-        [
-          "wait", 100
-        ]
+        ["setTimer", 200],
+        ["wait"]
       ]
     }
   },

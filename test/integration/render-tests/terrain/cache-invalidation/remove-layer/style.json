@@ -8,8 +8,9 @@
         ["forceRenderCached", true],
         ["wait"],
         ["removeLayer", "hillshade"],
-        ["wait", 0],
-        ["wait", 350]
+        ["wait"],
+        ["setTimer", 350],
+        ["wait"]
       ]
     }
   },

@@ -3,10 +3,8 @@
    "metadata": {
     "test": {
       "operations": [
-        [
-            "wait",
-            600
-        ]
+        ["setTimer", 600],
+        ["wait"]
       ],
       "width": 512,
       "height": 512,

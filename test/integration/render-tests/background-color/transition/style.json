@@ -11,14 +11,9 @@
           "background-color",
           "white"
         ],
-        [
-          "wait",
-          0
-        ],
-        [
-          "wait",
-          500
-        ]
+        ["wait"],
+        ["setTimer", 500],
+        ["wait"]
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-native/issues/10619"],
       "skip-test": [

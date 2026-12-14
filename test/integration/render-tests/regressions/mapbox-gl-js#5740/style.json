@@ -15,14 +15,9 @@
           "setZoom",
           1.1
         ],
-        [
-          "wait",
-          0
-        ],
-        [
-          "wait",
-          1000
-        ]
+        ["wait"],
+        ["setTimer", 1000],
+        ["wait"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00056},

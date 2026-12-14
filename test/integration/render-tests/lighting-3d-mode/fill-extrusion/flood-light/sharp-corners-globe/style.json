@@ -15,10 +15,8 @@
         [
           "wait"
         ],
-        [
-          "wait",
-          500
-        ],
+        ["setTimer", 500],
+        ["wait"],
         [
           "setPaintProperty",
           "range",

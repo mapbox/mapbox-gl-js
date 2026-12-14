@@ -5,9 +5,8 @@
       "height": 200,
       "width": 200,
       "operations": [
-        [
-          "wait", 1500
-        ]
+        ["setTimer", 1500],
+        ["wait"]
       ]
     }
   },

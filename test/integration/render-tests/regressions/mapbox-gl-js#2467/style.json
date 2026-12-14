@@ -7,14 +7,9 @@
       "width": 64,
       "height": 64,
       "operations": [
-        [
-          "wait",
-          0
-        ],
-        [
-          "wait",
-          1000
-        ],
+        ["wait"],
+        ["setTimer", 1000],
+        ["wait"],
         [
           "setZoom",
           0
@@ -22,14 +17,9 @@
         [
           "wait"
         ],
-        [
-          "wait",
-          0
-        ],
-        [
-          "wait",
-          500
-        ]
+        ["wait"],
+        ["setTimer", 1500],
+        ["wait"]
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-native/issues/10619"],
       "skip-test": [

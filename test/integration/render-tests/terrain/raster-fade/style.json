@@ -13,10 +13,8 @@
         ["setTerrain", {
           "source": "rgbterrain"
         }],
-        [
-          "wait",
-          500
-        ]
+        ["setTimer", 500],
+        ["wait"]
       ]
     }
   },

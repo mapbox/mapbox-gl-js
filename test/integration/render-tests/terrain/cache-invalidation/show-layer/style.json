@@ -9,8 +9,9 @@
         ["wait"],
         ["setPaintProperty", "fill", "fill-color", "brown"],
         ["setLayoutProperty", "fill", "visibility", "visible"],
-        ["wait", 0],
-        ["wait", 350]
+        ["wait"],
+        ["setTimer", 350],
+        ["wait"]
       ]
     }
   },

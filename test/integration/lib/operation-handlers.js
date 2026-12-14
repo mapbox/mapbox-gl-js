@@ -25,10 +25,6 @@ function setTimer(ms) {
 
 export const operationHandlers = {
     wait(map, params, doneCb) {
-        if (params.length) {
-            setTimer(renderTestNow.current + params[0]);
-        }
-
         waitForRender(map, () => map.loaded(), doneCb);
     },
     setTimer(map, params, doneCb) {

@@ -5,7 +5,8 @@
       "width": 64,
       "height": 64,
       "operations": [
-        ["wait", 100],
+        ["setTimer", 100],
+        ["wait"],
         ["setPaintProperty", "line", "line-gradient", [
           "interpolate",
           ["linear"],
@@ -18,7 +19,8 @@
           1, "red"
           ]
         ],
-        ["wait", 100]
+        ["setTimer", 200],
+        ["wait"]
       ]
     }
   },

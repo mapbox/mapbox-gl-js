@@ -7,18 +7,19 @@
         "width": 512,
         "height": 512,
         "operations": [
-          ["wait", 100],
-          ["wait", 100],
+          ["setTimer", 100],
+          ["wait"],
+          ["setTimer", 200],
+          ["wait"],
           ["setCenter", [
             13.428056,
             52.499167
           ]],
           ["wait"],
-          ["wait", 100],
-          [
-            "wait",
-            50
-          ]
+          ["setTimer", 300],
+          ["wait"],
+          ["setTimer", 350],
+          ["wait"]
         ],
         "image-threshold": [
             {"platform-tag-contains": "", "threshold": 0.002},

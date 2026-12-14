@@ -38,10 +38,8 @@
             }
           ]
         ],
-        [
-          "wait",
-          500
-        ]
+        ["setTimer", 500],
+        ["wait"]
       ],
       "image-threshold": [
         {"platform-tag-contains": "native-android-gl-powervr", "threshold": 0.0003},

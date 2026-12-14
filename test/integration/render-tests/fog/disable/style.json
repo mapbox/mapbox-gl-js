@@ -5,9 +5,11 @@
       "height": 256,
       "width": 256,
       "operations": [
-        ["wait", 500],
+        ["setTimer", 500],
+        ["wait"],
         ["setFog", null],
-        ["wait", 500]
+        ["setTimer", 1000],
+        ["wait"]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3865"],
       "skip-test": [

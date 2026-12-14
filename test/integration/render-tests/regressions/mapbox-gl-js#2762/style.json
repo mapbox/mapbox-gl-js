@@ -15,14 +15,9 @@
             0
           ]
         ],
-        [
-          "wait",
-          0
-        ],
-        [
-          "wait",
-          150
-        ]
+        ["wait"],
+        ["setTimer", 150],
+        ["wait"]
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-native/issues/10619"],
       "skip-test": [

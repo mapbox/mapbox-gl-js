@@ -308,11 +308,20 @@ function checkRuleReasons(testMetadata: Record<string, unknown>, field: string, 
     return undefined;
 }
 
+function checkNoWaitArguments(testMetadata: Record<string, unknown>): string | undefined {
+    const operations = testMetadata.operations;
+    if (!Array.isArray(operations)) return undefined;
+    const index = operations.findIndex((operation) => Array.isArray(operation) && operation[0] === 'wait' && operation.length > 1);
+    if (index === -1) return undefined;
+    // GL Native ignored the argument, so such a test advanced the time only in GL JS
+    return `Operation ${index} is 'wait' with arguments. 'wait' takes no arguments: to advance the time, use ["setTimer", <absolute time in ms>] before ["wait"].`;
+}
+
 /**
  * Checks the platform-independent conventions of a test file (`style.json` / `test.json`): no `comment` /
- * `_comment` keys, no `description` key in `metadata` or `metadata.test`, `metadata.test.tickets` holds ticket
- * URLs, and every ticket mentioned in a `skip-test` or `ignore-metrics` reason is listed in `tickets`. Returns an
- * error message, or undefined if the file is valid.
+ * `_comment` keys, no `description` key in `metadata` or `metadata.test`, `wait` operations have no arguments,
+ * `metadata.test.tickets` holds ticket URLs, and every ticket mentioned in a `skip-test` or `ignore-metrics` reason
+ * is listed in `tickets`. Returns an error message, or undefined if the file is valid.
  */
 export function validateTestFile(file: unknown): string | undefined {
     const root = asObject(file);
@@ -327,6 +336,8 @@ export function validateTestFile(file: unknown): string | undefined {
     if (!testMetadata) return undefined;
     const testError2 = checkNoCommentKeys(testMetadata, `'metadata.test'`, REMOVED_COMMENT_KEYS_ALL);
     if (testError2) return testError2;
+    const waitError = checkNoWaitArguments(testMetadata);
+    if (waitError) return waitError;
     const {tickets = [], validationError} = parseTickets(testMetadata.tickets);
     if (validationError) return validationError;
     return checkRuleReasons(testMetadata, 'skip-test', tickets) || checkRuleReasons(testMetadata, 'ignore-metrics', tickets);

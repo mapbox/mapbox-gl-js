@@ -8,13 +8,17 @@
       "interactive": false,
       "operations": [
         ["setProjection", "globe"],
-        ["wait", 1500],
+        ["setTimer", 1500],
+        ["wait"],
         ["setCameraPosition", [108.80097707770716, 41.24223557170592, 1309138.855122132]],
-        ["wait", 1500],
+        ["setTimer", 3000],
+        ["wait"],
         ["setPitchBearing", [50, -48]],
-        ["wait", 1500],
+        ["setTimer", 4500],
+        ["wait"],
         ["setZoom", 5.13 ],
-        ["wait", 1500]
+        ["setTimer", 6000],
+        ["wait"]
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-1642"],
       "image-threshold": [

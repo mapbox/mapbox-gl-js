@@ -17,7 +17,8 @@
         {
           "duration":0
         }],
-        ["wait", 100]
+        ["setTimer", 100],
+        ["wait"]
       ],
       "skip-test": [
         {"platform-tag-contains": "native", "reason": "not-implemented: in gl-native"}
