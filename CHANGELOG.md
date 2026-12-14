@@ -2,6 +2,12 @@
 
 - Fix feature state updates after removing import.
 - Fix `setFreeCameraOptions` not placing the camera where requested on the globe, for example when jumping from a zoomed-out globe to a camera zoomed in enough to switch to mercator, or near the poles.
+- Fix vertical text rendering after appearance updates.
+- Fix rendering of symbols's icon in appearance with non-existing image.
+- Fix vertically-shaped icon (`icon-text-fit != none` and `text-writing-mode: vertical`) being incorrectly rendered after appearance updates.
+
+## 3.38.0-rc.1
+
 - Fix `model-scale` with an x or y scale other than 1 moving 3D landmarks away from their center.
 - Fix `queryRenderedFeatures` reporting wrong positions for 3D landmarks, and missing landmarks that use `model-translation`.
 - Fix `queryRenderedFeatures` and tap interactions returning 3D landmarks for points in empty space near a building, and in the wrong order when landmarks overlap.
@@ -22,9 +28,6 @@
 - **Breaking (experimental API):** `CustomLayerInterface#renderToTile` now receives `CustomLayerRenderParameters` as its 3rd argument, and `emissiveMode` moved into it. Read `renderParameters.emissiveMode` instead of the 3rd argument.
 - Add experimental `clip-layer-geometry` property to `clip` layers, to clip with the polygons of existing `fill` layers or featuresets instead of a separate source.
 - Fix `clip` layers ignoring all but the largest hole of their source polygons.
-- Fix vertical text rendering after appearance updates.
-- Fix rendering of symbols's icon in appearance with non-existing image.
-- Fix vertically-shaped icon (`icon-text-fit != none` and `text-writing-mode: vertical`) being incorrectly rendered after appearance updates.
 
 ## 3.37.0
 
