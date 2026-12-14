@@ -1,15 +1,21 @@
 {
+  "description": "Ensures that building layer no longer participates in conflation once terrain is enabled. This means that the fill-extrusion layer won't be conflated by the building layer.",
   "version": 8,
    "metadata": {
     "test": {
-      "allowed": 0.00154,
+      
       "width": 512,
       "height": 512,
-      "description": "Ensures that building layer no longer participates in conflation once terrain is enabled. This means that the fill-extrusion layer won't be conflated by the building layer.",
       "operations": [
         ["wait"],
         ["setZoom", 17.25],
         ["wait"]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "not-implemented: hd-roads-markup/elevationId in gl-js"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00154}
       ]
     }
   },

@@ -6,6 +6,9 @@ import browser from '../../../src/util/browser';
 import {fixedLngLat, fixedNum} from '../../util/fixed';
 import {LngLatBounds} from '../../../src/geo/lng_lat';
 
+import type Camera from '../../../src/ui/camera';
+import type {CameraOptions} from '../../../src/ui/camera';
+
 describe('camera', () => {
     describe('#jumpTo', () => {
         // Choose initial zoom to avoid center being constrained by mercator latitude limits.
@@ -203,6 +206,64 @@ describe('camera', () => {
             expect(camera.getPadding()).toEqual({top: 20, right: 20, bottom: 20, left: 20});
         });
     });
+
+    /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access */
+    describe('#field of view', () => {
+        test('default vertical field of view', () => {
+            const camera = createCamera();
+            expect(fixedNum(camera.getVerticalFieldOfView(), 2)).toEqual(36.87);
+        });
+
+        test('setVerticalFieldOfView sets and getVerticalFieldOfView returns it', () => {
+            const camera = createCamera();
+            camera.setVerticalFieldOfView(30);
+            expect(camera.getVerticalFieldOfView()).toEqual(30);
+        });
+
+        test('vertical field of view is clamped to [0.01, 60]', () => {
+            const camera = createCamera();
+            camera.setVerticalFieldOfView(1000);
+            expect(camera.getVerticalFieldOfView()).toEqual(60);
+            camera.setVerticalFieldOfView(0);
+            expect(camera.getVerticalFieldOfView()).toEqual(0.01);
+        });
+
+        test('horizontal field of view is derived from vertical and aspect ratio', () => {
+            const camera = createCamera();
+            camera.transform.resize(1024, 512);
+            camera.setVerticalFieldOfView(30);
+            const aspect = 1024 / 512;
+            const expected = 2 * Math.atan(Math.tan((30 * Math.PI / 180) * 0.5) * aspect) * 180 / Math.PI;
+            expect(fixedNum(camera.getHorizontalFieldOfView(), 4)).toEqual(fixedNum(expected, 4));
+        });
+
+        test('jumpTo sets vertical field of view', () => {
+            const camera = createCamera();
+            camera.jumpTo({fov: 25});
+            expect(camera.getVerticalFieldOfView()).toEqual(25);
+        });
+
+        test('easeTo animates to the target vertical field of view', () => {
+            const camera = createCamera();
+            camera.easeTo({fov: 50, duration: 0});
+            expect(camera.getVerticalFieldOfView()).toEqual(50);
+        });
+
+        test('flyTo applies vertical field of view', () => {
+            const camera = createCamera();
+            camera.flyTo({center: [100, 0], fov: 45, duration: 0});
+            expect(fixedNum(camera.getVerticalFieldOfView(), 4)).toEqual(45);
+        });
+
+        test('flyTo applies vertical field of view under prefers-reduced-motion', () => {
+            const camera = createCamera();
+            camera._respectPrefersReducedMotion = true;
+            vi.spyOn(browser, 'prefersReducedMotion', 'get').mockReturnValue(true);
+            camera.flyTo({center: [100, 0], fov: 45});
+            expect(fixedNum(camera.getVerticalFieldOfView(), 4)).toEqual(45);
+        });
+    });
+    /* eslint-enable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access */
 
     describe('#setCenter', () => {
         // Choose initial zoom to avoid center being constrained by mercator latitude limits.
@@ -1008,6 +1069,80 @@ describe('camera', () => {
                     camera.simulateFrame();
                 }, 0);
             });
+        });
+    });
+
+    describe('#getBoundsForCamera', () => {
+        function fullCanvasBounds(camera: Camera) {
+            return camera.transform.getBounds({top: 0, bottom: 0, left: 0, right: 0}).toArray();
+        }
+
+        test('returns the full canvas bounds the map shows after jumpTo', () => {
+            const camera = createCamera({zoom: 3}) as Camera;
+            const options: CameraOptions = {center: [10, 45], zoom: 5, bearing: 30, pitch: 40, padding: {top: 50, bottom: 0, left: 20, right: 0}};
+
+            const {bounds} = camera.getBoundsForCamera(options);
+            camera.jumpTo(options);
+
+            expect(bounds.toArray()).toEqual(fullCanvasBounds(camera));
+        });
+
+        test('does not move the map', () => {
+            const camera = createCamera({center: [1, 2], zoom: 3}) as Camera;
+
+            camera.getBoundsForCamera({center: [10, 45], zoom: 5, pitch: 40});
+
+            expect(camera.getCenter()).toEqual({lng: 1, lat: 2});
+        });
+
+        test('applies the jumpTo constraints to the bounds', () => {
+            const camera = createCamera({zoom: 3}) as Camera;
+
+            const {bounds} = camera.getBoundsForCamera({zoom: 25});
+            camera.jumpTo({zoom: 20});
+
+            expect(bounds.toArray()).toEqual(fullCanvasBounds(camera));
+        });
+
+        test('returns the constrained zoom', () => {
+            const camera = createCamera({zoom: 3}) as Camera;
+
+            const {zoom} = camera.getBoundsForCamera({zoom: 25});
+
+            expect(zoom).toEqual(20);
+        });
+
+        test('works with globe', () => {
+            const camera = createCamera({projection: {name: 'globe'}, zoom: 2}) as Camera;
+            const options: CameraOptions = {center: [10, 45], zoom: 4, pitch: 30};
+
+            const {bounds} = camera.getBoundsForCamera(options);
+            camera.jumpTo(options);
+
+            expect(bounds.toArray()).toEqual(fullCanvasBounds(camera));
+        });
+
+        test('switches from globe to mercator above the globe zoom threshold', () => {
+            const camera = createCamera({projection: {name: 'globe'}, zoom: 2}) as Camera;
+            const options: CameraOptions = {center: [10, 45], zoom: 10, pitch: 30};
+
+            const {bounds} = camera.getBoundsForCamera(options);
+            camera.jumpTo(options);
+            camera.transform.setMercatorFromTransition();
+
+            expect(bounds.toArray()).toEqual(fullCanvasBounds(camera));
+        });
+
+        test('switches from mercator back to globe below the globe zoom threshold', () => {
+            const camera = createCamera({projection: {name: 'globe'}, zoom: 10}) as Camera;
+            camera.transform.setMercatorFromTransition();
+            const options: CameraOptions = {center: [10, 45], zoom: 2, pitch: 30};
+
+            const {bounds} = camera.getBoundsForCamera(options);
+            camera.jumpTo(options);
+            camera.transform.setProjection({name: 'globe'});
+
+            expect(bounds.toArray()).toEqual(fullCanvasBounds(camera));
         });
     });
 

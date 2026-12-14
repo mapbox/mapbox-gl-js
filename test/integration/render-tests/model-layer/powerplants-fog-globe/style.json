@@ -10,7 +10,9 @@
         ["setZoom", 4.01],
         ["wait"]
       ],
-      "allowed": 0.00107
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00107}
+      ]
     }
   },
   "models": {

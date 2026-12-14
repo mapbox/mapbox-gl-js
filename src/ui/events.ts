@@ -4,17 +4,11 @@ import Point from '@mapbox/point-geometry';
 
 import type Tile from '../source/tile';
 import type LngLat from '../geo/lng_lat';
-import type BoxZoomHandler from './handler/box_zoom';
-import type DragPanHandler from './handler/shim/drag_pan';
-import type DragRotateHandler from './handler/shim/drag_rotate';
-import type ScrollZoomHandler from './handler/scroll_zoom';
-import type DoubleClickZoomHandler from './handler/shim/dblclick_zoom';
-import type TouchZoomRotateHandler from './handler/shim/touch_zoom_rotate';
 import type {Map as MapboxMap} from './map';
 import type {GeoJSONFeature} from '../util/vectortile_to_geojson';
-import type {OverscaledTileID} from '../source/tile_id';
 import type {EventData, EventOf} from '../util/evented';
 import type {SourceSpecification} from '../style-spec/types';
+import type {TelemetryEventData} from '../util/mapbox';
 
 export type MapMouseEventType =
     | 'mousedown'
@@ -39,7 +33,6 @@ export type MapTouchEventType =
  * mouse events of specific types such as 'click' or 'hover'.
  * For a full list of available events, see [`Map` events](/mapbox-gl-js/api/map/#map-events).
  *
- * @extends {Object}
  * @example
  * // Example of a MapMouseEvent of type "click"
  * map.on('click', (e) => {
@@ -66,7 +59,7 @@ export class MapMouseEvent extends Event<MapEvents, MapMouseEventType> {
     /**
      * The type of originating event. For a full list of available events, see [`Map` events](/mapbox-gl-js/api/map/#map-events).
      */
-    override type: MapMouseEventType;
+    override type!: MapMouseEventType;
 
     /**
      * The `Map` object that fired the event.
@@ -76,17 +69,17 @@ export class MapMouseEvent extends Event<MapEvents, MapMouseEventType> {
     /**
      * The DOM event which caused the map event.
      */
-    originalEvent: MouseEvent;
+    originalEvent!: MouseEvent;
 
     /**
      * The pixel coordinates of the mouse cursor, relative to the map and measured from the top left corner.
      */
-    point: Point;
+    point!: Point;
 
     /**
      * The geographic location on the map of the mouse cursor.
      */
-    lngLat: LngLat;
+    lngLat!: LngLat;
 
     /**
      * If a single `layerId`(as a single string) or multiple `layerIds` (as an array of strings) were specified when adding the event listener with {@link Map#on},
@@ -157,7 +150,7 @@ export class MapMouseEvent extends Event<MapEvents, MapMouseEventType> {
     constructor(type: MapMouseEventType, map: MapboxMap, originalEvent: MouseEvent, data: EventData = {}) {
         const point = DOM.mousePos(map.getCanvasContainer(), originalEvent);
         const lngLat = map.unproject(point);
-        super(type, Object.assign({point, lngLat, originalEvent}, data) as MapEvents[MapMouseEventType]);
+        super(type, ({point, lngLat, originalEvent, ...data}) as MapEvents[MapMouseEventType]);
         this._defaultPrevented = false;
         this.target = map;
     }
@@ -167,8 +160,6 @@ export class MapMouseEvent extends Event<MapEvents, MapMouseEventType> {
  * `MapTouchEvent` is a class used by other classes to generate
  * mouse events of specific types such as 'touchstart' or 'touchend'.
  * For a full list of available events, see [`Map` events](/mapbox-gl-js/api/map/#map-events).
- *
- * @extends {Object}
  *
  * @example
  * // Example of a MapTouchEvent of type "touch"
@@ -208,40 +199,40 @@ export class MapTouchEvent extends Event<MapEvents, MapTouchEventType> {
     /**
      * The type of originating event. For a full list of available events, see [`Map` events](/mapbox-gl-js/api/map/#map-events).
      */
-    override type: MapTouchEventType;
+    override type!: MapTouchEventType;
 
     /**
      * The `Map` object that fired the event.
      */
-    override target: MapboxMap;
+    override target!: MapboxMap;
 
     /**
      * The DOM event which caused the map event.
      */
-    originalEvent: TouchEvent;
+    originalEvent!: TouchEvent;
 
     /**
      * The geographic location on the map of the center of the touch event points.
      */
-    lngLat: LngLat;
+    lngLat!: LngLat;
 
     /**
      * The pixel coordinates of the center of the touch event points, relative to the map and measured from the top left
      * corner.
      */
-    point: Point;
+    point!: Point;
 
     /**
      * The array of pixel coordinates corresponding to a
      * [touch event's `touches`](https://developer.mozilla.org/en-US/docs/Web/API/TouchEvent/touches) property.
      */
-    points: Array<Point>;
+    points!: Array<Point>;
 
     /**
      * The geographical locations on the map corresponding to a
      * [touch event's `touches`](https://developer.mozilla.org/en-US/docs/Web/API/TouchEvent/touches) property.
      */
-    lngLats: Array<LngLat>;
+    lngLats!: Array<LngLat>;
 
     /**
      * If a `layerId` was specified when adding the event listener with {@link Map#on}, `features` will be an array of
@@ -317,7 +308,6 @@ export type MapWheelEventType = 'wheel';
  * mouse events of specific types such as 'wheel'.
  * For a full list of available events, see [`Map` events](/mapbox-gl-js/api/map/#map-events).
  *
- * @extends {Object}
  * @example
  * // Example event trigger for a MapWheelEvent of type "wheel"
  * map.on('wheel', (e) => {
@@ -337,17 +327,17 @@ export class MapWheelEvent extends Event<MapEvents, MapWheelEventType> {
     /**
      * The type of originating event. For a full list of available events, see [`Map` events](/mapbox-gl-js/api/map/#map-events).
      */
-    override type: MapWheelEventType;
+    override type!: MapWheelEventType;
 
     /**
      * The `Map` object that fired the event.
      */
-    override target: MapboxMap;
+    override target!: MapboxMap;
 
     /**
      * The DOM event which caused the map event.
      */
-    originalEvent: WheelEvent;
+    originalEvent!: WheelEvent;
 
     /**
      * Prevents subsequent default processing of the event by the map.
@@ -429,7 +419,7 @@ export type MapSourceDataEvent = {
     tile?: Tile;
     coord?: Tile['tileID'];
     resourceTiming?: PerformanceResourceTiming[],
-    responseHeaders?: Map<string, string>;
+    responseHeaders?: Headers;
 };
 
 /**
@@ -982,7 +972,7 @@ export type MapEvents = {
      *     console.log('A zoomstart event occurred.');
      * });
      */
-    'zoomstart': {originalEvent?: WheelEvent | TouchEvent} | void;
+    'zoomstart': {originalEvent?: WheelEvent | TouchEvent | MouseEvent | KeyboardEvent};
 
     /**
      * Fired repeatedly during an animated transition from one zoom level to another,
@@ -1002,7 +992,7 @@ export type MapEvents = {
      * });
      * @see [Example: Update a choropleth layer by zoom level](https://www.mapbox.com/mapbox-gl-js/example/updating-choropleth/)
      */
-    'zoom': {originalEvent?: WheelEvent | TouchEvent} | void;
+    'zoom': {originalEvent?: WheelEvent | TouchEvent | MouseEvent | KeyboardEvent};
 
     /**
      * Fired just after the map completes a transition from one zoom level to another
@@ -1023,7 +1013,7 @@ export type MapEvents = {
      *     console.log('A zoomend event occurred.');
      * });
      */
-    'zoomend': {originalEvent?: WheelEvent | TouchEvent} | void;
+    'zoomend': {originalEvent?: WheelEvent | TouchEvent | MouseEvent | KeyboardEvent | FocusEvent};
 
     /**
      * Fired when a "drag to rotate" interaction starts. See {@link DragRotateHandler}.
@@ -1096,7 +1086,7 @@ export type MapEvents = {
      *     console.log('A pitchstart event occurred.');
      * });
      */
-    'pitchstart': {originalEvent?: MouseEvent | TouchEvent} | void;
+    'pitchstart': {originalEvent?: MouseEvent | TouchEvent | KeyboardEvent | FocusEvent};
 
     /**
      * Fired repeatedly during the map's pitch (tilt) animation between
@@ -1116,7 +1106,7 @@ export type MapEvents = {
      *     console.log('A pitch event occurred.');
      * });
      */
-    'pitch': {originalEvent?: MouseEvent | TouchEvent} | void;
+    'pitch': {originalEvent?: MouseEvent | TouchEvent | KeyboardEvent | FocusEvent};
 
     /**
      * Fired immediately after the map's pitch (tilt) finishes changing as
@@ -1135,7 +1125,7 @@ export type MapEvents = {
      *     console.log('A pitchend event occurred.');
      * });
      */
-    'pitchend': {originalEvent?: MouseEvent | TouchEvent} | void;
+    'pitchend': {originalEvent?: MouseEvent | TouchEvent | KeyboardEvent | FocusEvent};
 
     /**
      * Fired when a "box zoom" interaction starts. See {@link BoxZoomHandler}.
@@ -1207,7 +1197,7 @@ export type MapEvents = {
      *     console.log('A resize event occurred.');
      * });
      */
-    'resize': object | void;
+    'resize': object;
 
     /** @section Lifecycle */
 
@@ -1349,7 +1339,7 @@ export type MapEvents = {
      *     console.log('A webglcontextlost event occurred.');
      * });
      */
-    'webglcontextlost': {originalEvent?: WebGLContextEvent}
+    'webglcontextlost': {originalEvent?: WebGLContextEvent};
 
     /**
      * Fired when the WebGL context is restored.
@@ -1554,32 +1544,15 @@ export type MapEvents = {
     'style.import.load': void;
 
     /**
-     * Fired after speed index calculation is completed if `speedIndexTiming` option has been set to `true`.
+     * Fire this event to send a metrics event to Mapbox telemetry with the map's access token.
+     * Metric names must look like `maps/js/<area>/<metric>`. Nothing is sent when telemetry is disabled.
      *
      * @private
-     * @event speedindexcompleted
-     * @memberof Map
-     * @instance
+     * @experimental
      * @example
-     * // Initialize the map
-     * var map = new mapboxgl.Map({});
-     * map.speedIndexTiming = true;
-     * // Set an event listener that fires
-     * // after speed index calculation is completed.
-     * map.on('speedindexcompleted', function() {
-     *   console.log(`speed index is ${map.speedIndexNumber}`);
-     * });
+     * map.fire('telemetry', {eventType: 'metrics', attributes: [{name: 'maps/js/draw/mode', value: 'polygon'}]});
      */
-    'speedindexcompleted': {speedIndex: number};
-
-    /**
-     * Fired after RTL text plugin state changes.
-     *
-     * @event pluginStateChange
-     * @instance
-     * @private
-     */
-    'pluginStateChange': {pluginStatus: string, pluginURL: string};
+    'telemetry': TelemetryEventData;
 
     /**
      * Fired in worker.js after sprite loaded.
@@ -1605,36 +1578,21 @@ export type MapEvents = {
      * @private
      */
     'colorthemeset': void;
-
-    /**
-     * @private
-     */
-    'gpu-timing-frame': {cpuTime: number, gpuTime: number};
-
-    /**
-     * @private
-     */
-    'gpu-timing-layer': {layerTimes: {[layerId: string]: number}};
-
-    /**
-     * @private
-     */
-    'gpu-timing-deferred-render': {gpuTime: number};
 };
 
 /**
  * Utility type that represents all possible Map event types.
  */
-// eslint-disable-next-line @typescript-eslint/no-redundant-type-constituents
+
 export type MapEventType = keyof MapEvents & string;
 
 /**
  * Utility type that maps event types to their corresponding event object type.
  *
  * @example
- * type LoadEvent = MapEvent<'load'>; // equivalent to { type: 'load', target: Map }
+ * type LoadEvent = MapEventOf<'load'>; // equivalent to { type: 'load', target: Map }
  *
- * type MoveEvent = MapEvent<'move'>; // equivalent to { type: 'move', target: Map, originalEvent?: MouseEvent | WheelEvent | TouchEvent }
+ * type MoveEvent = MapEventOf<'move'>; // equivalent to { type: 'move', target: Map, originalEvent?: MouseEvent | WheelEvent | TouchEvent }
  */
 export type MapEventOf<Type extends MapEventType> = EventOf<MapEvents, Type, MapboxMap>;
 

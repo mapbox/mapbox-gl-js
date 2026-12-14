@@ -3,7 +3,8 @@
   "metadata": {
     "test": {
       "width": 250,
-      "height": 250
+      "height": 250,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1528"]
     }
   },
   "zoom": 11.25,

@@ -4,6 +4,8 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Draw a polygon and let its bbox drive `map.cameraForBounds()`, across projections with custom center and parallels.">
+    <meta name="mapbox:role" content="feature">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
     <script src="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-draw/v1.4.3/mapbox-gl-draw.js"></script>
@@ -23,11 +25,9 @@
 <body>
 <div id="pane"></div>
 <div id="map"></div>
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
+import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
 import {getAccessToken} from './access_token_generated.js';
-
-mapboxgl.accessToken = getAccessToken();
 import {Pane} from 'https://esm.sh/tweakpane@4';
 
 const url = new URL(window.location.href);
@@ -58,6 +58,7 @@ const projections = {
 };
 
 var map = window.map = new mapboxgl.Map({
+    accessToken: getAccessToken(),
     container: 'map',
     zoom: 5,
     center: [-68.13734351262877, 45.137451890638886],

@@ -10,6 +10,9 @@
               "null-island",
               "fill"
           ]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-applicable: web-only"}
       ]
     }
   },

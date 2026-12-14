@@ -16,7 +16,7 @@ class BuildingIndex {
         visible: boolean;
         visibilityChanged: boolean;
     }>;
-    currentBuildingBuckets: Array<{
+    currentBuildingBuckets!: Array<{
         bucket: Bucket | null | undefined;
         tileID: OverscaledTileID;
         verticalScale: number;
@@ -33,7 +33,7 @@ class BuildingIndex {
         this.layers = [];
         const visible = false, visibilityChanged = false;
         for (const layerId in this.style._mergedLayers) {
-            const layer = this.style._mergedLayers[layerId];
+            const layer = this.style._mergedLayers[layerId]!;
             if (layer.type === 'fill-extrusion' || layer.type === 'building') {
                 this.layers.push({layer, visible, visibilityChanged});
             } else if (layer.type === 'model') {
@@ -80,8 +80,7 @@ class BuildingIndex {
             let tile = sourceCache ? sourceCache.getTile(tileID) : null;
 
             if (!tile && sourceCache) {
-                for (const cachedTileKey in sourceCache._tiles) {
-                    const cachedTile = sourceCache._tiles[cachedTileKey];
+                for (const cachedTile of sourceCache._tiles.values()) {
                     if (tileID.canonical.isChildOf(cachedTile.tileID.canonical)) {
                         tile = cachedTile;
                         break;
@@ -114,6 +113,28 @@ class BuildingIndex {
         }
     }
 
+    /**
+     * Returns true if any building layer tracked by this index is backed by
+     * the source cache with the given `sourceCacheId`.  Used to detect when a
+     * fill-extrusion tile has finished loading so that a full label-placement
+     * pass can be requested: symbol z-offsets depend on building heights, so
+     * placement must re-run whenever new building data arrives.
+     *
+     * @param {string} sourceCacheId - The FQID of the source cache to check.
+     * @returns {boolean} `true` if a tracked building layer uses this cache.
+     * @example
+     * if (buildingIndex.hasLayerForSourceCache(event.sourceCacheId)) { ... }
+     */
+    hasLayerForSourceCache(sourceCacheId: string): boolean {
+        for (const {layer} of this.layers) {
+            const sourceCache = this.style.getLayerSourceCache(layer);
+            if (sourceCache && sourceCache.id === sourceCacheId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     _mapCoordToOverlappingTile(
         tid: OverscaledTileID,
         x: number,
@@ -142,9 +163,9 @@ class BuildingIndex {
         // fill extrusions before landmarks
         for (let i = 0; i < this.layers.length; ++i) {
             const l = this.layers[i];
-            const layer = l.layer;
+            const layer = l!.layer;
             if (layer.type !== 'fill-extrusion' && layer.type !== 'building') continue;
-            const {bucket, tileID, verticalScale} = this.currentBuildingBuckets[i];
+            const {bucket, tileID, verticalScale} = this.currentBuildingBuckets[i]!;
             if (!bucket) continue;
 
             const {tileX, tileY} = this._mapCoordToOverlappingTile(tid, x, y, tileID);
@@ -164,9 +185,9 @@ class BuildingIndex {
 
         for (let i = 0; i < this.layers.length; ++i) {
             const l = this.layers[i];
-            const layer = l.layer;
-            if (layer.type !== 'model' || !l.visible) continue;
-            const {bucket, tileID} = this.currentBuildingBuckets[i];
+            const layer = l!.layer;
+            if (layer.type !== 'model' || !l!.visible) continue;
+            const {bucket, tileID} = this.currentBuildingBuckets[i]!;
             if (!bucket) continue;
 
             const {tileX, tileY} = this._mapCoordToOverlappingTile(tid, x, y, tileID);

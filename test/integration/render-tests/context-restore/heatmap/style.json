@@ -4,11 +4,13 @@
     "test": {
       "height": 128,
       "width": 256,
-      "allowed": 0.00675,
       "operations": [
         ["wait"],
         ["forceContextRestart"],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00675}
       ]
     }
   },

@@ -3,6 +3,8 @@ import throttle from '../util/throttle';
 
 import type {Map} from './map';
 
+const HASH_SUFFIX_RE = /(#.+)?$/;
+
 /*
  * Adds the map's position to its page's location hash.
  * Passed as an option to the map object.
@@ -50,7 +52,7 @@ export default class Hash {
 
         this._map.off('moveend', this._updateHash);
         window.removeEventListener('hashchange', this._onHashChange, false);
-        clearTimeout(this._updateHash());
+        clearTimeout(this._updateHash()!);
 
         this._map = undefined;
         return this;
@@ -87,7 +89,7 @@ export default class Hash {
         const hash = location.hash.replace('#', '');
         if (this._hashName) {
             // Split the parameter-styled hash into parts and find the value we need
-            let keyval: string[];
+            let keyval!: string[];
             hash.split('&').map(
                 part => part.split('=')
             ).forEach(part => {
@@ -107,8 +109,8 @@ export default class Hash {
         if (loc.length >= 3 && !loc.some(v => isNaN(Number(v)))) {
             const bearing = map.dragRotate.isEnabled() && map.touchZoomRotate.isEnabled() ? +(loc[3] || 0) : map.getBearing();
             map.jumpTo({
-                center: [+loc[2], +loc[1]],
-                zoom: +loc[0],
+                center: [+loc[2]!, +loc[1]!],
+                zoom: +loc[0]!,
                 bearing,
                 pitch: +(loc[4] || 0)
             });
@@ -119,7 +121,7 @@ export default class Hash {
 
     _updateHashUnthrottled() {
         // Replace if already present, else append the updated hash string
-        history.replaceState(history.state, '', location.href.replace(/(#.+)?$/, this.getHashString()));
+        history.replaceState(history.state, '', location.href.replace(HASH_SUFFIX_RE, this.getHashString()));
     }
 }
 

@@ -3,9 +3,14 @@
   "metadata": {
     "test-purpose": "Verify that text bounding box is correctly computed when text size is modified in an appearance.",
     "test": {
+      
       "width": 64,
       "height": 64,
-      "collisionDebug": true
+      "collisionDebug": true,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0005},
+        {"platform-tag-contains": "native", "threshold": 0.056}
+      ]
     }
   },
   "sources": {

@@ -3,9 +3,11 @@
   "metadata": {
     "test": {
       "height": 512,
-      "allowed": 0.00025,
       "operations": [
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00025}
       ]
     }
   },

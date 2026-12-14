@@ -2,10 +2,13 @@
   "version": 8,
   "metadata": {
     "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4295"],
       "height": 128,
       "width": 128,
-      "allowed": 0.01222,
-      "collisionDebug": true
+      "collisionDebug": true,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.01222}
+      ]
     }
   },
   "camera": {"camera-projection": "orthographic"},

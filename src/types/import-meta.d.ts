@@ -1,6 +1,6 @@
 interface ImportMeta {
     env: {
-        mode?: 'dev' | 'production' | 'bench';
+        format?: 'umd' | 'csp' | 'esm';
         [key: string]: unknown;
     };
 }

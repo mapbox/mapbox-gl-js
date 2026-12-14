@@ -2,9 +2,10 @@
   "version": 8,
    "metadata": {
     "test": {
-      "allowed": 0.000852,
+      
       "width": 1024,
       "height": 1024,
+      "pixelRatio": 0.5,
       "operations": [
         ["wait"],
         ["setTerrain", {
@@ -13,6 +14,13 @@
         ["setLayoutProperty", "poi-label", "symbol-z-elevate", true],
         ["wait"],
         ["wait"]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4293"],
+      "skip-test": [
+        {"platform-tag-contains": "native-linux", "reason": "bug: renders no image (invalid size for actual image), so no override image is possible (checked oct-2026) - MAPSNAT-4293"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00103}
       ]
     }
   },

@@ -2,9 +2,18 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.0005,
+      
       "mapMode": "tile",
-      "debug": true
+      "debug": true,
+      "tickets": ["https://github.com/mapbox/mapbox-gl-native-internal/issues/523"],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "not-applicable: native-only - gl-js does not support tile-mode"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0005},
+        {"platform-tag-contains": "native-android", "threshold": 0.004},
+        {"platform-tag-contains": "native-android-gl-mali", "threshold": 0.006}
+      ]
     }
   },
   "center": [

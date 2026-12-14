@@ -1,11 +1,12 @@
 import StyleLayer from '../../../src/style/style_layer';
-import {BuildingBucket, BUILDING_VISIBLE} from '../../data/bucket/building_bucket';
+import {BUILDING_VISIBLE} from '../../data/bucket/building_bucket_flags';
 import {getLayoutProperties, getPaintProperties} from './building_style_layer_properties';
 import {checkIntersection, projectExtrusion} from '../../../src/style/style_layer/fill_extrusion_style_layer';
 import Point from '@mapbox/point-geometry';
-import assert from 'assert';
+import assert from '../../../src/style-spec/util/assert';
+import {BuildingBucket, prepareBuildingGen} from '../../../modules/hd_worker';
 
-import type {Layout, Transitionable, Transitioning, PossiblyEvaluated, ConfigOptions} from '../../../src/style/properties';
+import type {PossiblyEvaluated, ConfigOptions} from '../../../src/style/properties';
 import type {Bucket, BucketParameters} from '../../../src/data/bucket';
 import type {DEMSampler} from '../../../src/terrain/elevation';
 import type {FeatureState} from '../../../src/style-spec/expression';
@@ -15,16 +16,13 @@ import type {LUT} from "../../../src/util/lut";
 import type {TilespaceQueryGeometry} from '../../../src/style/query_geometry';
 import type Transform from '../../../src/geo/transform';
 import type {VectorTileFeature} from '@mapbox/vector-tile';
+import type {RuntimeModuleType} from '../../../src/style/style_layer';
 
 class BuildingStyleLayer extends StyleLayer {
-    override type: 'building';
+    override type!: 'building';
 
-    override _unevaluatedLayout: Layout<LayoutProps>;
-    override layout: PossiblyEvaluated<LayoutProps>;
-
-    override _transitionablePaint: Transitionable<PaintProps>;
-    override _transitioningPaint: Transitioning<PaintProps>;
-    override paint: PossiblyEvaluated<PaintProps>;
+    override layout!: PossiblyEvaluated<LayoutProps>;
+    override paint!: PossiblyEvaluated<PaintProps>;
 
     constructor(layer: LayerSpecification, scope: string, lut: LUT | null, options?: ConfigOptions | null) {
         const properties = {
@@ -35,12 +33,27 @@ class BuildingStyleLayer extends StyleLayer {
         this._stats = {numRenderedVerticesInShadowPass: 0, numRenderedVerticesInTransparentPass: 0};
     }
 
-    createBucket(parameters: BucketParameters<BuildingStyleLayer>): BuildingBucket {
+    override mayUse(type: RuntimeModuleType): boolean {
+        return type === 'HD';
+    }
+
+    override prepare(): Promise<void> {
+        return prepareBuildingGen();
+    }
+
+    override createBucket(parameters: BucketParameters<this>): BuildingBucket {
         return new BuildingBucket(parameters);
     }
 
     override cutoffRange(): number {
         return this.paint.get('building-cutoff-fade-range');
+    }
+
+    override isPlacementAffectedByPaintChanges(prev: unknown): boolean {
+        const prevPaint = prev as this['paint'];
+        // Symbols with symbol-z-elevate are raised onto the building height scaled by these properties (see BuildingIndex).
+        return this.paint.get('building-vertical-scale') !== prevPaint.get('building-vertical-scale') ||
+            (this.paint.get('building-opacity') > 0) !== (prevPaint.get('building-opacity') > 0);
     }
 
     override hasShadowPass(): boolean {
@@ -59,6 +72,11 @@ class BuildingStyleLayer extends StyleLayer {
         return true;
     }
 
+    override hasBlended3DDepthPrepass(): boolean {
+        const opacity = this.paint.get('building-opacity');
+        return opacity > 0 && opacity < 1 && this.paint.get('building-vertical-scale') > 0;
+    }
+
     override queryRadius(bucket: Bucket): number {
         return 0;
     }
@@ -73,6 +91,7 @@ class BuildingStyleLayer extends StyleLayer {
         pixelPosMatrix: Float32Array,
         elevationHelper: DEMSampler | null | undefined,
         layoutVertexArrayOffset: number,
+        scope: string | undefined
     ): boolean | number {
         let height = this.layout.get('building-height').evaluate(feature, featureState);
         const base = this.layout.get('building-base').evaluate(feature, featureState);
@@ -94,8 +113,7 @@ class BuildingStyleLayer extends StyleLayer {
 
         const screenQuery = queryGeometry.queryGeometry;
         const projectedQueryGeometry = screenQuery.isPointQuery() ? screenQuery.screenBounds : screenQuery.screenGeometry;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        return checkIntersection(projectedBase, projectedTop, projectedQueryGeometry);
+        return checkIntersection(projectedBase!, projectedTop!, projectedQueryGeometry);
     }
 }
 

@@ -43,14 +43,14 @@
       "default": 0,
       "period": 360,
       "units": "degrees",
-      "doc": "Default bearing, in degrees. The bearing is the compass direction that is \"up\"; for example, a bearing of 90° orients the map so that east is up. This value will be used only if the map has not been positioned by other means (e.g. map options or user interaction).",
+      "doc": "Default bearing. The bearing is the compass direction that is \"up\"; for example, a bearing of 90° orients the map so that east is up. This value will be used only if the map has not been positioned by other means (e.g. map options or user interaction).",
       "example": 29
     },
     "pitch": {
       "type": "number",
       "default": 0,
       "units": "degrees",
-      "doc": "Default pitch, in degrees. Zero is perpendicular to the surface, for a look straight down at the map, while a greater value like 60 looks ahead towards the horizon. The style pitch will be used only if the map has not been positioned by other means (e.g. map options or user interaction).",
+      "doc": "Default pitch. Zero is perpendicular to the surface, for a look straight down at the map, while a greater value like 60 looks ahead towards the horizon. The style pitch will be used only if the map has not been positioned by other means (e.g. map options or user interaction).",
       "example": 50
     },
     "light": {
@@ -196,7 +196,7 @@
     },
     "projection": {
       "type": "projection",
-      "doc": "The projection the map should be rendered in. Supported projections are Mercator, Globe, Albers, Equal Earth, Equirectangular (WGS84), Lambert conformal conic, Natural Earth, and Winkel Tripel. Terrain, sky and fog are supported by only Mercator and globe. CustomLayerInterface is not supported outside of Mercator.",
+      "doc": "The projection the map should be rendered in. Supported projections are Mercator, Globe, Albers, Equal Earth, Equirectangular (WGS84), Lambert conformal conic, Natural Earth, and Winkel Tripel. Terrain, sky and fog are supported by only Mercator and globe. CustomLayerInterface is supported by only Mercator and globe.",
       "example": {
         "name": "albers",
         "center": [-154, 50],
@@ -275,6 +275,20 @@
       "type": "array",
       "value": "selector",
       "doc": "A collection of categorized selectors."
+    }
+  },
+  "clipLayerTarget": {
+    "experimental": true,
+    "featuresetId": {
+      "experimental": true,
+      "type": "string",
+      "required": true,
+      "doc": "The id of a featureset."
+    },
+    "importId": {
+      "experimental": true,
+      "type": "string",
+      "doc": "The id of the import that defines the featureset. When omitted, the featureset is looked up in the same style as the clip layer."
     }
   },
   "selector": {
@@ -380,6 +394,16 @@
         },
         "color": {
           "doc": "The result will be coerced to a color."
+        },
+        "object": {
+          "doc": "The result will be coerced to an object.",
+          "sdk-support": {
+            "basic functionality": {
+              "js": "3.29.0",
+              "android": "11.29.0",
+              "ios": "11.29.0"
+            }
+          }
         }
       }
     },
@@ -593,6 +617,19 @@
           "ios": "11.0.0"
         }
       }
+    },
+    "shadow-draw-before-layer": {
+      "type": "string",
+      "property-type": "data-constant",
+      "doc": "Specify a layer before which shadows are drawn on the ground. If not specified, shadows are drawn after the last 3D layer. This property does not affect shadows on terrain.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.18.0",
+          "android": "11.18.0",
+          "ios": "11.18.0"
+        }
+      },
+      "experimental": true
     }
   },
   "properties_light_ambient": {
@@ -1323,6 +1360,24 @@
          "doc": "Override the orientation of the model node in euler angles [x, y, z]."
        }
   },
+   "modelLightOverrides": {
+    "light-ambient-color": {
+      "type": "color",
+      "doc": "Override the color of ambient lights."
+    },
+    "light-ambient-intensity": {
+      "type": "number",
+      "doc": "Override the intensity of light-ambient-color (on a scale from 0 to 1)."
+    },
+     "light-directional-color": {
+      "type": "color",
+      "doc": "Override the color of directional lights."
+    },
+    "light-directional-intensity": {
+      "type": "number",
+      "doc": "Override the intensity of light-directional-color (on a scale from 0 to 1)."
+    }
+  },
   "modelNodeOverrides": {
     "*": {
        "type": "modelNodeOverride",
@@ -1380,6 +1435,11 @@
         "units": "degrees",
         "doc": "Orientation of the model in euler angles [x, y, z]."
       },
+      "lightOverrides": {
+        "type": "modelLightOverrides",
+        "required": false,
+        "doc": "A collection of light overrides."
+      },
       "nodeOverrides": {
         "type": "modelNodeOverrides",
         "required": false,
@@ -1428,6 +1488,10 @@
        },
       "doc": "Type of model source to be added. From single models to represent 2D layers to 3D tiled models covering a wide area."
     },
+    "url": {
+      "type": "string",
+      "doc": "A URL to a TileJSON resource. Supported protocols are `http:`, `https:`, and `mapbox://<Tileset ID>`. Required if `tiles` is not provided."
+    },
     "maxzoom": {
       "type": "number",
       "default": 18,
@@ -1442,6 +1506,28 @@
       "type": "array",
       "value": "string",
       "doc": "An array of one or more tile source URLs, as in the TileJSON spec. Requires `batched-model` source type."
+    },
+    "bounds": {
+      "type": "array",
+      "value": "number",
+      "length": 4,
+      "default": [
+        -180,
+        -85.051129,
+        180,
+        85.051129
+      ],
+      "doc": "An array containing the longitude and latitude of the southwest and northeast corners of the source's bounding box in the following order: `[sw.lng, sw.lat, ne.lng, ne.lat]`. When this property is included in a source, no tiles outside of the given bounds are requested by Mapbox GL. Requires `batched-model` source type."
+    },
+    "extra_bounds": {
+      "type": "array",
+      "value": {
+        "type": "array",
+        "value": "number",
+        "length": 4,
+        "doc": "An array containing the longitude and latitude of the southwest and northeast corners of the source's bounding box in the following order: `[sw.lng, sw.lat, ne.lng, ne.lat]`."
+      },
+      "doc": "An array of additional discrete geographic regions where tiles are available. When used alongside the `bounds` property, these regions act as an additional filter - Mapbox GL will only request tiles that are both within the `bounds` and any of the regions defined in `extra_bounds`. When used independently (without `bounds`), Mapbox GL will request tiles that fall within any of the regions in `extra_bounds`. This allows for more fine-grained control over tile requests, particularly when dealing with sparse data coverage. Requires `batched-model` source type."
     },
     "models": {
       "type": "modelSourceModels",
@@ -1597,8 +1683,16 @@
             }
           }
         },
+        "placement-group": {
+          "doc": "Marks a placement priority group relative to other layers, going from lower to higher priority. Symbols from groups with higher priorities will be placed first",
+          "sdk-support": {
+            "basic functionality": {}
+          },
+          "private": true,
+          "experimental": true
+        },
         "clip": {
-          "doc": "Layer that removes 3D content from map.",
+          "doc": "Layer that removes 3D content from map. By default, a clip layer removes landmarks and buildings (`building` layers and fill-extrusions used for buildings) below it, plus the layer types in `clip-layer-types`.",
           "sdk-support": {
             "basic functionality": {
               "js": "3.5.0",
@@ -1617,7 +1711,7 @@
     },
     "source": {
       "type": "string",
-      "doc": "Name of a source description to be used for this layer. Required for all layer types except `background` and `slot`."
+      "doc": "Name of a source description to be used for this layer. Required for all layer types except `background`, `slot`, and `placement-group`."
     },
     "source-layer": {
       "type": "string",
@@ -1662,8 +1756,7 @@
       "type": "array",
       "value": "appearance",
       "supported-layer-types": ["symbol"],
-      "experimental": true,
-      "doc": "Conditional styling applied to symbol layer features based on dynamic conditions. If multiple conditions are true, only the first matching appearance will be applied. Only properties marked with 'Works with appearances' are supported."
+      "doc": "Conditional styling applied to symbol layer features based on dynamic conditions. If multiple conditions are true, only the first matching appearance will be applied. Only properties marked with 'Works with appearances' are supported. Known issue: at the moment having both `appearances` and `text-variable-anchor` in the same layer doesn't work correctly."
     }
   },
   "appearance": {
@@ -1828,6 +1921,21 @@
             "vector"
           ]
         }]
+    },
+    "model-allow-density-reduction": {
+      "type": "boolean",
+      "default": true,
+      "transition": false,
+      "experimental": true,
+      "doc": "If true, the models will be reduced in density based on the zoom level. This is useful for large datasets that may be slow to render.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.18.0",
+          "android": "11.20.0",
+          "ios": "11.18.0"
+        }
+      },
+      "property-type": "data-constant"
     }
   },
   "layout_clip": {
@@ -1840,6 +1948,24 @@
         },
         "symbol": {
           "doc": "If present the clip layer would remove all symbol layers below it."
+        },
+        "raster": {
+          "doc": "If present the clip layer would clip all raster layers below it, per pixel.",
+          "experimental": true,
+          "sdk-support": {
+            "basic functionality": {
+              "js": "3.x.0"
+            }
+          }
+        },
+        "custom": {
+          "doc": "If present the clip layer would clip all custom layers below it, per pixel.",
+          "experimental": true,
+          "sdk-support": {
+            "basic functionality": {
+              "js": "3.x.0"
+            }
+          }
         }
       },
       "default": [],
@@ -1860,12 +1986,108 @@
       "type": "array",
       "value": "string",
       "default": [],
-      "doc": "Removes content from layers with the specified scope. By default all layers are affected. For example specifying `basemap` will only remove content from the Mapbox Standard style layers which have the same scope",
+      "doc": "Removes content from layers with the specified scope. By default, layers in all scopes are affected. Only applies to the layer types in `clip-layer-types`: landmarks and buildings are removed regardless of scope. For example specifying `basemap` will only remove content from the Mapbox Standard style layers which have the same scope",
       "sdk-support": {
         "basic functionality": {
           "js": "3.6.0",
           "android": "11.7.0",
           "ios": "11.7.0"
+        }
+      },
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "clip-layer-layers": {
+      "type": "array",
+      "value": "clipLayerTarget",
+      "default": [],
+      "doc": "Layers and featuresets this clip layer affects, regardless of their position in the layer order or their type. A string entry is the id of a layer in the same style as the clip layer. An object entry references a featureset by `featuresetId`, optionally in the import named by `importId`. Layers of imported styles can only be targeted through their featuresets. When empty (default), the clip layer affects the layers of `clip-layer-types` below it, within `clip-layer-scope`. Fill-extrusion layers that aren't used for buildings are only affected when listed here.",
+      "example": ["my-raster", {"featuresetId": "buildings", "importId": "basemap"}],
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "property-type": "data-constant"
+    },
+    "clip-layer-geometry": {
+      "type": "clipLayerTarget",
+      "doc": "Polygons of other layers to clip with, instead of the clip layer's own `source`: the id of a `fill` layer in the same style as the clip layer, or a featureset referenced by `featuresetId`, optionally in the import named by `importId`, whose `fill` layers are used. A clip layer with `clip-layer-geometry` doesn't set `source`. Where the polygons aren't available, because the import or featureset is missing or still loading, `clip-layer-fallback` applies.",
+      "example": {"featuresetId": "water", "importId": "basemap"},
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "property-type": "data-constant"
+    },
+    "clip-layer-mode": {
+      "type": "enum",
+      "values": {
+        "exclude": {
+          "doc": "Content inside the clip layer's polygons is removed."
+        },
+        "intersect": {
+          "doc": "Content outside the clip layer's polygons is removed."
+        }
+      },
+      "default": "exclude",
+      "doc": "Which content the clip layer removes. Symbols and models are tested at their anchor. Fill-extrusions and buildings are removed when they touch a polygon with `exclude`, and when their center is outside every polygon with `intersect`.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "clip-layer-fallback": {
+      "type": "enum",
+      "values": {
+        "hide": {
+          "doc": "Affected content is hidden where the clip layer's data isn't available."
+        },
+        "show": {
+          "doc": "Affected content is shown where the clip layer's data isn't available, and clipped once the data loads."
+        }
+      },
+      "default": "hide",
+      "doc": "What happens to affected content where the clip layer's data isn't available, because its source is still loading or failed to load. Areas where the source has no data, such as outside its bounds or below its minimum zoom, are not affected. When unset, clip layers that set neither `clip-layer-layers` nor `clip-layer-mode` use `show`.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.x.0"
+        }
+      },
+      "experimental": true,
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "visibility": {
+      "type": "enum",
+      "values": {
+        "visible": {
+          "doc": "The layer is shown."
+        },
+        "none": {
+          "doc": "The layer is not shown."
+        }
+      },
+      "default": "visible",
+      "doc": "Whether this layer is displayed.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.18.0",
+          "android": "11.18.0",
+          "ios": "11.18.0"
         }
       },
       "expression": {
@@ -2134,7 +2356,8 @@
       "default": 0,
       "minimum": 0,
       "maximum": 1,
-      "doc": "Radius of a fill extrusion edge in meters. If not zero, rounds extrusion edges for a smoother appearance.",
+      "doc": "Radius of a fill extrusion edge. If not zero, rounds extrusion edges for a smoother appearance.",
+      "units": "meters",
       "sdk-support": {
         "basic functionality": {
           "js": "3.0.0",
@@ -2149,6 +2372,22 @@
       },
       "expression": {
         "interpolated": false
+      },
+      "property-type": "constant"
+    },
+    "source-max-zoom": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 24,
+      "private": true,
+      "experimental": true,
+      "doc": "The maximum zoom level at which to load and parse source tiles for this layer. When set, tiles are never loaded or re-parsed above this zoom level. At higher zoom levels, the renderer reuses tiles from this zoom level without creating overscaled variants. This reduces the number of tiles parsed and prevents tile-border artifacts for layers like fill-extrusion.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.21.0",
+          "android": "11.21.0",
+          "ios": "11.21.0"
+        }
       },
       "property-type": "constant"
     }
@@ -2166,7 +2405,7 @@
       },
       "default": "visible",
       "doc": "Whether this layer is displayed.",
-      "private": true,      
+      "private": true,
       "sdk-support": {
         "basic functionality": {
           "js": "3.16.0",
@@ -2240,6 +2479,7 @@
       "maximum": 20.0,
       "default": 3.1,
       "doc": "Width of a floor. Think of this as measure how wide each unit should be. This effectively determines the number of units per each floor. Note that this does not affect the ground level facades (i.e. number of windows).",
+      "units": "meters",
       "private": true,
       "property-type": "data-driven",
       "sdk-support": {
@@ -2350,7 +2590,6 @@
       "minimum": 0,
       "units": "meters",
       "doc": "The height of the procedural buildings.",
-      "transition": true,
       "private": true,
       "sdk-support": {
         "basic functionality": {
@@ -2375,7 +2614,6 @@
       "minimum": 0,
       "units": "meters",
       "doc": "The height with which to extrude the base of this layer. Must be less than or equal to `building-height`.",
-      "transition": true,
       "requires": [
         "building-height"
       ],
@@ -2404,11 +2642,10 @@
       "units": "meters",
       "default": 0,
       "minimum": 0,
-      "doc": "The extent of the flood light effect on the walls of the buildings in meters.",
+      "doc": "The extent of the flood light effect on the walls of the buildings.",
       "requires": [
         "lights"
       ],
-      "transition": true,
       "expression": {
         "interpolated": true,
         "parameters": [
@@ -2435,11 +2672,10 @@
       "private": true,
       "units": "meters",
       "default": 0,
-      "doc": "The extent of the flood light effect on the ground beneath the buildings in meters.",
+      "doc": "The extent of the flood light effect on the ground beneath the buildings.",
       "requires": [
         "lights"
       ],
-      "transition": true,
       "expression": {
         "interpolated": true,
         "parameters": [
@@ -2464,10 +2700,8 @@
       "property-type": "data-driven",
       "type": "boolean",
       "private": true,
-      "units": "meters",
       "default": false,
       "doc": "Flips the orientation of the roofs for the buildings. This only affects simple geometries. Namely buildings whose footprints form a quadrilateral. By default (false), the roof ridge takes the direction of the longer edge of the quadrilateral.",
-      "transition": true,
       "requires": [
         "building-roof-shape"
       ],
@@ -2645,9 +2879,9 @@
     },
     "line-z-offset": {
       "type": "number",
-      "experimental": true,
-      "doc": "Vertical offset from ground, in meters. Defaults to 0. This is an experimental property with some known issues:\n * Not supported for globe projection at the moment \n * Elevated line discontinuity is possible on tile borders with terrain enabled \n * Rendering artifacts can happen near line joins and line caps depending on the line styling \n * Rendering artifacts relating to `line-opacity` and `line-blur` \n * Elevated line visibility is determined by layer order \n * Z-fighting issues can happen with intersecting elevated lines \n * Elevated lines don't cast shadows",
+      "doc": "Vertical offset from ground. Not supported for globe projection at the moment.",
       "default": 0,
+      "units": "meters",
       "requires": [
         "line-elevation-reference"
       ],
@@ -2691,7 +2925,6 @@
         }
       },
       "default": "none",
-      "experimental": true,
       "transition": false,
       "sdk-support": {
         "basic functionality": {
@@ -2782,6 +3015,37 @@
         ]
       },
       "property-type": "data-constant"
+    },
+    "line-elevation-ground-scale": {
+      "type": "number",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 1,
+      "doc": "Controls how much the elevation of lines with `line-elevation-reference` set to `sea` scales with terrain exaggeration. A value of 0 keeps the line at a fixed altitude above sea level. A value of 1 scales the elevation proportionally with terrain exaggeration.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.19.0",
+          "android": "11.19.0",
+          "ios": "11.19.0"
+        },
+        "data-driven styling": {
+          "js": "3.19.0",
+          "android": "11.19.0",
+          "ios": "11.19.0"
+        }
+      },
+      "expression": {
+        "interpolated": true,
+        "parameters": [
+          "zoom",
+          "feature",
+          "line-progress"
+        ]
+      },
+      "requires": [
+        "line-z-offset"
+      ],
+      "property-type": "data-driven"
     }
   },
   "layout_symbol": {
@@ -2893,13 +3157,13 @@
       "type": "enum",
       "values": {
         "auto": {
-          "doc": "Sorts symbols by `symbol-sort-key` if set. Otherwise, sorts symbols by their y-position relative to the viewport if `icon-allow-overlap` or `text-allow-overlap` is set to `true` or `icon-ignore-placement` or `text-ignore-placement` is `false`."
+          "doc": "Behaves as `source`, if `symbol-sort-key` is set. Otherwise behaves as `viewport-y`. I.e.: Sorts symbols by `symbol-sort-key` if `symbol-sort-key` is set. Otherwise, sorts symbols by their y-position relative to the viewport if any of the following is set to `true`: `icon-allow-overlap`, `text-allow-overlap`, `icon-ignore-placement`, `text-ignore-placement`. Or else, no sorting is applied; symbols are rendered in the same order as the source data."
         },
         "viewport-y": {
-          "doc": "Sorts symbols by their y-position relative to the viewport if any of the following is set to `true`: `icon-allow-overlap`, `text-allow-overlap`, `icon-ignore-placement`, `text-ignore-placement`."
+          "doc": "Sorts symbols by their y-position relative to the viewport if any of the following is set to `true`: `icon-allow-overlap`, `text-allow-overlap`, `icon-ignore-placement`, `text-ignore-placement`. Otherwise, no sorting is applied; symbols are rendered in the same order as the source data."
         },
         "source": {
-          "doc": "Sorts symbols by `symbol-sort-key` if set. Otherwise, no sorting is applied; symbols are rendered in the same order as the source data."
+          "doc": "Sorts symbols by `symbol-sort-key` if `symbol-sort-key` is set. Otherwise, no sorting is applied; symbols are rendered in the same order as the source data."
         }
       },
       "default": "auto",
@@ -2968,6 +3232,7 @@
       "experimental": true,
       "sdk-support": {
         "basic functionality": {
+          "js": "3.7.0",
           "android": "11.9.0",
           "ios": "11.9.0"
         }
@@ -3133,7 +3398,6 @@
       "minimum": [0.1, 0.1],
       "maximum": [10, 10],
       "experimental": true,
-      "private": true,
       "expression": {
         "interpolated": false
       },
@@ -3650,7 +3914,6 @@
       "minimum": [0.1, 0.1],
       "maximum": [10, 10],
       "experimental": true,
-      "private": true,
       "expression": {
         "interpolated": false
       },
@@ -3870,7 +4133,7 @@
           ]
         }
       ],
-      "doc": "To increase the chance of placing high-priority labels on the map, you can provide an array of `text-anchor` locations: the renderer will attempt to place the label at each location, in order, before moving onto the next label. Use `text-justify: auto` to choose justification based on anchor position. To apply an offset, use the `text-radial-offset` or the two-dimensional `text-offset`.",
+      "doc": "To increase the chance of placing high-priority labels on the map, you can provide an array of `text-anchor` locations: the renderer will attempt to place the label at each location, in order, before moving onto the next label. Use `text-justify: auto` to choose justification based on anchor position. To apply an offset, use the `text-radial-offset` or the two-dimensional `text-offset`. Known issue: at the moment having both `appearances` and `text-variable-anchor` in the same layer doesn't work correctly.",
       "sdk-support": {
         "basic functionality": {
           "js": "0.54.0",
@@ -5514,13 +5777,18 @@
         }
       },
       "distance": {
-        "doc": "Returns the shortest distance in meters between the evaluated feature and the input geometry. The input value can be a valid GeoJSON of type `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon`, `Feature`, or `FeatureCollection`. Distance values returned may vary in precision due to loss in precision from encoding geometries, particularly below zoom level 13.",
+        "doc": "Returns the shortest distance in meters between the evaluated feature and the input geometry. The input value can be a valid GeoJSON of type `Point`, `MultiPoint`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon`, `Feature`, or `FeatureCollection`, or expression that returns a valid GeoJSON. Distance values returned may vary in precision due to loss in precision from encoding geometries, particularly below zoom level 13.",
         "group": "Math",
         "sdk-support": {
           "basic functionality": {
             "js": "3.0.0",
             "android": "9.2.0",
             "ios": "5.9.0"
+          },
+          "expressions support": {
+            "js": "3.29.0",
+            "android": "11.29.0",
+            "ios": "11.29.0"
           }
         }
       },
@@ -5973,7 +6241,8 @@
         ],
         "relaxZoomRestriction": true
       },
-      "doc": "An array of two number values, specifying the vertical range, measured in meters, over which the fog should gradually fade out. When both parameters are set to zero, the fog will be rendered without any vertical constraints.",
+      "doc": "An array of two number values, specifying the vertical range over which the fog should gradually fade out. When both parameters are set to zero, the fog will be rendered without any vertical constraints.",
+      "units": "meters",
       "sdk-support": {
         "basic functionality": {
           "js": "3.0.0",
@@ -6553,13 +6822,6 @@
           "doc": "Projection where objects are of the same scale regardless of whether they are far away or near to the camera. Parallel lines remains parallel and there is no vanishing point."
         }
       },
-      "transition": true,
-      "expression": {
-        "interpolated": true,
-        "parameters": [
-          "zoom"
-        ]
-      },
       "sdk-support": {
         "basic functionality": {
           "js": "3.0.0",
@@ -6777,7 +7039,9 @@
       ],
       "sdk-support": {
         "basic functionality": {
-          "js": "2.6.0"
+          "js": "2.6.0",
+          "android": "11.37.0",
+          "ios": "11.37.0"
         }
       }
     },
@@ -6804,7 +7068,9 @@
       ],
       "sdk-support": {
         "basic functionality": {
-          "js": "2.6.0"
+          "js": "2.6.0",
+          "android": "11.37.0",
+          "ios": "11.37.0"
         }
       }
     }
@@ -7078,7 +7344,7 @@
         ]
       },
       "requires": [
-        "line-pattern"
+        "fill-pattern"
       ],
       "sdk-support": {
         "basic functionality": {
@@ -7117,7 +7383,8 @@
     },
     "fill-z-offset": {
       "type": "number",
-      "doc": "Specifies an uniform elevation in meters. Note: If the value is zero, the layer will be rendered on the ground. Non-zero values will elevate the layer from the sea level, which can cause it to be rendered below the terrain.",
+      "doc": "Specifies an uniform elevation. Note: If the value is zero, the layer will be rendered on the ground. Non-zero values will elevate the layer from the sea level, which can cause it to be rendered below the terrain.",
+      "units": "meters",
       "default": 0,
       "minimum": 0,
       "transition": true,
@@ -7206,7 +7473,7 @@
       "default": 1,
       "minimum": 0,
       "maximum": 1,
-      "doc": "The opacity of the entire fill extrusion layer. This is rendered on a per-layer, not per-feature, basis, and data-driven styling is not available.",
+      "doc": "The opacity of the entire fill extrusion layer. This is rendered on a per-layer, not per-feature, basis, and data-driven styling is not available. When consecutive `fill-extrusion` and `building` layers are semi-transparent, they are rendered together: they occlude each other and are only transparent against other layers. If another layer type is placed between them, each layer is blended separately and later layers are visible through earlier ones.",
       "transition": true,
       "sdk-support": {
         "basic functionality": {
@@ -7352,7 +7619,7 @@
         ]
       },
       "requires": [
-        "line-pattern"
+        "fill-extrusion-pattern"
       ],
       "sdk-support": {
         "basic functionality": {
@@ -7579,7 +7846,8 @@
         ]
       },
       "transition": true,
-      "doc": "The extent of the ambient occlusion effect on the ground beneath the extruded buildings in meters.",
+      "doc": "The extent of the ambient occlusion effect on the ground beneath the extruded buildings.",
+      "units": "meters",
       "requires": [
         "lights"
       ],
@@ -7677,7 +7945,7 @@
       "units": "meters",
       "default": 0,
       "minimum": 0,
-      "doc": "The extent of the flood light effect on the walls of the extruded buildings in meters.",
+      "doc": "The extent of the flood light effect on the walls of the extruded buildings.",
       "requires": [
         "lights"
       ],
@@ -7708,7 +7976,7 @@
       "experimental": true,
       "units": "meters",
       "default": 0,
-      "doc": "The extent of the flood light effect on the ground beneath the extruded buildings in meters. Note: this experimental property is evaluated once per tile, during tile initialization. Changing the property value could trigger tile reload. The `feature-state` styling is deprecated and will get removed soon.",
+      "doc": "The extent of the flood light effect on the ground beneath the extruded buildings. Note: this experimental property is evaluated once per tile, during tile initialization. Changing the property value could trigger tile reload. The `feature-state` styling is deprecated and will get removed soon.",
       "requires": [
         "lights"
       ],
@@ -7824,6 +8092,30 @@
       },
       "property-type": "data-constant"
     },
+    "fill-extrusion-front-cutoff": {
+      "type": "array",
+      "private": true,
+      "experimental": true,
+      "value": "number",
+      "property-type": "data-constant",
+      "transition": false,
+      "expression": {
+        "interpolated": true,
+        "parameters": ["zoom"]
+      },
+      "length": 3,
+      "default": [0.0, 0.0, 1.0],
+      "minimum": [0.0, 0.0, 0.0],
+      "maximum": [1.0, 1.0, 1.0],
+      "doc": "An array for configuring the fade-out effect for the front cutoff of content on pitched map views. It contains three values: start, range and final opacity. The start parameter defines the point at which the fade-out effect begins, with smaller values causing the effect to start earlier. The range parameter specifies how long the fade-out effect will last. A value of 0.0 for range makes content disappear immediately without a fade-out effect. The final opacity determines content opacity at the end of the fade-out effect. A value of 1.0 for final opacity means that the cutoff is completely disabled. Note: The property has no effect on the map if terrain or globe projection is enabled.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.21.0",
+          "android": "11.21.0",
+          "ios": "11.21.0"
+        }
+      }
+    },
     "fill-extrusion-emissive-strength": {
       "type": "number",
       "default": 0,
@@ -7909,7 +8201,7 @@
       "default": 1,
       "minimum": 0,
       "maximum": 1,
-      "doc": "The opacity of the entire procedural buildings layer. This is rendered on a per-layer, not per-feature, basis, and data-driven styling is not available.",
+      "doc": "The opacity of the entire procedural buildings layer. This is rendered on a per-layer, not per-feature, basis, and data-driven styling is not available. When consecutive `fill-extrusion` and `building` layers are semi-transparent, they are rendered together: they occlude each other and are only transparent against other layers. If another layer type is placed between them, each layer is blended separately and later layers are visible through earlier ones.",
       "transition": true,
       "private": true,
       "sdk-support": {
@@ -7985,7 +8277,8 @@
         ]
       },
       "transition": true,
-      "doc": "The extent of the ambient occlusion effect on the ground beneath the procedural buildings in meters.",
+      "doc": "The extent of the ambient occlusion effect on the ground beneath the procedural buildings.",
+      "units": "meters",
       "sdk-support": {
         "basic functionality": {
           "js": "3.16.0",
@@ -8138,7 +8431,7 @@
     },
     "building-cutoff-fade-range": {
       "type": "number",
-      "private": true,      
+      "private": true,
       "default": 0.0,
       "minimum": 0.0,
       "maximum": 1.0,
@@ -8155,6 +8448,30 @@
         }
       },
       "property-type": "data-constant"
+    },
+    "building-front-cutoff": {
+      "type": "array",
+      "private": true,
+      "experimental": true,
+      "value": "number",
+      "property-type": "data-constant",
+      "transition": false,
+      "expression": {
+        "interpolated": true,
+        "parameters": ["zoom"]
+      },
+      "length": 3,
+      "default": [0.0, 0.0, 1.0],
+      "minimum": [0.0, 0.0, 0.0],
+      "maximum": [1.0, 1.0, 1.0],
+      "doc": "An array for configuring the fade-out effect for the front cutoff of content on pitched map views. It contains three values: start, range and final opacity. The start parameter defines the point at which the fade-out effect begins, with smaller values causing the effect to start earlier. The range parameter specifies how long the fade-out effect will last. A value of 0.0 for range makes content disappear immediately without a fade-out effect. The final opacity determines content opacity at the end of the fade-out effect. A value of 1.0 for final opacity means that the cutoff is completely disabled. Note: The property has no effect on the map if terrain or globe projection is enabled.",
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.21.0",
+          "android": "11.21.0",
+          "ios": "11.21.0"
+        }
+      }
     },
     "building-flood-light-color": {
       "property-type": "data-constant",
@@ -8453,7 +8770,7 @@
       "minimum": 0,
       "transition": true,
       "units": "pixels",
-      "doc": "Blur applied to the line, in pixels.",
+      "doc": "Blur applied to the line.",
       "sdk-support": {
         "basic functionality": {
           "js": "0.10.0",
@@ -8726,18 +9043,19 @@
         "interpolated": true,
         "parameters": [
           "zoom",
-          "measure-light"
+          "measure-light",
+          "line-progress"
         ]
       },
       "property-type": "data-driven"
     },
     "line-border-width": {
       "type": "number",
-      "private": true,
       "doc": "The width of the line border. A value of zero means no border.",
       "default": 0.0,
       "minimum": 0.0,
       "transition": true,
+      "units": "pixels",
       "sdk-support": {
         "basic functionality": {
           "js": "3.0.0",
@@ -8762,7 +9080,6 @@
     },
     "line-border-color": {
       "type": "color",
-      "private": true,
       "doc": "The color of the line border. If line-border-width is greater than zero and the alpha value of this color is 0 (default), the color for the border will be selected automatically based on the line color.",
       "default": "rgba(0, 0, 0, 0)",
       "use-theme": true,
@@ -8789,6 +9106,48 @@
       },
       "property-type": "data-driven"
     },
+    "line-border-gradient": {
+      "type": "color",
+      "experimental": true,
+      "doc": "A gradient used to color the border of a line feature at various distances along its length. Defined using a `step` or `interpolate` expression which outputs a color for each corresponding `line-progress` input value. `line-progress` is a percentage of the line feature's total length as measured on the webmercator projected coordinate plane (a `number` between `0` and `1`). Takes precedence over `line-border-color`. Has no effect unless `line-border-width` is greater than zero. Can only be used with GeoJSON sources that specify `\"lineMetrics\": true`.",
+      "example": [
+        "step",
+        [
+          "line-progress"
+        ],
+        "blue",
+        0.5,
+        "gray"
+      ],
+      "use-theme": true,
+      "transition": false,
+      "requires": [
+        {
+          "!": "line-pattern"
+        },
+        {
+          "source": "geojson",
+          "has": {
+            "lineMetrics": true
+          }
+        }
+      ],
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.28.0",
+          "android": "11.28.0",
+          "ios": "11.28.0"
+        },
+        "data-driven styling": {}
+      },
+      "expression": {
+        "interpolated": true,
+        "parameters": [
+          "line-progress"
+        ]
+      },
+      "property-type": "color-ramp"
+    },
     "line-occlusion-opacity": {
       "type": "number",
       "default": 0,
@@ -8809,6 +9168,73 @@
         ]
       },
       "transition": true,
+      "property-type": "data-constant"
+    },
+    "line-blend-mode": {
+      "type": "enum",
+      "values": {
+        "default": { "doc": "Normal non-blended rendering mode." },
+        "multiply": { "doc": "Line features are composited using multiply blending." },
+        "additive": { "doc": "Line features are composited using additive density accumulation with tone mapping." }
+      },
+      "doc": "Controls the blend mode used for rendering line features.",
+      "default": "default",
+      "experimental": true,
+      "private": true,
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.21.0"
+        }
+      },
+      "expression": {
+        "interpolated": false,
+        "parameters": [
+          "zoom"
+        ]
+      },
+      "property-type": "data-constant"
+    },
+    "line-blend-additive-clamp": {
+      "type": "number",
+      "default": 0,
+      "minimum": 0,
+      "doc": "Controls the brightness of lines in additive blend mode. When set to 0 (the default), brightness is adjusted automatically based on the density of lines visible on screen. Increase this value if the lines appear too bright, or decrease it if they appear too faint.",
+      "experimental": true,
+      "private": true,
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.21.0"
+        }
+      },
+      "expression": {
+        "interpolated": true,
+        "parameters": [
+          "zoom"
+        ]
+      },
+      "property-type": "data-constant"
+    },
+    "line-cutout-depth": {
+      "type": "number",
+      "default": 0,
+      "minimum": 0,
+      "units": "meters",
+      "doc": "Depth offset along the camera. When set to a non-zero value, applied cutout opacity is 0.",
+      "experimental": true,
+      "private": true,
+      "transition": true,
+      "sdk-support": {
+        "basic functionality": {
+          "android": "11.29.0",
+          "ios": "11.29.0"
+        }
+      },
+      "expression": {
+        "interpolated": true,
+        "parameters": [
+          "zoom"
+        ]
+      },
       "property-type": "data-constant"
     }
   },
@@ -9163,7 +9589,7 @@
       "minimum": 1,
       "transition": true,
       "units": "pixels",
-      "doc": "Radius of influence of one heatmap point in pixels. Increasing the value makes the heatmap smoother, but less detailed. `queryRenderedFeatures` on heatmap layers will return points within this radius.",
+      "doc": "Radius of influence of one heatmap point. Increasing the value makes the heatmap smoother, but less detailed. `queryRenderedFeatures` on heatmap layers will return points within this radius.",
       "sdk-support": {
         "basic functionality": {
           "js": "0.41.0",
@@ -9334,6 +9760,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "icon-occlusion-opacity": {
@@ -9367,6 +9794,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "icon-emissive-strength": {
@@ -9399,6 +9827,7 @@
           "feature-state"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "text-emissive-strength": {
@@ -9431,6 +9860,7 @@
           "feature-state"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "icon-color": {
@@ -9463,6 +9893,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "icon-halo-color": {
@@ -9495,6 +9926,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "icon-halo-width": {
@@ -9528,6 +9960,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "icon-halo-blur": {
@@ -9561,6 +9994,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "icon-translate": {
@@ -9572,6 +10006,7 @@
         0
       ],
       "transition": true,
+      "appearance": true,
       "units": "pixels",
       "doc": "Distance that the icon's anchor is moved from its original placement. Positive values indicate right and down, while negative values indicate left and up.",
       "requires": [
@@ -9679,6 +10114,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "text-occlusion-opacity": {
@@ -9712,6 +10148,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "text-color": {
@@ -9745,6 +10182,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "text-halo-color": {
@@ -9777,6 +10215,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "text-halo-width": {
@@ -9810,6 +10249,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "text-halo-blur": {
@@ -9843,6 +10283,7 @@
           "measure-light"
         ]
       },
+      "appearance": true,
       "property-type": "data-driven"
     },
     "text-translate": {
@@ -9854,6 +10295,7 @@
         0
       ],
       "transition": true,
+      "appearance": true,
       "units": "pixels",
       "doc": "Distance that the text's anchor is moved from its original placement. Positive values indicate right and down, while negative values indicate left and up.",
       "requires": [
@@ -9983,11 +10425,12 @@
     },
     "symbol-z-offset": {
       "type": "number",
-      "doc": "Specifies an uniform elevation from the ground, in meters.",
+      "doc": "Specifies an uniform elevation from the ground.",
+      "units": "meters",
       "default": 0,
       "minimum": 0,
       "transition": true,
-      "experimental": true,
+      "appearance": true,
       "sdk-support": {
         "basic functionality": {
           "js": "3.7.0",
@@ -10013,6 +10456,56 @@
         ]
       },
       "property-type": "data-driven"
+    },
+    "placement-priority": {
+      "type": "number",
+      "doc": "In-group placement priority. Higher values are placed first within the symbol's placement group.",
+      "default": 0,
+      "minimum": 0,
+      "transition": false,
+      "appearance": true,
+      "expression": {
+        "interpolated": true,
+        "parameters": [
+          "zoom",
+          "pitch",
+          "feature",
+          "feature-state",
+          "measure-light",
+          "distance-from-center"
+        ]
+      },
+      "property-type": "data-driven",
+      "sdk-support": {
+        "basic functionality": {},
+        "data-driven styling": {}
+      },
+      "private": true,
+      "experimental": true
+    },
+    "placement-group": {
+      "type": "string",
+      "doc": "Assigns this symbol layer to the specified placement-group layer, placing its symbols as if they were drawn within that group. When unset, the layer's symbols use an implicitly created placement group located at the same position as the symbol layer.",
+      "transition": false,
+      "appearance": true,
+      "expression": {
+        "interpolated": false,
+        "parameters": [
+          "zoom",
+          "pitch",
+          "feature",
+          "feature-state",
+          "measure-light",
+          "distance-from-center"
+        ]
+      },
+      "property-type": "data-driven",
+      "sdk-support": {
+        "basic functionality": {},
+        "data-driven styling": {}
+      },
+      "private": true,
+      "experimental": true
     }
   },
   "paint_raster": {
@@ -10040,7 +10533,7 @@
     },
     "raster-color": {
       "type": "color",
-      "doc": "Defines a color map by which to colorize a raster layer, parameterized by the `[\"raster-value\"]` expression and evaluated at 256 uniformly spaced steps over the range specified by `raster-color-range`.",
+      "doc": "Defines the color ramp used to colorize a raster layer, parameterized by the `[\"raster-value\"]` expression and evaluated over the range specified by `raster-color-range`. Raster values are spaced evenly across the range by default.",
       "use-theme": true,
       "transition": false,
       "sdk-support": {
@@ -10080,7 +10573,7 @@
           "zoom"
         ]
       },
-      "doc": "When `raster-color` is active, specifies the combination of source RGB channels used to compute the raster value. Computed using the equation `mix.r * src.r + mix.g * src.g + mix.b * src.b + mix.a`. The first three components specify the mix of source red, green, and blue channels, respectively. The fourth component serves as a constant offset and is *not* multipled by source alpha. Source alpha is instead carried through and applied as opacity to the colorized result. Default value corresponds to RGB luminosity.",
+      "doc": "When `raster-color` is active, specifies how the raster value is computed from a non-`rasterarray` source's channels, using the equation `mix.r * src.r + mix.g * src.g + mix.b * src.b + mix.a`. The first three components weight the source's red, green, and blue channels; the fourth is a constant offset and is not multiplied by source alpha. Source alpha is carried through and applied as opacity to the colorized result. The default corresponds to RGB luminosity. `rasterarray` sources ignore this property, as their raster value is decoded directly from the source data.",
       "example": [
         0.2126,
         0.7152,
@@ -10110,7 +10603,7 @@
           "zoom"
         ]
       },
-      "doc": "When `raster-color` is active, specifies the range over which `raster-color` is tabulated. Units correspond to the computed raster value via `raster-color-mix`. For `rasterarray` sources, if `raster-color-range` is unspecified, the source's stated data range is used.",
+      "doc": "When `raster-color` is active, specifies the range of raster values mapped onto the color ramp, from the start of the ramp (low bound) to its end (high bound). For `rasterarray` sources the raster value is the decoded source data in the source's own units, and the source's stated data range is used when this property is unspecified. For other raster sources the raster value is computed from the source's channels via `raster-color-mix`. Defaults to `[0, 1]` when no range is otherwise available.",
       "example": [
         0.5,
         10
@@ -10120,6 +10613,36 @@
           "js": "3.0.0",
           "android": "11.0.0",
           "ios": "11.0.0"
+        }
+      }
+    },
+    "raster-color-scale": {
+      "type": "enum",
+      "doc": "When `raster-color` is active, specifies how raster values are distributed across the color ramp over the range specified by `raster-color-range`.",
+      "values": {
+        "linear": {
+          "doc": "Raster values are spaced evenly across the color ramp."
+        },
+        "log": {
+          "doc": "Raster values are spaced logarithmically, giving more of the color ramp to smaller values. Useful for data concentrated near the low end of a wide range."
+        }
+      },
+      "default": "linear",
+      "requires": [
+        "raster-color",
+        {"source": "raster-array"}
+      ],
+      "expression": {
+        "interpolated": false,
+        "parameters": []
+      },
+      "property-type": "data-constant",
+      "experimental": true,
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.29.0",
+          "android": "11.30.0",
+          "ios": "11.30.0"
         }
       }
     },
@@ -10331,10 +10854,11 @@
     },
     "raster-elevation": {
       "type": "number",
-      "doc": "Specifies an uniform elevation from the ground, in meters.",
+      "doc": "Defines an uniform elevation from the base specified in raster-elevation-reference.",
       "default": 0,
       "minimum": 0,
       "transition": true,
+      "units": "meters",
       "experimental": true,
       "sdk-support": {
         "basic functionality": {
@@ -10348,6 +10872,90 @@
         "parameters": [
           "zoom"
         ]
+      },
+      "property-type": "data-constant"
+    },
+    "raster-elevation-reference": {
+      "type": "enum",
+      "doc": "Selects the base of raster-elevation.",
+      "values": {
+        "sea": {
+          "doc": "Use this mode to elevate raster layers relative to the sea level."
+        },
+        "ground": {
+          "doc": "Use this mode to elevate raster layers relative to the ground's height below them."
+        }
+      },
+      "default": "sea",
+      "transition": false,
+      "experimental": true,
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.19.0",
+          "android": "11.19.0",
+          "ios": "11.19.0"
+        }
+      },
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant"
+    },
+    "raster-mask": {
+      "type": "string",
+      "required": false,
+      "experimental": true,
+      "private": true,
+      "doc": "The id of a `fill` layer in the same style whose polygons should clip this layer. Only the geometry is used: set `fill-opacity` to 0 to keep the layer invisible, but don't hide it with `visibility`, `minzoom` or `maxzoom`. To use a featureset from another import, see `raster-mask-import`. Elevated `fill` layers and `raster-elevation` are not supported. This layer is only drawn where the mask's data has loaded, and not at all if the mask can't be used.",
+      "example": "water",
+      "transition": false,
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.34.0"
+        }
+      },
+      "property-type": "data-constant"
+    },
+    "raster-mask-import": {
+      "type": "string",
+      "required": false,
+      "experimental": true,
+      "private": true,
+      "doc": "The id of an import of this style. When set, `raster-mask` is the id of a featureset of that import instead of a layer id, and the mask is made of the `fill` layers the featureset selects. If the featureset can't be found, or selects no `fill` layers, this layer is not drawn.",
+      "example": "basemap",
+      "transition": false,
+      "requires": [
+        "raster-mask"
+      ],
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.34.0"
+        }
+      },
+      "property-type": "data-constant"
+    },
+    "raster-mask-mode": {
+      "type": "enum",
+      "doc": "Whether this layer is drawn inside or outside the mask.",
+      "values": {
+        "clip-path-intersect": {
+          "doc": "Draw only where the mask layer's geometry covers the map."
+        },
+        "clip-path-exclude": {
+          "doc": "Draw only where the mask layer's geometry does not cover the map."
+        }
+      },
+      "default": "clip-path-intersect",
+      "experimental": true,
+      "private": true,
+      "transition": false,
+      "requires": [
+        "raster-mask"
+      ],
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.34.0"
+        }
       },
       "property-type": "data-constant"
     }
@@ -10481,10 +11089,11 @@
     },
     "raster-particle-elevation": {
       "type": "number",
-      "doc": "Specifies an uniform elevation from the ground, in meters.",
+      "doc": "Defines an uniform elevation from sea level.",
       "default": 0,
       "minimum": 0,
       "transition": true,
+      "units": "meters",
       "sdk-support": {
         "basic functionality": {
           "js": "3.7.0",
@@ -10508,6 +11117,7 @@
       "minimum": 0,
       "maximum": 359,
       "doc": "The direction of the light source used to generate the hillshading with 0 as the top of the viewport if `hillshade-illumination-anchor` is set to `viewport` and due north if `hillshade-illumination-anchor` is set to `map` and no 3d lights enabled. If `hillshade-illumination-anchor` is set to `map` and 3d lights enabled, the direction from 3d lights is used instead.",
+      "units": "degrees",
       "transition": false,
       "sdk-support": {
         "basic functionality": {
@@ -10910,7 +11520,8 @@
       "minimum": 0,
       "maximum": 180,
       "transition": false,
-      "doc": "The angular distance (measured in degrees) from `sky-gradient-center` up to which the gradient extends. A value of 180 causes the gradient to wrap around to the opposite direction from `sky-gradient-center`.",
+      "doc": "The angular distance from `sky-gradient-center` up to which the gradient extends. A value of 180 causes the gradient to wrap around to the opposite direction from `sky-gradient-center`.",
+      "units": "degrees",
       "sdk-support": {
         "basic functionality": {
           "js": "2.0.0",
@@ -11129,7 +11740,8 @@
         }
       },
       "transition": true,
-      "doc": "The translation of the model in meters in form of [longitudal, latitudal, altitude] offsets."
+      "units": "meters",
+      "doc": "The translation of the model in form of [longitudal, latitudal, altitude] offsets."
     },
     "model-color": {
       "type": "color",
@@ -11364,7 +11976,7 @@
       "default": [0.0, 0.0, 1.0],
       "minimum": [0.0, 0.0, 0.0],
       "maximum": [1.0, 1.0, 1.0],
-      "doc": "An array for configuring the fade-out effect for the front cutoff of content on pitched map views. It contains three values: start, range and final opacity. The start parameter defines the point at which the fade-out effect begins, with smaller values causing the effect to start earlier. The range parameter specifies how long the fade-out effect will last. A value of 0.0 for range makes content disappear immediately without a fade-out effect. The final opacity determines content opacity at the end of the fade-out effect. A value of 1.0 for final opacity means that the cutoff is completely disabled.",
+      "doc": "An array for configuring the fade-out effect for the front cutoff of content on pitched map views. It contains three values: start, range and final opacity. The start parameter defines the point at which the fade-out effect begins, with smaller values causing the effect to start earlier. The range parameter specifies how long the fade-out effect will last. A value of 0.0 for range makes content disappear immediately without a fade-out effect. The final opacity determines content opacity at the end of the fade-out effect. A value of 1.0 for final opacity means that the cutoff is completely disabled. Note: The property has no effect on the map if terrain or globe projection is enabled.",
       "sdk-support": {
         "basic functionality": {
           "js": "3.5.0"
@@ -11373,7 +11985,7 @@
     },
     "model-elevation-reference": {
       "type": "enum",
-      "doc": "Selects the base of the model. Some modes might require precomputed elevation data in the tileset.",
+      "doc": "Selects the base of the model. Some modes might require precomputed elevation data in the tileset. When using vector tiled source as the model layer source and hd-road-markup elevation reference, this property acts as layout property and elevation is evaluated only in tile loading time.",
       "values": {
         "sea": {
           "doc": "Elevated rendering is enabled. Use this mode to elevate models relative to the sea level."
@@ -11396,6 +12008,36 @@
           "js": "3.17.0",
           "android": "11.10.0",
           "ios": "11.10.0"
+        }
+      }
+    },
+    "model-line-cutout-mode": {
+      "type": "enum",
+      "doc": "Selects the way the line cutout effect is applied to the model.",
+      "default": "enabled",
+      "values": {
+        "enabled": {
+          "doc": "The model receives the cutout without any special handling."
+        },
+        "disabled": {
+          "doc": "The cutout effect is disabled for the model."
+        },
+        "enabled-above-cutout": {
+          "doc": "Only enabled if the model is above the cutout plane, such as for models above cut tunnels."
+        }
+      },
+      "transition": false,
+      "expression": {
+        "interpolated": false
+      },
+      "property-type": "data-constant",
+      "experimental": true,
+      "private": true,
+      "sdk-support": {
+        "basic functionality": {
+          "js": "3.26.0",
+          "android": "11.26.0",
+          "ios": "11.26.0"
         }
       }
     }

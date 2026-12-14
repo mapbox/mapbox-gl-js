@@ -2,8 +2,12 @@
   "version": 8,
   "metadata": {
     "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4295"],
       "height": 256,
-      "allowed": 0.0005
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0005},
+        {"platform-tag-contains": "native-android-gl-mali", "threshold": 0.0025}
+      ]
     }
   },
   "center": [

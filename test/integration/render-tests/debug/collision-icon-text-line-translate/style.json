@@ -4,7 +4,10 @@
     "test": {
       "collisionDebug": true,
       "height": 1000,
-      "width" : 1000
+      "width" : 1000,
+      "image-threshold": [
+        {"platform-tag-contains": "metal", "threshold": 0.0003}
+      ]
     }
   },
   "center": [

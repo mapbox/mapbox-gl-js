@@ -27,6 +27,7 @@ export type LayoutProps = {
     "line-cross-slope": DataConstantProperty<number>;
     "visibility": DataConstantProperty<"visible" | "none">;
     "line-width-unit": DataConstantProperty<"pixels" | "meters">;
+    "line-elevation-ground-scale": DataDrivenProperty<number>;
 };
 let layout: Properties<LayoutProps>;
 export const getLayoutProperties = (): Properties<LayoutProps> => layout || (layout = new Properties({
@@ -40,6 +41,7 @@ export const getLayoutProperties = (): Properties<LayoutProps> => layout || (lay
     "line-cross-slope": new DataConstantProperty(styleSpec["layout_line"]["line-cross-slope"]),
     "visibility": new DataConstantProperty(styleSpec["layout_line"]["visibility"]),
     "line-width-unit": new DataConstantProperty(styleSpec["layout_line"]["line-width-unit"]),
+    "line-elevation-ground-scale": new DataDrivenProperty(styleSpec["layout_line"]["line-elevation-ground-scale"]),
 }));
 
 export type PaintProps = {
@@ -61,11 +63,16 @@ export type PaintProps = {
     "line-emissive-strength": DataDrivenProperty<number>;
     "line-border-width": DataDrivenProperty<number>;
     "line-border-color": DataDrivenProperty<Color>;
+    "line-border-gradient": ColorRampProperty;
     "line-occlusion-opacity": DataConstantProperty<number>;
+    "line-blend-mode": DataConstantProperty<"default" | "multiply" | "additive">;
+    "line-blend-additive-clamp": DataConstantProperty<number>;
+    "line-cutout-depth": DataConstantProperty<number>;
     "line-color-use-theme": DataDrivenProperty<string>;
     "line-gradient-use-theme": DataDrivenProperty<string>;
     "line-trim-color-use-theme": DataDrivenProperty<string>;
     "line-border-color-use-theme": DataDrivenProperty<string>;
+    "line-border-gradient-use-theme": DataDrivenProperty<string>;
 };
 
 let paint: Properties<PaintProps>;
@@ -88,9 +95,14 @@ export const getPaintProperties = (): Properties<PaintProps> => paint || (paint 
     "line-emissive-strength": new DataDrivenProperty(styleSpec["paint_line"]["line-emissive-strength"]),
     "line-border-width": new DataDrivenProperty(styleSpec["paint_line"]["line-border-width"]),
     "line-border-color": new DataDrivenProperty(styleSpec["paint_line"]["line-border-color"]),
+    "line-border-gradient": new ColorRampProperty(styleSpec["paint_line"]["line-border-gradient"]),
     "line-occlusion-opacity": new DataConstantProperty(styleSpec["paint_line"]["line-occlusion-opacity"]),
+    "line-blend-mode": new DataConstantProperty(styleSpec["paint_line"]["line-blend-mode"]),
+    "line-blend-additive-clamp": new DataConstantProperty(styleSpec["paint_line"]["line-blend-additive-clamp"]),
+    "line-cutout-depth": new DataConstantProperty(styleSpec["paint_line"]["line-cutout-depth"]),
     "line-color-use-theme": new DataDrivenProperty({"type":"string","default":"default","property-type":"data-driven"}),
     "line-gradient-use-theme": new DataDrivenProperty({"type":"string","default":"default","property-type":"data-driven"}),
     "line-trim-color-use-theme": new DataDrivenProperty({"type":"string","default":"default","property-type":"data-driven"}),
     "line-border-color-use-theme": new DataDrivenProperty({"type":"string","default":"default","property-type":"data-driven"}),
+    "line-border-gradient-use-theme": new DataDrivenProperty({"type":"string","default":"default","property-type":"data-driven"}),
 }));

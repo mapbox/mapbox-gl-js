@@ -4,6 +4,8 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Language and worldview pickers driving `setLanguage`/`setWorldview`, synced to the URL, with per-worldview borders.">
+    <meta name="mapbox:role" content="feature">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <style>
         body { margin: 0; padding: 0; }
@@ -128,11 +130,10 @@
     </div>
 </div>
 
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
+import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
 import {getAccessToken} from './access_token_generated.js';
 
-mapboxgl.accessToken = getAccessToken();
 
 const url = new URL(window.location);
 const language = document.getElementById('language');
@@ -144,6 +145,7 @@ const worldviewSearchParam = url.searchParams.get('worldview');
 if (worldviewSearchParam) worldview.value = worldviewSearchParam;
 
 var map = window.map = new mapboxgl.Map({
+    accessToken: getAccessToken(),
     container: 'map',
     devtools: true,
     zoom: 12.5,
@@ -155,7 +157,6 @@ var map = window.map = new mapboxgl.Map({
 });
 
 map.addControl(new mapboxgl.ScaleControl());
-mapboxgl.setRTLTextPlugin('https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-rtl-text/v0.3.0/mapbox-gl-rtl-text.js');
 
 map.on('style.load', () => {
     map.addSource('mapbox://mapbox.mapbox-streets-v8-i18n', {

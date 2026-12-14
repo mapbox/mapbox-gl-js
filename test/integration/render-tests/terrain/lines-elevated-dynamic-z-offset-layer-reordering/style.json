@@ -4,10 +4,12 @@
     "test": {
       "height": 300,
       "width": 512,
-      "allowed": 0.0021,
       "operations": [
         ["setZoom", 12],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0021}
       ]
     }
   },

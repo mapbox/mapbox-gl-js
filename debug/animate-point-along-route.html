@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <title>Animate a point along a route</title>
 <meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="description" content="A symbol flown along a great-circle route with `setData` per frame, replayable, in mercator or globe.">
+<meta name="mapbox:role" content="feature">
+<meta name="mapbox:in-release-testing" content="true">
 <style>
     body { margin: 0; padding: 0; }
     #map { position: absolute; top: 0; bottom: 0; width: 100%; }
@@ -43,14 +46,14 @@
 </div>
 
 <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
-import {getAccessToken} from './access_token_generated.js';
+    import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
+    import {getAccessToken} from './access_token_generated.js';
 
-mapboxgl.accessToken = getAccessToken();
     /* globals turf */
 
     const map = new mapboxgl.Map({
+        accessToken: getAccessToken(),
         container: 'map',
         devtools: true,
         style: 'mapbox://styles/mapbox/streets-v11',

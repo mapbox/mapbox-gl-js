@@ -11,6 +11,10 @@
       "queryGeometry": [
         [224, 154],
         [322, 247]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1872"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: multiple model layers with the same source - MAPS3D-1872"}
       ]
     }
   },

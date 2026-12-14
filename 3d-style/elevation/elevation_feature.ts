@@ -1,24 +1,69 @@
 import {vec2, vec3} from "gl-matrix";
 import {register} from '../../src/util/web_worker_transfer';
-import assert from 'assert';
+import assert from '../../src/style-spec/util/assert';
 import {ElevationFeatureParser} from "./elevation_feature_parser";
 import {tileToMeter} from "../../src/geo/mercator_coordinate";
 import {Ray2D} from "../../src/util/primitives";
-import {clamp, smoothstep} from "../../src/util/util";
-import {MARKUP_ELEVATION_BIAS, PROPERTY_ELEVATION_ID} from "./elevation_constants";
+import {clamp, smoothstep, type Range} from "../../src/util/util";
+import {MARKUP_ELEVATION_BIAS} from "./elevation_constants";
 import EXTENT from "../../src/style-spec/data/extent";
 import Point from "@mapbox/point-geometry";
 import {number as interpolate} from '../../src/style-spec/util/interpolate';
+import {mulberry32} from '../../src/style-spec/util/random';
+
+// Module-level scratch: instance fields would be dropped by Object.create across the worker boundary.
+const scratchVec2: [vec2, vec2, vec2, vec2, vec2, vec2, vec2] = [vec2.create(), vec2.create(), vec2.create(), vec2.create(), vec2.create(), vec2.create(), vec2.create()];
+// Separate scratch pair — getClosestEdge may run during the merge.
+const _mergeSafeMin = vec2.create();
+const _mergeSafeMax = vec2.create();
 
 import type {VectorTileLayer} from "@mapbox/vector-tile";
 import type {CanonicalTileID} from "../../src/source/tile_id";
-import type {BucketFeature} from "../../src/data/bucket";
 import type {Bounds} from "../../src/style-spec/util/geometry_util";
+import type {Transferable} from '../../src/types/transferable';
+
+type SerializedPoint = {x: number; y: number};
+type SerializedSafeArea = {min: SerializedPoint; max: SerializedPoint};
+type SerializedVec2Pair = [number, number];
+
+type SerializedElevationFeature = {
+    id: number;
+    constantHeight?: number;
+    heightRange: Range;
+    safeArea: SerializedSafeArea;
+    vertices?: Array<{position: SerializedVec2Pair; height: number; extent: number; index?: number}>;
+    vertexProps?: Array<{dir: SerializedVec2Pair}>;
+    edges?: Array<Edge>;
+    edgeProps?: Array<{vec: SerializedVec2Pair; dir: SerializedVec2Pair; len: number}>;
+};
+
+function vec2ToPair(v: vec2): SerializedVec2Pair {
+    return [v[0], v[1]];
+}
+
+function pairToVec2(p: SerializedVec2Pair): vec2 {
+    return vec2.fromValues(p[0], p[1]);
+}
+
+function safeAreaToPayload(safeArea: Bounds): SerializedSafeArea {
+    return {
+        min: {x: safeArea.min.x, y: safeArea.min.y},
+        max: {x: safeArea.max.x, y: safeArea.max.y},
+    };
+}
+
+function safeAreaFromPayload(safeArea: SerializedSafeArea): Bounds {
+    return {
+        min: new Point(safeArea.min.x, safeArea.min.y),
+        max: new Point(safeArea.max.x, safeArea.max.y),
+    };
+}
 
 export interface Vertex {
     position: vec2;
     height: number;
     extent: number;
+    index?: number;
 }
 
 export interface Edge {
@@ -36,11 +81,6 @@ interface EdgeProps {
     len: number;    // magnitude(vec)
 }
 
-export interface Range {
-    min: number;
-    max: number;
-}
-
 // Hard-coded depth after which roads are rendered as tunnels
 const TUNNEL_THRESHOLD_METERS = 5.0;
 
@@ -48,27 +88,30 @@ export class EdgeIterator {
 
     feature: ElevationFeature;
     metersToTile: number;
+    sampler: ElevationFeatureSampler | null;
     index: number;
 
-    constructor(feature: ElevationFeature, metersToTile: number) {
+    constructor(feature: ElevationFeature, metersToTile: number, sampler: ElevationFeatureSampler | null = null) {
         this.feature = feature;
         this.metersToTile = metersToTile;
+        this.sampler = sampler;
         this.index = 0;
     }
 
     get(): [Point, Point] {
         assert(this.index < this.feature.vertices.length);
 
-        const vertex = this.feature.vertices[this.index];
-        const dir = this.feature.vertexProps[this.index].dir;
+        const vertex = this.feature.vertices[this.index]!;
+        const dir = this.feature.vertexProps[this.index]!.dir;
 
         // Compute perpendicular split line
         const perpX = dir[1];
         const perpY = -dir[0];
         const dist = (vertex.extent + 1) * this.metersToTile;
+        const position = this.sampler ? this.sampler.pointTransform(vertex.position) : vertex.position;
 
-        const a = new Point(Math.trunc(vertex.position[0] + perpX * dist), Math.trunc(vertex.position[1] + perpY * dist));
-        const b = new Point(Math.trunc(vertex.position[0] - perpX * dist), Math.trunc(vertex.position[1] - perpY * dist));
+        const a = new Point(Math.trunc(position[0] + perpX * dist), Math.trunc(position[1] + perpY * dist));
+        const b = new Point(Math.trunc(position[0] - perpX * dist), Math.trunc(position[1] - perpY * dist));
 
         return [a, b];
     }
@@ -89,6 +132,8 @@ export class ElevationFeature {
     id: number;
     constantHeight: number | undefined;
     heightRange: Range;
+    // Original tile boundaries of the elevation curve scaled to the current zoom level. Useful when e.g. a
+    // continuous bridge split into adjacent tiles (two elevation features) is joined into one on a lower zoom tile.
     safeArea: Bounds;
     vertices = new Array<Vertex>();
     vertexProps = new Array<VertexProps>();
@@ -99,19 +144,22 @@ export class ElevationFeature {
         // Ensure that if constantHeight is not provided then vertices, edges, and metersToTile must be provided
         assert(constantHeight == null ? vertices != null && edges != null && metersToTile != null : true);
         this.id = id;
-        this.heightRange = {min: constantHeight, max: constantHeight};
+        this.heightRange = {min: constantHeight!, max: constantHeight!};
         this.safeArea = safeArea;
         this.constantHeight = constantHeight;
 
-        if (this.constantHeight != null || (this.constantHeight == null && vertices.length === 0)) return;
+        if (this.constantHeight != null || (this.constantHeight == null && vertices!.length === 0)) return;
 
-        this.vertices = vertices;
-        this.edges = edges;
+        this.vertices = vertices!;
+        this.edges = edges!;
+        for (let i = 0; i < this.vertices.length; i++) {
+            this.vertices[i]!.index = this.vertices[i]!.index !== undefined ? this.vertices[i]!.index : i;
+        }
 
         // Check that edges are valid
         this.edges = this.edges.filter(edge => edge.a < this.vertices.length &&
             edge.b < this.vertices.length &&
-            !vec2.exactEquals(this.vertices[edge.a].position, this.vertices[edge.b].position)
+            !vec2.exactEquals(this.vertices[edge.a]!.position, this.vertices[edge.b]!.position)
         );
 
         this.heightRange = {min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY};
@@ -123,8 +171,8 @@ export class ElevationFeature {
         }
 
         for (const edge of this.edges) {
-            const a = this.vertices[edge.a].position;
-            const b = this.vertices[edge.b].position;
+            const a = this.vertices[edge.a]!.position;
+            const b = this.vertices[edge.b]!.position;
 
             const vec = vec2.subtract(vec2.create(), b, a);
             const len = vec2.length(vec);
@@ -132,8 +180,8 @@ export class ElevationFeature {
 
             this.edgeProps.push({vec, dir, len});
 
-            const dirA = this.vertexProps[edge.a].dir;
-            const dirB = this.vertexProps[edge.b].dir;
+            const dirA = this.vertexProps[edge.a]!.dir;
+            const dirB = this.vertexProps[edge.b]!.dir;
 
             // Accumulate direction vectors for vertices
             vec2.add(dirA, dirA, dir);
@@ -149,7 +197,7 @@ export class ElevationFeature {
         // Perform additional tessellation step where edges are split into two
         // if they would generate geometry that deviates too much from a planar surface.
         // This is done to reduce z-clipping with between stackable polygons.
-        this.tessellate(metersToTile);
+        this.tessellate(metersToTile!);
     }
 
     // Sample point at the provided location
@@ -165,10 +213,10 @@ export class ElevationFeature {
         }
 
         const [idx, t] = closestEdge;
-        const aIdx = this.edges[idx].a;
-        const bIdx = this.edges[idx].b;
+        const aIdx = this.edges[idx]!.a;
+        const bIdx = this.edges[idx]!.b;
 
-        return interpolate(this.vertices[aIdx].height, this.vertices[bIdx].height, t);
+        return interpolate(this.vertices[aIdx]!.height, this.vertices[bIdx]!.height, t);
     }
 
     computeSlopeNormal(point: Point, metersToTile: number): vec3 {
@@ -177,11 +225,11 @@ export class ElevationFeature {
         if (!closestEdge) return vec3.fromValues(0, 0, 1);
 
         const edgeIdx = closestEdge[0];
-        const edge = this.edges[edgeIdx];
-        const a = this.vertices[edge.a];
-        const b = this.vertices[edge.b];
+        const edge = this.edges[edgeIdx]!;
+        const a = this.vertices[edge.a]!;
+        const b = this.vertices[edge.b]!;
 
-        const vec = this.edgeProps[edgeIdx].vec;
+        const vec = this.edgeProps[edgeIdx]!.vec;
         const edgeVec = vec3.fromValues(vec[0], vec[1], (b.height - a.height) * metersToTile);
         const norm = vec3.fromValues(edgeVec[1], -edgeVec[0], 0.0);
         vec3.cross(norm, norm, edgeVec);
@@ -190,19 +238,10 @@ export class ElevationFeature {
         return len > 0.0 ? vec3.scale(norm, norm, 1.0 / len) : vec3.set(norm, 0, 0, 1);
     }
 
-    // Safe area describes original tile boundaries of the elevation curve scaled to the current zoom level.
-    // This is useful in cases where e.g. a continuous bridge that's been initially split into adjacent tiles,
-    // and hence into two different elevation features, is cojoined into one on a lower zoom level tile.
-    getSafeArea() {
-        return this.safeArea;
-    }
-
     // Returns true whether this elevation feature describes a tunnel
     isTunnel() {
         return this.heightRange.max <= -TUNNEL_THRESHOLD_METERS;
     }
-
-    private  _tmpVec2 = [vec2.create(), vec2.create(), vec2.create(), vec2.create(), vec2.create(), vec2.create(), vec2.create()];
 
     private getClosestEdge(point: Point): [number, number] | undefined {
         if (this.edges.length === 0) {
@@ -213,24 +252,24 @@ export class ElevationFeature {
         let closestDist = Number.POSITIVE_INFINITY;
         let closestT = 0.0;
 
-        const [pa, pb, papb, paPoint, aPoint, perpDir, pointVec] = this._tmpVec2;
+        const [pa, pb, papb, paPoint, aPoint, perpDir, pointVec] = scratchVec2;
 
         vec2.set(pointVec, point.x, point.y);
         // The ray direction will be updated for each iteration of the loop.
-        const ray = new Ray2D(pointVec, null);
+        const ray = new Ray2D(pointVec, null!);
 
         for (let i = 0; i < this.edges.length; i++) {
-            const edge = this.edges[i];
-            const edgeDir = this.edgeProps[i].dir;
+            const edge = this.edges[i]!;
+            const edgeDir = this.edgeProps[i]!.dir;
             ray.dir = edgeDir;
 
             // Both end points of the edge have "direction" property which is the average direction
             // of the connected edges. For this reason a simplified quadrilateral interpolation is required.
-            const a = this.vertices[edge.a].position;
-            const b = this.vertices[edge.b].position;
+            const a = this.vertices[edge.a]!.position;
+            const b = this.vertices[edge.b]!.position;
 
-            const paResult = ray.intersectsPlane(a, this.vertexProps[edge.a].dir, pa);
-            const pbResult = ray.intersectsPlane(b, this.vertexProps[edge.b].dir, pb);
+            const paResult = ray.intersectsPlane(a, this.vertexProps[edge.a]!.dir, pa);
+            const pbResult = ray.intersectsPlane(b, this.vertexProps[edge.b]!.dir, pb);
 
             if (!paResult || !pbResult) {
                 continue;
@@ -243,7 +282,7 @@ export class ElevationFeature {
             const clampedT = clamp(t, 0.0, 1.0);
 
             // Use manhattan distance instead of euclidean one in order to distinguish the correct line.
-            const distAlongLine = Math.abs((t - clampedT) * this.edgeProps[i].len);
+            const distAlongLine = Math.abs((t - clampedT) * this.edgeProps[i]!.len);
             vec2.subtract(aPoint, pointVec, a);
             vec2.set(perpDir, edgeDir[1], -edgeDir[0]);
             const perpDist = Math.abs(vec2.dot(aPoint, perpDir));
@@ -269,8 +308,8 @@ export class ElevationFeature {
         const bPerp = vec3.create();
 
         for (let i = this.edges.length - 1; i >= 0; --i) {
-            const a = this.edges[i].a;
-            const b = this.edges[i].b;
+            const a = this.edges[i]!.a;
+            const b = this.edges[i]!.b;
 
             // Try to approximate how much the surface generated by perpendicular vectors at both edge end points
             // deviates from a planar surface. This is done by computing the closest distance between the two
@@ -278,10 +317,10 @@ export class ElevationFeature {
             //
             // This step is required to reduce z-fighting/z-clipping when using the elevation feature to compute
             // elevation for multiple geometries (with different topology) stacked on top of each other
-            const {position: aTilePos, height: aHeight, extent: aExtent} = this.vertices[a];
-            const {position: bTilePos, height: bHeight, extent: bExtent} = this.vertices[b];
-            const aDir = this.vertexProps[a].dir;
-            const bDir = this.vertexProps[b].dir;
+            const {position: aTilePos, height: aHeight, extent: aExtent} = this.vertices[a]!;
+            const {position: bTilePos, height: bHeight, extent: bExtent} = this.vertices[b]!;
+            const aDir = this.vertexProps[a]!.dir;
+            const bDir = this.vertexProps[b]!.dir;
 
             vec3.set(aPos, aTilePos[0] / metersToTile, aTilePos[1] / metersToTile, aHeight);
             vec3.set(bPos, bTilePos[0] / metersToTile, bTilePos[1] / metersToTile, bHeight);
@@ -308,6 +347,7 @@ export class ElevationFeature {
                 position: vec2.scale(pos, pos, 0.5),
                 height: 0.5 * (aHeight + bHeight),
                 extent: 0.5 * (aExtent + bExtent),
+                index: 0.5 * ((this.vertices[a]!.index !== undefined ? this.vertices[a]!.index : a) + (this.vertices[b]!.index !== undefined ? this.vertices[b]!.index : b)),
             });
 
             const dir = vec2.add(vec2.create(), aDir, bDir);
@@ -319,7 +359,7 @@ export class ElevationFeature {
             this.edges.push({a, b: mid});
             this.edges.push({a: mid, b});
 
-            const edgeVec = vec2.subtract(vec2.create(), this.vertices[mid].position, aTilePos);
+            const edgeVec = vec2.subtract(vec2.create(), this.vertices[mid]!.position, aTilePos);
             const edgeLen = vec2.length(edgeVec);
             const edgeDir = vec2.scale(vec2.create(), edgeVec, 1.0 / edgeLen);
             const props: EdgeProps = {
@@ -363,6 +403,85 @@ export class ElevationFeature {
         const vecB = vec3.lerp(bVec, bStart, bEnd, t);
         return vec3.squaredDistance(vecA, vecB);
     }
+
+    /// Encode as plain number pairs — structured-clone would detach the Float32Array backing buffers.
+    static serialize(feature: ElevationFeature, _transferables?: Set<Transferable>): SerializedElevationFeature {
+        const payload: SerializedElevationFeature = {
+            id: feature.id,
+            heightRange: {min: feature.heightRange.min, max: feature.heightRange.max},
+            safeArea: safeAreaToPayload(feature.safeArea),
+        };
+
+        if (feature.constantHeight != null) {
+            payload.constantHeight = feature.constantHeight;
+            return payload;
+        }
+
+        if (feature.vertices.length === 0) {
+            payload.vertices = [];
+            payload.vertexProps = [];
+            payload.edges = [];
+            payload.edgeProps = [];
+            return payload;
+        }
+
+        payload.vertices = feature.vertices.map((vertex) => ({
+            position: vec2ToPair(vertex.position),
+            height: vertex.height,
+            extent: vertex.extent,
+            index: vertex.index,
+        }));
+        payload.vertexProps = feature.vertexProps.map((props) => ({dir: vec2ToPair(props.dir)}));
+        payload.edges = feature.edges.map((edge) => ({a: edge.a, b: edge.b}));
+        payload.edgeProps = feature.edgeProps.map((props) => ({
+            vec: vec2ToPair(props.vec),
+            dir: vec2ToPair(props.dir),
+            len: props.len,
+        }));
+        return payload;
+    }
+
+    static deserialize(input: SerializedElevationFeature): ElevationFeature {
+        const safeArea = safeAreaFromPayload(input.safeArea);
+
+        if (input.constantHeight != null) {
+            return new ElevationFeature(input.id, safeArea, input.constantHeight);
+        }
+
+        if (!input.vertices || input.vertices.length === 0) {
+            const empty = Object.create(ElevationFeature.prototype) as ElevationFeature;
+            empty.id = input.id;
+            empty.constantHeight = undefined;
+            empty.heightRange = {min: input.heightRange.min, max: input.heightRange.max};
+            empty.safeArea = safeArea;
+            empty.vertices = [];
+            empty.vertexProps = [];
+            empty.edges = [];
+            empty.edgeProps = [];
+            return empty;
+        }
+
+        const copy = Object.create(ElevationFeature.prototype) as ElevationFeature;
+        copy.id = input.id;
+        copy.constantHeight = undefined;
+        copy.heightRange = {min: input.heightRange.min, max: input.heightRange.max};
+        copy.safeArea = safeArea;
+        copy.vertices = input.vertices.map((vertex) => ({
+            position: pairToVec2(vertex.position),
+            height: vertex.height,
+            extent: vertex.extent,
+            index: vertex.index,
+        }));
+        // Optional arrays: degrade to [] when absent (same as edges / edgeProps below).
+        copy.vertexProps = (input.vertexProps || []).map((props) => ({dir: pairToVec2(props.dir)}));
+        copy.edges = (input.edges || []).map((edge) => ({a: edge.a, b: edge.b}));
+        copy.edgeProps = (input.edgeProps || []).map((props) => ({
+            vec: pairToVec2(props.vec),
+            dir: pairToVec2(props.dir),
+            len: props.len,
+        }));
+        return copy;
+    }
 }
 
 export abstract class ElevationFeatures {
@@ -399,11 +518,11 @@ export abstract class ElevationFeatures {
             }
 
             // Match vertex range [vCurrent, vEnd) for this feature
-            while (vCurrent !== vEnd && vertices[vCurrent].id < feature.id) {
+            while (vCurrent !== vEnd && vertices[vCurrent]!.id < feature.id) {
                 vCurrent++;
             }
 
-            if (vCurrent === vEnd || vertices[vCurrent].id !== feature.id) {
+            if (vCurrent === vEnd || vertices[vCurrent]!.id !== feature.id) {
                 continue;
             }
 
@@ -413,11 +532,11 @@ export abstract class ElevationFeatures {
             // Extract edges with adjacent index values
             const vFirst = vCurrent;
 
-            while (vCurrent !== vEnd && vertices[vCurrent].id === feature.id) {
-                const vertex = vertices[vCurrent];
-                outVertices.push({position: vertex.position, height: vertex.height, extent: vertex.extent});
+            while (vCurrent !== vEnd && vertices[vCurrent]!.id === feature.id) {
+                const vertex = vertices[vCurrent]!;
+                outVertices.push({position: vertex.position, height: vertex.height, extent: vertex.extent, index: vertex.idx});
 
-                if (vCurrent !== vFirst && vertices[vCurrent - 1].idx === vertex.idx - 1) {
+                if (vCurrent !== vFirst && vertices[vCurrent - 1]!.idx === vertex.idx - 1) {
                     const idx = vCurrent - vFirst;
                     outEdges.push({a: idx - 1, b: idx});
                 }
@@ -431,19 +550,11 @@ export abstract class ElevationFeatures {
         }
 
         // Ensure that features are sorted by id
-        assert(elevationFeatures.every((feature, index, array) => index === 0 || array[index - 1].id <= feature.id));
+        assert(elevationFeatures.every((feature, index, array) => index === 0 || array[index - 1]!.id <= feature.id));
 
         return elevationFeatures;
     }
 
-    static getElevationFeature(feature: BucketFeature, elevationFeatures?: ElevationFeature[]): ElevationFeature | undefined {
-        if (!elevationFeatures) return undefined;
-
-        const value = +feature.properties[PROPERTY_ELEVATION_ID];
-        if (Number.isNaN(value)) return undefined;
-
-        return elevationFeatures.find(f => f.id === value);
-    }
 }
 
 export class ElevationFeatureSampler {
@@ -461,6 +572,15 @@ export class ElevationFeatureSampler {
         this.zScale = Math.pow(2.0, elevationTileId.z - sampleTileId.z);
         this.xOffset = (sampleTileId.x * this.zScale - elevationTileId.x) * EXTENT;
         this.yOffset = (sampleTileId.y * this.zScale - elevationTileId.y) * EXTENT;
+    }
+
+    pointTransform(point: vec2): vec2 {
+        return vec2.fromValues(point[0] * this.zScale + this.xOffset, point[1] * this.zScale + this.yOffset);
+    }
+
+    pointTransformInPlace(v: vec2): void {
+        v[0] = v[0] * this.zScale + this.xOffset;
+        v[1] = v[1] * this.zScale + this.yOffset;
     }
 
     constantElevation(elevation: ElevationFeature, bias: number): number | undefined {
@@ -489,4 +609,75 @@ export class ElevationFeatureSampler {
     }
 }
 
+/// Merge elevation parts from multiple provider tiles into one curve in
+/// `consumerTileId` space. Each part only covers its own tile's slice —
+/// without merging, points outside that slice sample as ground (z=0).
+///
+/// `parts` must all share the same feature id and be non-empty. Higher-zoom parts take
+/// priority when deduplicating vertices by curve index.
+export function mergeElevationFeatures(consumerTileId: CanonicalTileID, parts: {tileId: CanonicalTileID, feature: ElevationFeature}[]): ElevationFeature {
+    assert(parts.length > 0);
+
+    // Higher zoom level first so that duplicate curve indices keep the finer vertex.
+    const sorted = parts.slice().sort((a, b) => b.tileId.z - a.tileId.z);
+
+    const min = new Point(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);
+    const max = new Point(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY);
+    const mergedVertices: Vertex[] = [];
+
+    for (const part of sorted) {
+        const sampler = new ElevationFeatureSampler(part.tileId, consumerTileId);
+        for (const vertex of part.feature.vertices) {
+            mergedVertices.push({
+                position: sampler.pointTransform(vertex.position),
+                height: vertex.height,
+                extent: vertex.extent,
+                index: vertex.index,
+            });
+        }
+
+        const safeArea = part.feature.safeArea;
+        _mergeSafeMin[0] = safeArea.min.x; _mergeSafeMin[1] = safeArea.min.y;
+        _mergeSafeMax[0] = safeArea.max.x; _mergeSafeMax[1] = safeArea.max.y;
+        sampler.pointTransformInPlace(_mergeSafeMin);
+        sampler.pointTransformInPlace(_mergeSafeMax);
+        min.x = Math.min(min.x, _mergeSafeMin[0], _mergeSafeMax[0]);
+        min.y = Math.min(min.y, _mergeSafeMin[1], _mergeSafeMax[1]);
+        max.x = Math.max(max.x, _mergeSafeMin[0], _mergeSafeMax[0]);
+        max.y = Math.max(max.y, _mergeSafeMin[1], _mergeSafeMax[1]);
+    }
+
+    const bounds: Bounds = {min, max};
+
+    if (sorted[0]!.feature.constantHeight != null) {
+        return new ElevationFeature(sorted[0]!.feature.id, bounds, sorted[0]!.feature.constantHeight);
+    }
+
+    // Sort by curve index, drop duplicates (first = highest zoom from the sort above).
+    mergedVertices.sort((a, b) => a.index! - b.index!);
+    const deduped: Vertex[] = [];
+    for (const vertex of mergedVertices) {
+        if (deduped.length === 0 || deduped.at(-1)!.index !== vertex.index) {
+            deduped.push(vertex);
+        }
+    }
+
+    // Connect consecutive vertices whose curve indices are adjacent (gaps mark separate spans).
+    const edges: Edge[] = [];
+    for (let i = 1; i < deduped.length; i++) {
+        if (deduped[i]!.index! - deduped[i - 1]!.index! <= 1.0) {
+            edges.push({a: i - 1, b: i});
+        }
+    }
+
+    const metersToTile = 1.0 / tileToMeter(consumerTileId);
+    return new ElevationFeature(sorted[0]!.feature.id, bounds, undefined, deduped, edges, metersToTile);
+}
+
 register(ElevationFeature, 'ElevationFeature');
+
+export function elevationIdDebugColor(id: number): [number, number, number] {
+    if (id === 0) return [0, 0, 0];
+    const rng = mulberry32(id);
+    return [rng(), rng(), rng()];
+}

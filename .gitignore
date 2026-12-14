@@ -1,9 +1,11 @@
 !build/
 /rollup/build/
+/docs
 /dist/esm*
 /dist/mapbox-gl*
 /dist/versions*
 /dist/style-spec
+/plugins/*/dist
 *.es.js
 *.js.map
 *.cjs.map
@@ -12,6 +14,7 @@ yarn.lock
 .vscode/
 *.sublime-*
 coverage
+.bundle-size-diff/
 .DS_Store
 .nyc_output
 *_generated.js
@@ -33,9 +36,9 @@ tests-to-run.txt
 **/test/integration/**/test-results.xml
 **/test/integration/dist/**/*.js
 **/test/integration/dist/**/*.json
-**/test/build/vite/dist/dist/*
-**/test/build/webpack/dist/*
+test/*.tgz
 .eslintcache
+.release-state.json
 src/style-spec/dist/index.cjs
 src/style-spec/dist/index.d.ts
 _batfish_site
@@ -48,7 +51,7 @@ npm-debug.log
 # https://github.com/vitejs/vite/issues/9470
 vitest.config.js.*
 
-tsconfig.tsbuildinfo
+*.tsbuildinfo
 bundle-analysis.html
 
 # tmp usvg ignores
@@ -56,3 +59,4 @@ test/usvg/vitest/
 test/usvg/test-suite/
 test/usvg/test-results.xml
 src/data/usvg/usvg_pb_renderer.js
+debug/index.html

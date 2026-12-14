@@ -42,14 +42,14 @@ class NavigationControl implements IControl {
     _map?: Map;
     options: NavigationControlOptions;
     _container: HTMLElement;
-    _zoomInButton: HTMLButtonElement;
-    _zoomOutButton: HTMLButtonElement;
-    _compass: HTMLButtonElement;
-    _compassIcon: HTMLElement;
+    _zoomInButton!: HTMLButtonElement;
+    _zoomOutButton!: HTMLButtonElement;
+    _compass!: HTMLButtonElement;
+    _compassIcon!: HTMLElement;
     _handler?: MouseRotateWrapper;
 
     constructor(options: NavigationControlOptions = {}) {
-        this.options = Object.assign({}, defaultOptions, options);
+        this.options = {...defaultOptions, ...options};
 
         this._container = DOM.create('div', 'mapboxgl-ctrl mapboxgl-ctrl-group');
         this._container.addEventListener('contextmenu', (e: MouseEvent) => e.preventDefault());
@@ -169,7 +169,7 @@ class MouseRotateWrapper {
     _clickTolerance: number;
     element: HTMLElement;
     mouseRotate: MouseRotateHandler;
-    mousePitch: MousePitchHandler;
+    mousePitch!: MousePitchHandler;
     _startPos: Point | null | undefined;
     _lastPos: Point | null | undefined;
 
@@ -223,7 +223,7 @@ class MouseRotateWrapper {
     }
 
     mousedown(e: MouseEvent) {
-        this.down(Object.assign({}, e, {ctrlKey: true, preventDefault: () => e.preventDefault()}), DOM.mousePos(this.element, e));
+        this.down({...e, button: e.button, type: e.type, ctrlKey: true, preventDefault: () => e.preventDefault()}, DOM.mousePos(this.element, e));
         window.addEventListener('mousemove', this.mousemove);
         window.addEventListener('mouseup', this.mouseup);
     }
@@ -243,7 +243,7 @@ class MouseRotateWrapper {
             this.reset();
         } else {
             this._startPos = this._lastPos = DOM.touchPos(this.element, e.targetTouches)[0];
-            this.down(({type: 'mousedown', button: 0, ctrlKey: true, preventDefault: () => e.preventDefault()} as MouseEvent), this._startPos);
+            this.down(({type: 'mousedown', button: 0, ctrlKey: true, preventDefault: () => e.preventDefault()} as MouseEvent), this._startPos!);
         }
     }
 
@@ -252,7 +252,7 @@ class MouseRotateWrapper {
             this.reset();
         } else {
             this._lastPos = DOM.touchPos(this.element, e.targetTouches)[0];
-            this.move(({preventDefault: () => e.preventDefault()} as MouseEvent), this._lastPos);
+            this.move(({buttons: 1, preventDefault: () => e.preventDefault()} as MouseEvent), this._lastPos!);
         }
     }
 

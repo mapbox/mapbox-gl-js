@@ -1,10 +1,13 @@
 import Point from '@mapbox/point-geometry';
 import {mat2, mat4, vec3, vec4} from 'gl-matrix';
 import {addDynamicAttributes, updateGlobeVertexNormal} from '../data/bucket/symbol_bucket';
-import {WritingMode} from '../symbol/shaping';
-import {calculateGlobeLabelMatrix} from '../geo/projection/globe_util';
+import {WritingMode} from '../symbol/shaping_shared';
+import {calculateGlobeLabelMatrix, globeToMercatorTransition} from '../geo/projection/globe_util';
+import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
+import EXTENT from '../style-spec/data/extent';
 import {degToRad} from '../util/util';
-import {evaluateSizeForFeature, evaluateSizeForZoom} from './symbol_size';
+import {xyTransformMat4} from '../util/mat4';
+import {evaluateSizeForFeature} from './symbol_size';
 
 import type {CanonicalTileID, OverscaledTileID} from '../source/tile_id';
 import type {ElevationFeature} from '../../3d-style/elevation/elevation_feature';
@@ -21,17 +24,17 @@ import type {
 } from '../data/array_types';
 import type {Elevation} from '../terrain/elevation';
 
-export {updateLineLabels, hideGlyphs, getLabelPlaneMatrixForRendering, getLabelPlaneMatrixForPlacement, getGlCoordMatrix, project, projectClamped, getPerspectiveRatio, placeFirstAndLastGlyph, placeGlyphAlongLine, xyTransformMat4};
+export {updateLineLabels, hideGlyphs, getLabelPlaneMatrixForRendering, getLabelPlaneMatrixForPlacement, getGlCoordMatrix, project, projectClamped, getPerspectiveRatio, placeFirstAndLastGlyph, placeGlyphAlongLine};
 
-export type GetElevation = (p: Point, elevation: Elevation | null, elevationFeature: ElevationFeature | null) => [number, number, number];
+export type GetElevation = (p: Point, elevation: Elevation | null | undefined, elevationFeature: ElevationFeature | null) => [number, number, number];
 
 export type ElevationParams = {
     getElevation: GetElevation;
-    elevation: Elevation | null,
+    elevation: Elevation | null | undefined,
     elevationFeature: ElevationFeature | null;
 };
 
-type PlacedGlyph = {
+export type PlacedGlyph = {
     angle: number;
     path: Array<vec3>;
     point: vec3;
@@ -40,6 +43,13 @@ type PlacedGlyph = {
 };
 type ProjectionCache = {
     [_: number]: [number, number, number];
+};
+
+// Pre-computed per-tile data for globe-to-mercator blending of line label placement
+type GlobeLineBlend = {
+    t: number;
+    invMatrix: mat4;
+    mercCenter: [number, number];
 };
 
 type PlacementStatus = {
@@ -123,7 +133,7 @@ function getLabelPlaneMatrixForRendering(
             const lm = calculateGlobeLabelMatrix(transform, tileID);
             mat4.multiply(m, m, lm);
         } else {
-            const s = mat2.invert([], pixelsToTileUnits);
+            const s = mat2.invert([], pixelsToTileUnits)!;
             m[0] = s[0];
             m[1] = s[1];
             m[4] = s[2];
@@ -187,12 +197,12 @@ function getGlCoordMatrix(
             return m;
         } else {
             const m = mat4.clone(posMatrix);
-            const s = mat4.identity([]);
-            s[0] = pixelsToTileUnits[0];
-            s[1] = pixelsToTileUnits[1];
-            s[4] = pixelsToTileUnits[2];
-            s[5] = pixelsToTileUnits[3];
-            mat4.multiply(m, m, s);
+            // Multiply m by the sparse 4x4 with only the upper-left 2x2 block non-trivial
+            // (equivalent to mat4.multiply with a near-identity matrix, but ~16x fewer ops).
+            const [p0, p1, p2, p3] = pixelsToTileUnits;
+            const [a0, a1, a2, a3, b0, b1, b2, b3] = m;
+            m[0] = p0! * a0! + p1! * b0!; m[1] = p0! * a1! + p1! * b1!; m[2] = p0! * a2! + p1! * b2!; m[3] = p0! * a3! + p1! * b3!;
+            m[4] = p2! * a0! + p3! * b0!; m[5] = p2! * a1! + p3! * b1!; m[6] = p2! * a2! + p3! * b2!; m[7] = p2! * a3! + p3! * b3!;
             if (!rotateWithMap) {
                 mat4.rotateZ(m, m, -transform.angle);
             }
@@ -218,7 +228,7 @@ function project(x: number, y: number, z: number, matrix: mat4): vec4 {
 }
 
 function projectClamped([x, y, z]: vec3, matrix: mat4): vec4 {
-    const pos: vec4 = [x, y, z, 1];
+    const pos: vec4 = [x!, y!, z!, 1];
     vec4.transformMat4(pos, pos, matrix);
 
     // Clamp distance to a positive value so we can avoid screen coordinate
@@ -258,14 +268,26 @@ function updateLineLabels(bucket: SymbolBucket,
     glCoordMatrix: mat4,
     pitchWithMap: boolean,
     keepUpright: boolean,
-    getElevation: GetElevation | null | undefined,
-    tileID: OverscaledTileID,
-    scaleFactor: number = 1) {
+    getElevation: GetElevation,
+    tileID: OverscaledTileID) {
 
     const tr = painter.transform;
     const sizeData = isText ? bucket.textSizeData : bucket.iconSizeData;
-    const partiallyEvaluatedSize = evaluateSizeForZoom(sizeData, painter.transform.zoom, scaleFactor);
+    const partiallyEvaluatedSize = isText ? bucket.evaluateTextSizeForZoom(painter.transform.zoom) : bucket.evaluateIconSizeForZoom(painter.transform.zoom);
     const isGlobe = tr.projection.name === 'globe';
+
+    // Pre-compute the globe-to-mercator blend args once per tile so that the per-vertex
+    // hot path (elevatePointAndProject) never needs to call createInversionMatrix again.
+    const globeLineBlend: GlobeLineBlend | null = (() => {
+        if (!isGlobe) return null;
+        const t = globeToMercatorTransition(tr.zoom);
+        if (t === 0) return null;
+        return {
+            t,
+            invMatrix: tr.projection.createInversionMatrix(tr, tileID.canonical),
+            mercCenter: [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)] as [number, number],
+        };
+    })();
 
     const clippingBuffer: [number, number] = [256 / painter.width * 2 + 1, 256 / painter.height * 2 + 1];
 
@@ -287,7 +309,7 @@ function updateLineLabels(bucket: SymbolBucket,
     const aspectRatio = painter.transform.width / painter.transform.height;
 
     let useVertical: boolean | null | undefined = false;
-    let prevWritingMode: number;
+    let prevWritingMode!: number;
 
     for (let s = 0; s < placedSymbols.length; s++) {
         const symbol = placedSymbols.get(s);
@@ -317,16 +339,31 @@ function updateLineLabels(bucket: SymbolBucket,
         const renderElevatedRoads = bucket.elevationType === 'road';
         const hasElevation = !!tr.elevation || renderElevatedRoads;
         let {x, y, z} = tr.projection.projectTilePoint(tileAnchorPoint.x, tileAnchorPoint.y, tileID.canonical);
+
+        // During the globe-to-mercator transition, blend the anchor position so it
+        // tracks with the blended tile geometry (mirrors the shader's mix_globe_mercator).
+        if (globeLineBlend) {
+            const [mx, my, mz] = getMercatorECEF(tileAnchorPoint, tileID.canonical, globeLineBlend);
+            x += (mx - x) * globeLineBlend.t;
+            y += (my - y) * globeLineBlend.t;
+            z += (mz - z) * globeLineBlend.t;
+        }
+
         let elevationParams: ElevationParams | null = null;
         if (hasElevation) {
-            const elevationFeature = renderElevatedRoads ? bucket.getElevationFeatureForText(s) : null;
-            elevationParams = {
-                getElevation,
-                elevation: tr.elevation,
-                elevationFeature
-            };
+            if (renderElevatedRoads && bucket.hdExt) {
+                const symbolBuffers = isText ? bucket.text : bucket.icon;
+                elevationParams = bucket.hdExt.makeRoadSymbolElevationParams(
+                    bucket, symbolBuffers, s, tileID, getElevation, tr.elevation!, tr.projection, tr.center.lat, tr.worldSize);
+            } else {
+                elevationParams = {
+                    getElevation,
+                    elevation: tr.elevation!,
+                    elevationFeature: null,
+                };
+            }
 
-            const [dx, dy, dz] = getElevation(tileAnchorPoint, tr.elevation, elevationFeature);
+            const [dx, dy, dz] = elevationParams.getElevation(tileAnchorPoint, tr.elevation, elevationParams.elevationFeature);
             x += dx;
             y += dy;
             z += dz;
@@ -354,13 +391,13 @@ function updateLineLabels(bucket: SymbolBucket,
         }
 
         let projectionCache: ProjectionCache = {};
-        const layout = bucket.layers[0].layout;
+        const layout = bucket.layers[0]!.layout;
         const textMaxAngle = degToRad(layout.get('text-max-angle'));
         const textMaxAngleThreshold = Math.cos(textMaxAngle);
 
         const elevationParamsForPlacement = pitchWithMap ? null : elevationParams; // When pitchWithMap, we're projecting to scaled tile coordinate space: there is no need to get elevation as it doesn't affect projection.
         const placeUnflipped = placeGlyphsAlongLine(symbol, pitchScaledFontSize, false /*unflipped*/, keepUpright, posMatrix, labelPlaneMatrix, glCoordMatrix,
-            bucket.glyphOffsetArray, lineVertexArray, dynamicLayoutVertexArray, globeExtVertexArray, labelPlaneAnchorPoint as unknown as [number, number, number], tileAnchorPoint, projectionCache, aspectRatio, elevationParamsForPlacement, tr.projection, tileID, pitchWithMap, textMaxAngleThreshold);
+            bucket.glyphOffsetArray, lineVertexArray, dynamicLayoutVertexArray, globeExtVertexArray, labelPlaneAnchorPoint as unknown as [number, number, number], tileAnchorPoint, projectionCache, aspectRatio, elevationParamsForPlacement, tr.projection, tileID, pitchWithMap, textMaxAngleThreshold, globeLineBlend);
 
         useVertical = placeUnflipped.useVertical;
 
@@ -368,7 +405,7 @@ function updateLineLabels(bucket: SymbolBucket,
         if (placeUnflipped.notEnoughRoom || useVertical ||
             (placeUnflipped.needsFlipping &&
                 placeGlyphsAlongLine(symbol, pitchScaledFontSize, true /*flipped*/, keepUpright, posMatrix, labelPlaneMatrix, glCoordMatrix,
-                    bucket.glyphOffsetArray, lineVertexArray, dynamicLayoutVertexArray, globeExtVertexArray, labelPlaneAnchorPoint as unknown as [number, number, number], tileAnchorPoint, projectionCache, aspectRatio, elevationParamsForPlacement, tr.projection, tileID, pitchWithMap, textMaxAngleThreshold).notEnoughRoom)) {
+                    bucket.glyphOffsetArray, lineVertexArray, dynamicLayoutVertexArray, globeExtVertexArray, labelPlaneAnchorPoint as unknown as [number, number, number], tileAnchorPoint, projectionCache, aspectRatio, elevationParamsForPlacement, tr.projection, tileID, pitchWithMap, textMaxAngleThreshold, globeLineBlend).notEnoughRoom)) {
             hideGlyphs(numGlyphs, dynamicLayoutVertexArray);
         }
     }
@@ -403,7 +440,8 @@ function placeFirstAndLastGlyph(
     projection: Projection,
     tileID: OverscaledTileID,
     pitchWithMap: boolean,
-    textMaxAngleThreshold: number
+    textMaxAngleThreshold: number,
+    blend?: GlobeLineBlend | null,
 ): null | {
     first: PlacedGlyph;
     last: PlacedGlyph;
@@ -418,13 +456,13 @@ function placeFirstAndLastGlyph(
 
     const firstPlacedGlyph = placeGlyphAlongLine(fontScale * firstGlyphOffset, lineOffsetX, lineOffsetY, flip, anchorPoint, tileAnchorPoint, segment,
         lineStartIndex, lineEndIndex, lineVertexArray, labelPlaneMatrix, projectionCache, elevationParams, returnPathInTileCoords, true, projection, tileID, pitchWithMap,
-        textMaxAngleThreshold);
+        textMaxAngleThreshold, blend);
     if (!firstPlacedGlyph)
         return null;
 
     const lastPlacedGlyph = placeGlyphAlongLine(fontScale * lastGlyphOffset, lineOffsetX, lineOffsetY, flip, anchorPoint, tileAnchorPoint, segment,
         lineStartIndex, lineEndIndex, lineVertexArray, labelPlaneMatrix, projectionCache, elevationParams, returnPathInTileCoords, true, projection, tileID, pitchWithMap,
-        textMaxAngleThreshold);
+        textMaxAngleThreshold, blend);
     if (!lastPlacedGlyph)
         return null;
 
@@ -480,7 +518,8 @@ function placeGlyphsAlongLine(
     projection: Projection,
     tileID: OverscaledTileID,
     pitchWithMap: boolean,
-    textMaxAngleThreshold: number
+    textMaxAngleThreshold: number,
+    blend?: GlobeLineBlend | null,
 ): PlacementStatus {
     const fontScale = fontSize / 24;
     const lineOffsetX = symbol.lineOffsetX * fontScale;
@@ -492,19 +531,19 @@ function placeGlyphsAlongLine(
         if (globeExtVertexArray) {
             const [ux, uy, uz] = glyph.up;
             const offset = dynamicLayoutVertexArray.length;
-            updateGlobeVertexNormal(globeExtVertexArray, offset + 0, ux, uy, uz);
-            updateGlobeVertexNormal(globeExtVertexArray, offset + 1, ux, uy, uz);
-            updateGlobeVertexNormal(globeExtVertexArray, offset + 2, ux, uy, uz);
-            updateGlobeVertexNormal(globeExtVertexArray, offset + 3, ux, uy, uz);
+            updateGlobeVertexNormal(globeExtVertexArray, offset + 0, ux!, uy!, uz!);
+            updateGlobeVertexNormal(globeExtVertexArray, offset + 1, ux!, uy!, uz!);
+            updateGlobeVertexNormal(globeExtVertexArray, offset + 2, ux!, uy!, uz!);
+            updateGlobeVertexNormal(globeExtVertexArray, offset + 3, ux!, uy!, uz!);
         }
         const [x, y, z] = glyph.point;
-        addDynamicAttributes(dynamicLayoutVertexArray, x, y, z, glyph.angle);
+        addDynamicAttributes(dynamicLayoutVertexArray, x!, y!, z!, glyph.angle);
     };
 
     if (numGlyphs > 1) {
         // Place the first and the last glyph in the label first, so we can figure out
         // the overall orientation of the label and determine whether it needs to be flipped in keepUpright mode
-        const firstAndLastGlyph = placeFirstAndLastGlyph(fontScale, glyphOffsetArray, lineOffsetX, lineOffsetY, flip, anchorPoint, tileAnchorPoint, symbol, lineVertexArray, labelPlaneMatrix, projectionCache, elevationParams, false, projection, tileID, pitchWithMap, textMaxAngleThreshold);
+        const firstAndLastGlyph = placeFirstAndLastGlyph(fontScale, glyphOffsetArray, lineOffsetX, lineOffsetY, flip, anchorPoint, tileAnchorPoint, symbol, lineVertexArray, labelPlaneMatrix, projectionCache, elevationParams, false, projection, tileID, pitchWithMap, textMaxAngleThreshold, blend);
         if (!firstAndLastGlyph) {
             return {notEnoughRoom: true};
         }
@@ -512,9 +551,9 @@ function placeGlyphsAlongLine(
         if (keepUpright && !flip) {
             let [x0, y0, z0] = firstAndLastGlyph.first.point;
             let [x1, y1, z1] = firstAndLastGlyph.last.point;
-            [x0, y0] = project(x0, y0, z0, glCoordMatrix);
-            [x1, y1] = project(x1, y1, z1, glCoordMatrix);
-            const orientationChange = requiresOrientationChange(writingMode, flipState, (x1 - x0) * aspectRatio, y1 - y0);
+            [x0, y0] = project(x0!, y0!, z0!, glCoordMatrix);
+            [x1, y1] = project(x1!, y1!, z1!, glCoordMatrix);
+            const orientationChange = requiresOrientationChange(writingMode, flipState, (x1! - x0!) * aspectRatio, y1! - y0!);
             symbol.flipState = orientationChange && orientationChange.needsFlipping ? FlipState.flipRequired : FlipState.flipNotRequired;
             if (orientationChange) {
                 return orientationChange;
@@ -525,7 +564,7 @@ function placeGlyphsAlongLine(
         for (let glyphIndex = glyphStartIndex + 1; glyphIndex < glyphStartIndex + numGlyphs - 1; glyphIndex++) {
             // Since first and last glyph fit on the line, the rest of the glyphs can be placed too, but check to make sure
             const glyph = placeGlyphAlongLine(fontScale * glyphOffsetArray.getoffsetX(glyphIndex), lineOffsetX, lineOffsetY, flip, anchorPoint, tileAnchorPoint, segment,
-                lineStartIndex, lineEndIndex, lineVertexArray, labelPlaneMatrix, projectionCache, elevationParams, false, false, projection, tileID, pitchWithMap, textMaxAngleThreshold);
+                lineStartIndex, lineEndIndex, lineVertexArray, labelPlaneMatrix, projectionCache, elevationParams, false, false, projection, tileID, pitchWithMap, textMaxAngleThreshold, blend);
             if (!glyph) {
                 // undo previous glyphs of the symbol if it doesn't fit; it will be filled with hideGlyphs instead
                 dynamicLayoutVertexArray.length -= 4 * (glyphIndex - glyphStartIndex);
@@ -547,7 +586,7 @@ function placeGlyphsAlongLine(
             // point on the segment.
             const b = (projectedVertex[3] > 0) ?
                 projectedVertex :
-                projectTruncatedLineSegment(tileAnchorPoint, tileSegmentEnd, a, 1, posMatrix, undefined, projection, tileID.canonical);
+                projectTruncatedLineSegment(tileAnchorPoint, tileSegmentEnd, a, 1, posMatrix, undefined!, projection, tileID.canonical);
 
             const orientationChange = requiresOrientationChange(writingMode, flipState, (b[0] - a[0]) * aspectRatio, b[1] - a[1]);
             symbol.flipState = orientationChange && orientationChange.needsFlipping ? FlipState.flipRequired : FlipState.flipNotRequired;
@@ -556,7 +595,7 @@ function placeGlyphsAlongLine(
             }
         }
         const singleGlyph = placeGlyphAlongLine(fontScale * glyphOffsetArray.getoffsetX(glyphStartIndex), lineOffsetX, lineOffsetY, flip, anchorPoint, tileAnchorPoint, segment,
-            lineStartIndex, lineEndIndex, lineVertexArray, labelPlaneMatrix, projectionCache, elevationParams, false, false, projection, tileID, pitchWithMap, textMaxAngleThreshold);
+            lineStartIndex, lineEndIndex, lineVertexArray, labelPlaneMatrix, projectionCache, elevationParams, false, false, projection, tileID, pitchWithMap, textMaxAngleThreshold, blend);
         if (!singleGlyph) {
             return {notEnoughRoom: true};
         }
@@ -566,8 +605,38 @@ function placeGlyphsAlongLine(
     return {};
 }
 
-function elevatePointAndProject(p: Point, tileID: CanonicalTileID, posMatrix: mat4, projection: Projection, elevationParams: ElevationParams | null) {
-    const {x, y, z} = projection.projectTilePoint(p.x, p.y, tileID);
+// Computes the mercator-equivalent position in globe normalized ECEF space,
+// mirroring the vertex shader's mercator_tile_position() function.
+// blend.invMatrix and blend.mercCenter are pre-computed once per tile by updateLineLabels.
+function getMercatorECEF(
+    p: Point,
+    tileID: CanonicalTileID,
+    blend: GlobeLineBlend,
+): [number, number, number] {
+    const tiles = 1 << tileID.z;
+    let mercX = (p.x / EXTENT + tileID.x) / tiles - blend.mercCenter[0];
+    const mercY = (p.y / EXTENT + tileID.y) / tiles - blend.mercCenter[1];
+    // Wrap to [-0.5, 0.5] — matches shader: mercator.x = wrap(mercator.x, -0.5, 0.5)
+    mercX -= Math.round(mercX);
+    const mercTile: [number, number, number, number] = [mercX * EXTENT, mercY * EXTENT, EXTENT / (2 * Math.PI), 1.0];
+    vec4.transformMat4(mercTile, mercTile, blend.invMatrix);
+    return [mercTile[0], mercTile[1], mercTile[2]];
+}
+
+function elevatePointAndProject(p: Point, tileID: CanonicalTileID, posMatrix: mat4, projection: Projection, elevationParams: ElevationParams | null, blend?: GlobeLineBlend | null) {
+    let {x, y, z} = projection.projectTilePoint(p.x, p.y, tileID);
+
+    // During the globe-to-mercator transition the tile vertices are blended in the
+    // shader via mix(globe_ecef, mercator_ecef, u_zoom_transition).  Line-aligned
+    // label vertices are projected on the CPU, so we must apply the same blend here
+    // to keep them tracking with the underlying tile geometry.
+    if (blend) {
+        const [mx, my, mz] = getMercatorECEF(p, tileID, blend);
+        x += (mx - x) * blend.t;
+        y += (my - y) * blend.t;
+        z += (mz - z) * blend.t;
+    }
+
     if (!elevationParams) {
         return project(x, y, z, posMatrix);
     }
@@ -584,17 +653,44 @@ function projectTruncatedLineSegment(
     elevationParams: ElevationParams,
     projection: Projection,
     tileID: CanonicalTileID,
+    blend?: GlobeLineBlend | null,
 ): [number, number, number] {
     // We are assuming "previousTilePoint" won't project to a point within one unit of the camera plane
     // If it did, that would mean our label extended all the way out from within the viewport to a (very distant)
     // point near the plane of the camera. We wouldn't be able to render the label anyway once it crossed the
     // plane of the camera.
     const unitVertex = previousTilePoint.sub(currentTilePoint)._unit()._add(previousTilePoint);
-    const projectedUnit = elevatePointAndProject(unitVertex, tileID, projectionMatrix, projection, elevationParams);
+    const projectedUnit = elevatePointAndProject(unitVertex, tileID, projectionMatrix, projection, elevationParams, blend);
     vec3.sub(projectedUnit, previousProjectedPoint, projectedUnit);
     vec3.normalize(projectedUnit, projectedUnit);
 
     return vec3.scaleAndAdd(projectedUnit, previousProjectedPoint, projectedUnit, minimumLength) as [number, number, number];
+}
+
+function projectLinePoint(
+    index: number,
+    tilePoint: Point,
+    previousTilePoint: Point,
+    previousProjectedPoint: vec3,
+    truncationLength: number,
+    projectionCache: ProjectionCache,
+    labelPlaneMatrix: mat4,
+    elevationParams: ElevationParams | null | undefined,
+    projection: Projection,
+    tileID: CanonicalTileID,
+    blend?: GlobeLineBlend | null,
+): [number, number, number] {
+    const cached = projectionCache[index];
+    if (cached) return cached;
+
+    const projected = elevatePointAndProject(tilePoint, tileID, labelPlaneMatrix, projection, elevationParams!, blend);
+    if (projected[3] > 0) {
+        return (projectionCache[index] = projected as unknown as [number, number, number]);
+    }
+    // The vertex is behind the plane of the camera, so we can't project it
+    // Instead, we'll create a vertex along the line that's far enough to include the glyph
+    // Don't cache because the new vertex might not be far enough out for future glyphs on the same segment
+    return projectTruncatedLineSegment(previousTilePoint, tilePoint, previousProjectedPoint, truncationLength, labelPlaneMatrix, elevationParams!, projection, tileID, blend);
 }
 
 function placeGlyphAlongLine(
@@ -610,13 +706,14 @@ function placeGlyphAlongLine(
     lineVertexArray: SymbolLineVertexArray,
     labelPlaneMatrix: mat4,
     projectionCache: ProjectionCache,
-    elevationParams: ElevationParams | null,
+    elevationParams: ElevationParams | null | undefined,
     returnPathInTileCoords: boolean | null | undefined,
     endGlyph: boolean | null | undefined,
     reprojection: Projection,
     tileID: OverscaledTileID,
     pitchWithMap: boolean,
-    textMaxAngleThreshold: number
+    textMaxAngleThreshold: number,
+    blend?: GlobeLineBlend | null,
 ): null | PlacedGlyph {
 
     const combinedOffsetX = flip ?
@@ -647,10 +744,6 @@ function placeGlyphAlongLine(
     let prevVertex = currentVertex;
     let prevToCurrent = vec3.zero([]);
 
-    const getTruncatedLineSegment = () => {
-        return projectTruncatedLineSegment(prevVertex, currentVertex, prev, absOffsetX - distanceToPrev + 1, labelPlaneMatrix, elevationParams, reprojection, tileID.canonical);
-    };
-
     while (distanceToPrev + currentSegmentDistance <= absOffsetX) {
         currentIndex += dir;
 
@@ -665,30 +758,18 @@ function placeGlyphAlongLine(
         if (returnPathInTileCoords) tilePath.push(prevVertex);
 
         currentVertex = new Point(lineVertexArray.getx(currentIndex), lineVertexArray.gety(currentIndex));
-        current = projectionCache[currentIndex];
-        if (!current) {
-            const projection = elevatePointAndProject(currentVertex, tileID.canonical, labelPlaneMatrix, reprojection, elevationParams);
-            if (projection[3] > 0) {
-                current = projectionCache[currentIndex] = projection as unknown as [number, number, number];
-            } else {
-                // The vertex is behind the plane of the camera, so we can't project it
-                // Instead, we'll create a vertex along the line that's far enough to include the glyph
-                // Don't cache because the new vertex might not be far enough out for future glyphs on the same segment
-                current = getTruncatedLineSegment();
-            }
-        }
+        current = projectLinePoint(currentIndex, currentVertex, prevVertex, prev, absOffsetX - distanceToPrev + 1,
+            projectionCache, labelPlaneMatrix, elevationParams, reprojection, tileID.canonical, blend);
 
         distanceToPrev += currentSegmentDistance;
         const nextPrevToCurrent = vec3.sub([], current, prev);
         const nextSegmentDistance = vec3.distance(prev, current);
 
-        if (lineOffsetY) {
-            if (nextSegmentDistance > 0 && currentSegmentDistance > 0) {
-                // Theta is the angle between two neighbor segments
-                const cosTheta = vec3.dot(prevToCurrent, nextPrevToCurrent) / (currentSegmentDistance * nextSegmentDistance);
-                if (cosTheta < textMaxAngleThreshold) {
-                    return null;
-                }
+        if (lineOffsetY && nextSegmentDistance > 0 && currentSegmentDistance > 0) {
+            // Theta is the angle between two neighbor segments
+            const cosTheta = vec3.dot(prevToCurrent, nextPrevToCurrent) / (currentSegmentDistance * nextSegmentDistance);
+            if (cosTheta < textMaxAngleThreshold) {
+                return null;
             }
         }
 
@@ -701,7 +782,7 @@ function placeGlyphAlongLine(
         // If previously truncated, on signedDistanceFromCamera < 0, don't do it.
         // Cache as end point. The cache is cleared if there is need for flipping in updateLineLabels.
         if (projectionCache[currentIndex]) {
-            current = getTruncatedLineSegment();
+            current = projectTruncatedLineSegment(prevVertex, currentVertex, prev, absOffsetX - distanceToPrev + 1, labelPlaneMatrix, elevationParams, reprojection, tileID.canonical, blend);
             currentSegmentDistance = vec3.distance(prev, current);
             prevToCurrent = vec3.sub([], current, prev);
         }
@@ -749,9 +830,7 @@ function placeGlyphAlongLine(
     return {
         point: labelPlanePoint,
         angle: segmentAngle,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         path: pathVertices,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         tilePath,
         up: axisZ
     };
@@ -768,12 +847,3 @@ function hideGlyphs(num: number, dynamicLayoutVertexArray: SymbolDynamicLayoutAr
     dynamicLayoutVertexArray.float32.fill(-Infinity, offset * 4, end * 4);
 }
 
-// For line label layout, we're not using z output and our w input is always 1
-// This custom matrix transformation ignores those components to make projection faster
-function xyTransformMat4(out: vec4, a: vec4, m: mat4): vec4 {
-    const x = a[0], y = a[1];
-    out[0] = m[0] * x + m[4] * y + m[12];
-    out[1] = m[1] * x + m[5] * y + m[13];
-    out[3] = m[3] * x + m[7] * y + m[15];
-    return out;
-}

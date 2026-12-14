@@ -1,32 +1,11 @@
-import {warnOnce, clamp} from '../util/util';
-import EXTENT from '../style-spec/data/extent';
 import {lngFromMercatorX, latFromMercatorY} from '../geo/mercator_coordinate';
 import resample from '../geo/projection/resample';
+import {scaleGeometryToExtent} from './scale_geometry';
 
 import type Point from '@mapbox/point-geometry';
 import type {CanonicalTileID} from '../source/tile_id';
 import type {TileTransform} from '../geo/projection/tile_transform';
-
-// These bounds define the minimum and maximum supported coordinate values.
-// While visible coordinates are within [0, EXTENT], tiles may theoretically
-// contain coordinates within [-Infinity, Infinity]. Our range is limited by the
-// number of bits used to represent the coordinate.
-const BITS = 15;
-const MAX = Math.pow(2, BITS - 1) - 1;
-const MIN = -MAX - 1;
-
-function preparePoint(point: Point, scale: number) {
-    const x = Math.round(point.x * scale);
-    const y = Math.round(point.y * scale);
-    point.x = clamp(x, MIN, MAX);
-    point.y = clamp(y, MIN, MAX);
-    if (x < point.x || x > point.x + 1 || y < point.y || y > point.y + 1) {
-        // warn when exceeding allowed extent except for the 1-px-off case
-        // https://github.com/mapbox/mapbox-gl-js/issues/8992
-        warnOnce('Geometry exceeds allowed extent, reduce your vector tile buffer size');
-    }
-    return point;
-}
+import type {EvaluationFeature} from './evaluation_feature';
 
 // a subset of VectorTileGeometry
 interface FeatureWithGeometry {
@@ -48,7 +27,6 @@ export default function loadGeometry(
 ): Array<Array<Point>> {
     const geometry = feature.loadGeometry();
     const extent = feature.extent;
-    const extentScale = EXTENT / extent;
 
     if (canonical && tileTransform && tileTransform.projection.isReprojectedInTileSpace) {
         const z2 = 1 << canonical.z;
@@ -64,11 +42,11 @@ export default function loadGeometry(
 
         for (let i = 0; i < geometry.length; i++) {
             if (feature.type !== 1) {
-                geometry[i] = resample(geometry[i], reproject, 1); // resample lines and polygons
+                geometry[i] = resample(geometry[i]!, reproject, 1); // resample lines and polygons
 
             } else { // points
                 const line = [];
-                for (const p of geometry[i]) {
+                for (const p of geometry[i]!) {
                     // filter out point features outside tile boundaries now; it'd be harder to do later
                     // when the coords are reprojected and no longer axis-aligned; ideally this would happen
                     // or not depending on how the geometry is used, but we forego the complexity for now
@@ -76,17 +54,31 @@ export default function loadGeometry(
                     reproject(p);
                     line.push(p);
                 }
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                 geometry[i] = line;
             }
         }
     }
 
-    for (const line of geometry) {
-        for (const p of line) {
-            preparePoint(p, extentScale);
-        }
-    }
+    return scaleGeometryToExtent(geometry, extent);
+}
 
-    return geometry;
+/**
+ * Loads the geometry a bucket renders, reusing the one already loaded for filter evaluation when
+ * the two are the same.
+ *
+ * `toEvaluationFeature` loads geometry unreprojected, because `within` — the only filter that needs
+ * geometry — evaluates in Mercator tile space. Those are not the coordinates to render with under a
+ * projection that reprojects in tile space, so reuse it only where the two spaces coincide.
+ * @private
+ */
+export function loadRenderGeometry(
+    feature: FeatureWithGeometry,
+    evaluationFeature: EvaluationFeature,
+    needGeometry: boolean,
+    canonical: CanonicalTileID,
+    tileTransform: TileTransform,
+): Array<Array<Point>> {
+    return needGeometry && !tileTransform.projection.isReprojectedInTileSpace ?
+        evaluationFeature.geometry :
+        loadGeometry(feature, canonical, tileTransform);
 }

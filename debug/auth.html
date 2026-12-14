@@ -4,6 +4,8 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset='utf-8'>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Loads a map with a deliberately invalid access token. Checks that the failure surfaces instead of hanging silently.">
+    <meta name="mapbox:role" content="env">
     <link rel='stylesheet' href='../dist/mapbox-gl.css' />
     <style>
         body { margin: 0; padding: 0; }
@@ -14,8 +16,8 @@
 <body>
 <div id='map'></div>
 
-<script src='../dist/mapbox-gl-dev.js'></script>
-<script>
+<script type="module">
+import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
 
 var style = {
     "version": 8,
@@ -30,9 +32,9 @@ var style = {
     ]
 };
 
-mapboxgl.accessToken = 'pk.notavalidtoken';
 
 var map = window.map = new mapboxgl.Map({
+    accessToken: 'pk.notavalidtoken',
     container: 'map',
     devtools: true,
     zoom: 12.5,

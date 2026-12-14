@@ -11,6 +11,12 @@
         ["lookAtPoint", [-87.6942445, 41.8703965]],
         ["setZoom", 13 ],
         ["wait"]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: in gl-native"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00016}
       ]
     }
   },

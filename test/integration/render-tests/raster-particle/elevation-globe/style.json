@@ -4,9 +4,15 @@
     "test": {
       "width": 256,
       "height": 256,
-      "allowed": 0.0003,
       "operations": [
         ["wait", 100]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-2267"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: raster-particle elevation - MAPSNAT-2267"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0003}
       ]
     }
   },

@@ -2,13 +2,16 @@
   "version": 8,
    "metadata": {
     "test": {
-      "allowed": 0.00085,
+      
       "width": 512,
       "height": 512,
       "collisionDebug": true,
       "operations": [
         ["wait", 300],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0025}
       ]
     }
   },

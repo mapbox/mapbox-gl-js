@@ -4,12 +4,14 @@
     "test": {
       "height": 512,
       "width": 512,
-      "allowed": 0.0007,
       "operations": [
         ["wait"],
         ["lookAtPoint", [-113.336142, 35.937623]],
         ["setZoom", 13],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0007}
       ]
     }
   },

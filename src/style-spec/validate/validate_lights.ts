@@ -2,6 +2,7 @@ import {default as ValidationError, ValidationWarning} from '../error/validation
 import {getType, isObject, isString} from '../util/get_type';
 import validate from './validate';
 import {unbundle} from '../util/unbundle_jsonlint';
+import {TRANSITION_KEY_RE, USE_THEME_KEY_RE} from '../util/properties';
 
 import type {StyleReference} from '../reference/latest';
 import type {StyleSpecification} from '../types';
@@ -48,7 +49,7 @@ export default function validateLights(options: LightsValidatorOptions): Validat
     if (lights) {
         for (let i = 0; i < options.arrayIndex; i++) {
             const lightType = unbundle(light.type);
-            const otherLight = lights[i];
+            const otherLight = lights[i]!;
             if (unbundle(otherLight.type) === lightType) {
                 errors.push(new ValidationError(key, light.id, `duplicate light type "${light.type}", previously defined at line ${(otherLight.id as {__line__?: number}).__line__}`));
             }
@@ -72,23 +73,23 @@ export default function validateLights(options: LightsValidatorOptions): Validat
                 return errors;
             }
             for (const propertyKey in properties) {
-                const transitionMatch = propertyKey.match(/^(.*)-transition$/);
-                const useThemeMatch = propertyKey.match(/^(.*)-use-theme$/);
+                const transitionMatch = propertyKey.match(TRANSITION_KEY_RE);
+                const useThemeMatch = propertyKey.match(USE_THEME_KEY_RE);
 
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-                if (useThemeMatch && lightPropertySpec[useThemeMatch[1]]) {
+                if (useThemeMatch && lightPropertySpec[useThemeMatch[1]!]) {
                     errors = errors.concat(validate({
-                        key,
+                        key: propertyKey,
                         value: properties[propertyKey],
                         valueSpec: {type: 'string'},
                         style,
                         styleSpec
                     }));
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-                } else if (transitionMatch && lightPropertySpec[transitionMatch[1]] && lightPropertySpec[transitionMatch[1]].transition) {
+                } else if (transitionMatch && lightPropertySpec[transitionMatch[1]!] && lightPropertySpec[transitionMatch[1]!].transition) {
                     errors = errors.concat(validate({
-                        key,
-                        value: light[key],
+                        key: propertyKey,
+                        value: properties[propertyKey],
                         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                         valueSpec: styleSpec.transition,
                         style,

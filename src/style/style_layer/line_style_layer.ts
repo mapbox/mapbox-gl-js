@@ -1,5 +1,6 @@
 import Point from '@mapbox/point-geometry';
-import StyleLayer from '../style_layer';
+import StyleLayer, {rawLayoutMayUseHD} from '../style_layer';
+import {prepareHD} from '../../../modules/hd_worker';
 import LineBucket from '../../data/bucket/line_bucket';
 import {polygonIntersectsBufferedMultiLine} from '../../util/intersection_tests';
 import {getMaximumPaintValue, translateDistance, translate} from '../query_utils';
@@ -10,20 +11,22 @@ import ProgramConfiguration from '../../data/program_configuration';
 import Step from '../../style-spec/expression/definitions/step';
 import {lineDefinesValues} from '../../render/program/line_program';
 
-import type {PossiblyEvaluatedValue, PropertyValue, PossiblyEvaluatedPropertyValue, ConfigOptions, Properties, Transitionable, Transitioning, Layout} from '../properties';
-import type {Feature, FeatureState, ZoomConstantExpression, StylePropertyExpression} from '../../style-spec/expression/index';
+import type {PossiblyEvaluatedValue, PropertyValue, PossiblyEvaluatedPropertyValue, ConfigOptions, Properties} from '../properties';
+import type {Feature, FeatureState, ZoomConstantExpression} from '../../style-spec/expression/index';
 import type {Bucket, BucketParameters} from '../../data/bucket';
 import type {LayoutProps, PaintProps} from './line_style_layer_properties';
 import type Transform from '../../geo/transform';
 import type {LayerSpecification} from '../../style-spec/types';
 import type {TilespaceQueryGeometry} from '../query_geometry';
 import type {VectorTileFeature} from '@mapbox/vector-tile';
+import type {RuntimeModuleType} from '../style_layer';
 import type {CreateProgramParams} from '../../render/painter';
+import type {Map as MapboxMap} from '../../ui/map';
 import type {DynamicDefinesType} from '../../render/program/program_uniforms';
 import type SourceCache from '../../source/source_cache';
 import type {LUT} from "../../util/lut";
-import type {ImageId} from '../../style-spec/expression/types/image_id';
 import type {ProgramName} from '../../render/program';
+import type {LineBlendDensityReadback, LineBlendFbos} from '../../render/draw_line';
 
 let properties: {
     layout: Properties<LayoutProps>;
@@ -65,7 +68,7 @@ class LineFloorwidthProperty extends DataDrivenProperty<number> {
         feature: Feature,
         featureState: FeatureState,
     ): number {
-        globals = Object.assign({}, globals, {zoom: Math.floor(globals.zoom)});
+        globals = {...globals, zoom: Math.floor(globals.zoom)} as EvaluationParameters;
         return super.evaluate(value, globals, feature, featureState);
     }
 }
@@ -85,20 +88,23 @@ const getLineFloorwidthProperty = () => {
 };
 
 class LineStyleLayer extends StyleLayer {
-    override type: 'line';
+    override type!: 'line';
 
-    override _unevaluatedLayout: Layout<LayoutProps>;
-    override layout: PossiblyEvaluated<LayoutProps>;
+    override layout!: PossiblyEvaluated<LayoutProps>;
 
     gradientVersion: number;
-    stepInterpolant: boolean;
+    stepInterpolant!: boolean;
+    borderGradientVersion: number;
+    borderStepInterpolant!: boolean;
 
     hasElevatedBuckets: boolean;
     hasNonElevatedBuckets: boolean;
 
-    override _transitionablePaint: Transitionable<PaintProps>;
-    override _transitioningPaint: Transitioning<PaintProps>;
-    override paint: PossiblyEvaluated<PaintProps>;
+    override paint!: PossiblyEvaluated<PaintProps>;
+
+    lineBlendFbos: LineBlendFbos | null;
+    // Async GPU readback state for additive-mode density normalisation.
+    lineBlendDensityReadback: LineBlendDensityReadback | null;
 
     constructor(layer: LayerSpecification, scope: string, lut: LUT | null, options?: ConfigOptions | null) {
         const properties = getProperties();
@@ -107,38 +113,36 @@ class LineStyleLayer extends StyleLayer {
             this.layout = new PossiblyEvaluated(properties.layout);
         }
         this.gradientVersion = 0;
+        this.borderGradientVersion = 0;
         this.hasElevatedBuckets = false;
         this.hasNonElevatedBuckets = false;
+        this.lineBlendFbos = null;
+        this.lineBlendDensityReadback = null;
     }
 
     override _handleSpecialPaintPropertyUpdate(name: string) {
         if (name === 'line-gradient') {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
-            const expression: ZoomConstantExpression<'source'> = ((this._transitionablePaint._values['line-gradient'].value.expression) as any);
+            const expression = this.getPaintPropertyValue('line-gradient')!.expression as ZoomConstantExpression<'source'>;
             this.stepInterpolant = expression._styleExpression && expression._styleExpression.expression instanceof Step;
             this.gradientVersion = (this.gradientVersion + 1) % Number.MAX_SAFE_INTEGER;
+        } else if (name === 'line-gradient-use-theme') {
+            // The gradient texture bakes in LUT-transformed colors; toggling
+            // use-theme changes the effective LUT and requires regeneration.
+            this.gradientVersion = (this.gradientVersion + 1) % Number.MAX_SAFE_INTEGER;
+        } else if (name === 'line-border-gradient') {
+            const expression = this.getPaintPropertyValue('line-border-gradient')!.expression as ZoomConstantExpression<'source'>;
+            this.borderStepInterpolant = expression._styleExpression && expression._styleExpression.expression instanceof Step;
+            this.borderGradientVersion = (this.borderGradientVersion + 1) % Number.MAX_SAFE_INTEGER;
+        } else if (name === 'line-border-gradient-use-theme') {
+            this.borderGradientVersion = (this.borderGradientVersion + 1) % Number.MAX_SAFE_INTEGER;
         }
     }
 
-    gradientExpression(): StylePropertyExpression {
-        return this._transitionablePaint._values['line-gradient'].value.expression;
+    override _finalizeEvaluated(parameters: EvaluationParameters) {
+        (this.paint._values as Record<string, unknown>)['line-floorwidth'] = getLineFloorwidthProperty().possiblyEvaluate(this.getPaintPropertyValue('line-width')!, parameters);
     }
 
-    widthExpression(): StylePropertyExpression {
-        return this._transitionablePaint._values['line-width'].value.expression;
-    }
-
-    emissiveStrengthExpression(): StylePropertyExpression {
-        return this._transitionablePaint._values['line-emissive-strength'].value.expression;
-    }
-
-    override recalculate(parameters: EvaluationParameters, availableImages: ImageId[]) {
-        super.recalculate(parameters, availableImages);
-
-        (this.paint._values as Record<string, unknown>)['line-floorwidth'] = getLineFloorwidthProperty().possiblyEvaluate(this._transitioningPaint._values['line-width'].value, parameters);
-    }
-
-    createBucket(parameters: BucketParameters<LineStyleLayer>): LineBucket {
+    override createBucket(parameters: BucketParameters<this>): LineBucket {
         return new LineBucket(parameters);
     }
 
@@ -147,10 +151,20 @@ class LineStyleLayer extends StyleLayer {
 
         const image = patternProperty.constantOr(1);
         const programId = image ? 'linePattern' : 'line';
-        return [programId];
+        const ids: ProgramName[] = [programId];
+
+        const blendMode = this.paint.get('line-blend-mode');
+        if (blendMode !== 'default') {
+            ids.push('lineBlendComposite');
+        }
+
+        return ids;
     }
 
     override getDefaultProgramParams(name: string, zoom: number, lut: LUT | null): CreateProgramParams | null {
+        if (name === 'lineBlendComposite') {
+            return {};
+        }
         const definesValues = (lineDefinesValues(this) as DynamicDefinesType[]);
         return {
             config: new ProgramConfiguration(this, {zoom, lut}),
@@ -160,11 +174,11 @@ class LineStyleLayer extends StyleLayer {
     }
 
     override queryRadius(bucket: Bucket): number {
-        const lineBucket = bucket as LineBucket;
+        const uboBinder = (bucket as LineBucket).uboBinders[this.id]!;
         const width = getLineWidth(
-            getMaximumPaintValue('line-width', this, lineBucket),
-            getMaximumPaintValue('line-gap-width', this, lineBucket));
-        const offset = getMaximumPaintValue('line-offset', this, lineBucket);
+            getMaximumPaintValue('line-width', this, uboBinder),
+            getMaximumPaintValue('line-gap-width', this, uboBinder));
+        const offset = getMaximumPaintValue('line-offset', this, uboBinder);
 
         return width / 2 + Math.abs(offset) + translateDistance(this.paint.get('line-translate'));
     }
@@ -207,6 +221,52 @@ class LineStyleLayer extends StyleLayer {
     override hasElevation(): boolean {
         return this.layout && this.layout.get('line-elevation-reference') !== 'none';
     }
+
+    override hasRoadElevation(): boolean {
+        return this.layout && this.layout.get('line-elevation-reference') === 'hd-road-markup';
+    }
+
+    override mayUse(type: RuntimeModuleType): boolean {
+        if (type === 'HD') return rawLayoutMayUseHD(this, 'line-elevation-reference', v => v === 'hd-road-markup');
+        return false;
+    }
+
+    override prepare(): Promise<void> {
+        return this.mayUse('HD') ? prepareHD() : Promise.resolve();
+    }
+
+    override hasOffscreenPass(): boolean {
+        const blendMode = this.paint.get('line-blend-mode');
+        return blendMode !== 'default' &&
+            this.paint.get('line-opacity').constantOr(1) !== 0 &&
+            this.paint.get('line-width').constantOr(1) !== 0 &&
+            this.visibility !== 'none';
+    }
+
+    override resize() {
+        this._destroyLineBlendFbo();
+    }
+
+    override onRemove(map: MapboxMap) {
+        const gl = map.painter && map.painter.context && map.painter.context.gl;
+        this._destroyLineBlendFbo(gl || undefined);
+    }
+
+    override _clear() {
+        this._destroyLineBlendFbo();
+    }
+
+    _destroyLineBlendFbo(gl?: WebGL2RenderingContext) {
+        if (this.lineBlendFbos) {
+            this.lineBlendFbos.destroy();
+            this.lineBlendFbos = null;
+        }
+
+        if (gl && this.lineBlendDensityReadback) {
+            this.lineBlendDensityReadback.destroy(gl);
+        }
+        this.lineBlendDensityReadback = null;
+    }
 }
 
 export default LineStyleLayer;
@@ -223,14 +283,14 @@ function offsetLine(rings: Array<Array<Point>>, offset: number): Array<Array<Poi
     const newRings: Array<Array<Point>> = [];
     const zero = new Point(0, 0);
     for (let k = 0; k < rings.length; k++) {
-        const ring = rings[k];
+        const ring = rings[k]!;
         const newRing: Array<Point> = [];
         for (let i = 0; i < ring.length; i++) {
             const a = ring[i - 1];
-            const b = ring[i];
+            const b = ring[i]!;
             const c = ring[i + 1];
-            const aToB = i === 0 ? zero : b.sub(a)._unit()._perp();
-            const bToC = i === ring.length - 1 ? zero : c.sub(b)._unit()._perp();
+            const aToB = i === 0 ? zero : b.sub(a!)._unit()._perp();
+            const bToC = i === ring.length - 1 ? zero : c!.sub(b)._unit()._perp();
             const extrude = aToB._add(bToC)._unit();
 
             const cosHalfAngle = extrude.x * bToC.x + extrude.y * bToC.y;

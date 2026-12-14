@@ -1,9 +1,16 @@
 import fs from 'fs';
-import assert from 'assert';
+import assert from '../src/style-spec/util/assert';
 import spec from '../src/style-spec/reference/latest';
 import {supportsPropertyExpression, supportsZoomExpression} from '../src/style-spec/util/properties';
 
-function tag(tag, description = '', indent = '') {
+import type {StyleReference} from '../src/style-spec/reference/latest';
+
+// An entry of the (untyped) style spec reference, possibly modified by this script.
+type SpecProperty = StyleReference[string];
+
+type TypeOverride = (property: SpecProperty) => string;
+
+function tag(tag: string, description = '', indent = ''): string {
     return [
         '/**',
         ` * ${tag} ${description}`,
@@ -11,12 +18,12 @@ function tag(tag, description = '', indent = '') {
     ].map(line => `${indent}${line}`).join('\n');
 }
 
-function alias(from, to) {
+function alias(from: string, to: string): string {
     const deprecatedTag = tag('@deprecated', `Use \`${to}\` instead.`);
     return [deprecatedTag, `export type ${from} = ${to};`].join('\n');
 }
 
-function tsEnum(values) {
+function tsEnum(values: SpecProperty): string {
     if (Array.isArray(values)) {
         return values.map(v => JSON.stringify(v)).join(' | ');
     } else {
@@ -25,7 +32,7 @@ function tsEnum(values) {
     }
 }
 
-function tsType(property, overrideFn?: (any) => string) {
+function tsType(property: SpecProperty, overrideFn?: TypeOverride): string {
     if (overrideFn) return overrideFn(property);
 
     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -67,7 +74,7 @@ function tsType(property, overrideFn?: (any) => string) {
             return 'unknown';
         default:
             // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            return `${property.type.split('_').map(part => part.slice(0, 1).toUpperCase() + part.slice(1)).join('')}Specification`;
+            return `${property.type.split('_').map((part: string) => part.slice(0, 1).toUpperCase() + part.slice(1)).join('')}Specification`;
         }
     })();
 
@@ -79,26 +86,23 @@ function tsType(property, overrideFn?: (any) => string) {
         return `PropertyValueSpecification<${baseType}>`;
     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
     } else if (property.expression) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        if (property.type === 'enum') return `${baseType} | ExpressionSpecification`;
-        return `ExpressionSpecification`;
+        return `${baseType} | ExpressionSpecification`;
     } else {
         return baseType;
     }
 }
 
-function tsProperty(key, property, overrideFn) {
+function tsProperty(key: string, property: SpecProperty, overrideFn?: TypeOverride): string {
     assert(property, `Property not found in the style-specification for ${key}`);
     if (key === '*') {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         return `[_: string]: ${tsType(property, overrideFn)}`;
     } else {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         return `"${key}"${property.required ? '' : '?'}: ${tsType(property, overrideFn)}${property['optional'] ? ' | null | undefined' : ''}`;
     }
 }
 
-function tsObjectDeclaration(key, properties, overrides = {}) {
+function tsObjectDeclaration(key: string, properties: SpecProperty, overrides: Record<string, TypeOverride> = {}): string {
     assert(properties, `Properties not found in the style-specification for ${key}`);
 
     let experimentalTag;
@@ -113,10 +117,10 @@ function tsObjectDeclaration(key, properties, overrides = {}) {
     return experimentalTag ? [experimentalTag, objectDeclaration].join('\n') : objectDeclaration;
 }
 
-function tsObject(properties, indent, overrides = {}) {
+function tsObject(properties: SpecProperty, indent: string, overrides: Record<string, TypeOverride> = {}): string {
     return `{
 ${// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-Object.keys(properties)
+    Object.keys(properties)
         .flatMap(k => {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             let property = `    ${indent}${tsProperty(k, properties[k], overrides[k])}`;
@@ -147,43 +151,34 @@ Object.keys(properties)
 ${indent}}`;
 }
 
-function tsSourceTypeName(key) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-    return key.replace(/source_(.)(.*)/, (_, _1, _2) => `${_1.toUpperCase()}${_2}Source`)
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+function tsSourceTypeName(key: string): string {
+    return key.replace(/source_(.)(.*)/, (_: string, _1: string, _2: string) => `${_1.toUpperCase()}${_2}Source`)
         .replace(/_dem/, 'DEM')
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         .replace(/_array/, 'Array')
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         .replace(/Geojson/, 'GeoJSON');
 }
 
-function tsSourceSpecificationTypeName(key) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
+function tsSourceSpecificationTypeName(key: string): string {
     return tsSourceTypeName(key).concat('Specification');
 }
 
-function tsLightTypeName(key) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-    return key.split('-').map(k => k.replace(/(.)(.*)/, (_, _1, _2) => `${_1.toUpperCase()}${_2}`)).concat('LightSpecification').join('');
+function tsLightTypeName(key: string): string {
+    return key.split('-').map(k => k.replace(/(.)(.*)/, (_: string, _1: string, _2: string) => `${_1.toUpperCase()}${_2}`)).concat('LightSpecification').join('');
 }
 
-function tsLayerName(key) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-    return key.split('-').map(k => k.replace(/(.)(.*)/, (_, _1, _2) => `${_1.toUpperCase()}${_2}`)).join('');
+function tsLayerName(key: string): string {
+    return key.split('-').map(k => k.replace(/(.)(.*)/, (_: string, _1: string, _2: string) => `${_1.toUpperCase()}${_2}`)).join('');
 }
 
-function tsLayerTypeName(key) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
+function tsLayerTypeName(key: string): string {
     return tsLayerName(key).concat('Layer');
 }
 
-function tsLayerSpecificationTypeName(key) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
+function tsLayerSpecificationTypeName(key: string): string {
     return tsLayerTypeName(key).concat('Specification');
 }
 
-function tsLayer(key) {
+function tsLayer(key: string): string {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const layer = structuredClone(spec.layer);
 
@@ -219,7 +214,7 @@ function tsLayer(key) {
         delete layer.layout;
     }
 
-    if (key === 'background' || key === 'sky' || key === 'slot') {
+    if (key === 'background' || key === 'sky' || key === 'slot' || key === 'placement-group') {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         layer.source = {type: 'never'};
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -231,7 +226,7 @@ function tsLayer(key) {
         layer.source.required = true;
     }
 
-    if (key === 'slot') {
+    if (key === 'slot' || key === 'placement-group') {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         layer.minzoom = {type: 'never'};
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -263,7 +258,7 @@ function tsLayer(key) {
     return definitions.join('\n\n');
 }
 
-function tsLight(key) {
+function tsLight(key: string): string {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const light = spec['light-3d'];
 
@@ -287,6 +282,9 @@ const lightTypes = Object.keys(spec['light-3d'].type.values);
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
 const layerTypes = Object.keys(spec.layer.type.values);
+
+// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+const rootLayerKeys = Object.keys(spec.layer).filter(k => !['id', 'type', 'source', 'source-layer', 'metadata', 'paint', 'layout'].includes(k));
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 const {source, ...updatableTerrainSpec} = spec.terrain;
@@ -375,6 +373,7 @@ ${tsObjectDeclaration('SourcesSpecification', spec.sources)}
 
 ${tsObjectDeclaration('ModelsSpecification', spec.models)}
 
+${tsObjectDeclaration('ModelLightOverridesSpecification', spec.modelLightOverrides)}
 ${tsObjectDeclaration('ModelNodeOverrideSpecification', spec.modelNodeOverride)}
 ${tsObjectDeclaration('ModelNodeOverridesSpecification', spec.modelNodeOverrides)}
 ${tsObjectDeclaration('ModelMaterialOverrideSpecification', spec.modelMaterialOverride)}
@@ -421,32 +420,33 @@ ${tsObjectDeclaration('SelectorSpecification', spec.selector)}
 
 ${tsObjectDeclaration('SelectorPropertySpecification', spec.selectorProperty)}
 
+${tsObjectDeclaration('ClipLayerFeaturesetTargetSpecification', spec.clipLayerTarget)}
+
+export type ClipLayerTargetSpecification = string | ClipLayerFeaturesetTargetSpecification;
+
 ${tsObjectDeclaration('AppearanceSpecification', spec.appearance)}
 
 ${// eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-spec.source.map(key => {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+    spec.source.map((key: string) => {
         const sourceSpecName = tsSourceSpecificationTypeName(key);
         if (sourceSpecName === 'GeoJSONSourceSpecification') {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             return tsObjectDeclaration(sourceSpecName, spec[key], {data: () => 'GeoJSON.GeoJSON | string'});
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         return tsObjectDeclaration(sourceSpecName, spec[key]);
     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
     }).join('\n\n')}
 
 export type SourceSpecification =
 ${// eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-spec.source.map(key => `    | ${tsSourceSpecificationTypeName(key)}`// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-).join('\n')};
+    spec.source.map((key: string) => `    | ${tsSourceSpecificationTypeName(key)}`// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    ).join('\n')};
 
 export type IconsetSpecification =
 ${// eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-spec.iconset.map(key => `    | ${// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-tsObject(spec[key], '    ')}`// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-).join('\n')};
+    spec.iconset.map((key: string) => `    | ${
+        tsObject(spec[key], '    ')}`// eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    ).join('\n')};
 
 export type ModelSpecification = ${tsType(spec.model)};
 
@@ -463,6 +463,8 @@ ${layerTypes.map(key => `    | ${tsLayerSpecificationTypeName(key)}`).join('\n')
 export type LayoutSpecification = UnionToIntersection<NonNullable<LayerSpecification['layout']>>;
 
 export type PaintSpecification = UnionToIntersection<NonNullable<LayerSpecification['paint']>>;
+
+export type LayerBaseSpecification = Pick<LayerSpecification, ${rootLayerKeys.map(k => JSON.stringify(k)).join(' | ')}>;
 
 // Aliases for easier migration from @types/mapbox-gl
 

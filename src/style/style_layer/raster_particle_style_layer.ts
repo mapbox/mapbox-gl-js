@@ -3,6 +3,7 @@ import browser from '../../util/browser';
 import {getLayoutProperties, getPaintProperties} from './raster_particle_style_layer_properties';
 import {renderColorRamp} from '../../util/color_ramp';
 
+import type {RuntimeModuleType} from '../style_layer';
 import type {PossiblyEvaluated, ConfigOptions} from '../properties';
 import type {RGBAImage} from '../../util/image';
 import type {Map as MapboxMap} from '../../ui/map';
@@ -17,17 +18,17 @@ import type {ProgramName} from '../../render/program';
 const COLOR_RAMP_RES = 256;
 
 class RasterParticleStyleLayer extends StyleLayer {
-    override type: 'raster-particle';
+    override type!: 'raster-particle';
 
-    override paint: PossiblyEvaluated<PaintProps>;
+    override paint!: PossiblyEvaluated<PaintProps>;
 
     // Shared rendering resources
 
-    colorRamp: RGBAImage;
+    colorRamp!: RGBAImage;
     colorRampTexture: Texture | null | undefined;
-    tileFramebuffer: Framebuffer;
-    particleFramebuffer: Framebuffer;
-    particlePositionRGBAImage: RGBAImage;
+    tileFramebuffer!: Framebuffer;
+    particleFramebuffer!: Framebuffer;
+    particlePositionRGBAImage!: RGBAImage;
 
     previousDrawTimestamp: number | null | undefined;
     lastInvalidatedAt: number;
@@ -42,6 +43,10 @@ class RasterParticleStyleLayer extends StyleLayer {
         this.lastInvalidatedAt = browser.now();
     }
 
+    override mayUse(type: RuntimeModuleType): boolean {
+        return type === 'HD';
+    }
+
     override _clear() {
         if (this.colorRampTexture) {
             this.colorRampTexture.destroy();
@@ -49,11 +54,11 @@ class RasterParticleStyleLayer extends StyleLayer {
         }
         if (this.tileFramebuffer) {
             this.tileFramebuffer.destroy();
-            this.tileFramebuffer = null;
+            this.tileFramebuffer = (null)!;
         }
         if (this.particleFramebuffer) {
             this.particleFramebuffer.destroy();
-            this.particleFramebuffer = null;
+            this.particleFramebuffer = (null)!;
         }
     }
 
@@ -72,8 +77,7 @@ class RasterParticleStyleLayer extends StyleLayer {
     }
 
     hasColorMap(): boolean {
-        const expr = this._transitionablePaint._values['raster-particle-color'].value;
-        return !!expr.value;
+        return !!this.getPaintPropertyValue('raster-particle-color')!.value;
     }
 
     override getProgramIds(): ProgramName[] {
@@ -102,8 +106,8 @@ class RasterParticleStyleLayer extends StyleLayer {
     _updateColorRamp() {
         if (!this.hasColorMap()) return;
 
-        const expression = this._transitionablePaint._values['raster-particle-color'].value.expression;
-        const end: number = this._transitionablePaint._values['raster-particle-max-speed'].value.expression.evaluate({zoom: 0});
+        const expression = this.getPaintPropertyValue('raster-particle-color')!.expression;
+        const end: number = this.getPaintPropertyValue('raster-particle-max-speed')!.expression.evaluate({zoom: 0});
 
         this.colorRamp = renderColorRamp({
             expression,

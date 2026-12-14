@@ -4,8 +4,11 @@
     "test": {
       "height": 512,
       "width": 512,
-      "allowed": 0.00001,
-      "operations": []
+      "operations": [],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 1e-05},
+        {"platform-tag-contains": "swiftshader", "threshold": 4e-05}
+      ]
     }
   },
   "center": [

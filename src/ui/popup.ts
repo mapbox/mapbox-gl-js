@@ -7,12 +7,14 @@ import smartWrap from '../util/smart_wrap';
 import {anchorTranslate} from './anchor';
 import {isLngLatBehindGlobe} from '../geo/projection/globe_util';
 
-import type {MapMouseEvent, MapEventOf} from '../ui/events';
+import type {MapEventOf} from '../ui/events';
 import type {Map} from './map';
 import type {Anchor} from './anchor';
 import type {LngLatLike} from '../geo/lng_lat';
 import type {PointLike} from '../types/point-like';
 import type Marker from './marker';
+
+const WHITESPACE_RE = /\s+/;
 
 const defaultOptions = {
     closeButton: true,
@@ -114,10 +116,10 @@ export default class Popup extends Evented<PopupEvents> {
     _container: HTMLElement | undefined;
     _closeButton: HTMLElement | null | undefined;
     _tip: HTMLElement | null | undefined;
-    _lngLat: LngLat;
-    _trackPointer: boolean;
+    _lngLat!: LngLat;
+    _trackPointer!: boolean;
     _pos: Point | null | undefined;
-    _anchor: Anchor;
+    _anchor!: Anchor;
     _classList: Set<string>;
     _marker: Marker | null | undefined;
     _altitude: number;
@@ -126,10 +128,10 @@ export default class Popup extends Evented<PopupEvents> {
         super();
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         this.options = Object.assign(Object.create(defaultOptions), options);
-        this._altitude = this.options.altitude;
+        this._altitude = this.options.altitude!;
         bindAll(['_update', '_onClose', 'remove', '_onMouseEvent'], this);
         this._classList = new Set(options && options.className ?
-            options.className.trim().split(/\s+/) : []);
+            options.className.trim().split(WHITESPACE_RE) : []);
     }
 
     /**
@@ -415,7 +417,7 @@ export default class Popup extends Evented<PopupEvents> {
     setHTML(html: string): this {
         const frag = document.createDocumentFragment();
         const temp = document.createElement('body');
-        let child;
+        let child: ChildNode | null;
         temp.innerHTML = html;
         while (true) {
             child = temp.firstChild;
@@ -577,7 +579,7 @@ export default class Popup extends Evented<PopupEvents> {
         return finalState;
     }
 
-    _onMouseEvent(event: MapMouseEvent) {
+    _onMouseEvent(event: {type: string, point?: Point}) {
         this._update(event.point);
     }
 
@@ -677,7 +679,7 @@ export default class Popup extends Evented<PopupEvents> {
     _focusFirstElement() {
         if (!this.options.focusAfterOpen || !this._container) return;
 
-        const firstFocusable: HTMLElement = this._container.querySelector(focusQuerySelector);
+        const firstFocusable = this._container.querySelector<HTMLElement>(focusQuerySelector);
 
         if (firstFocusable) firstFocusable.focus();
     }

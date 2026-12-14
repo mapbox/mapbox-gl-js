@@ -3,12 +3,17 @@
   "metadata": {
     "test": {
       "height": 256,
-      "allowed": 0.00025,
       "operations": [
           [
               "addCustomLayer",
               "tent-3d"
           ]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-applicable: web-only"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00025}
       ]
     }
   },

@@ -3,7 +3,11 @@
   "metadata": {
     "test": {
       "width": 512,
-      "height": 512
+      "height": 512,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1494"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "bug: elevated lines issues - MAPS3D-1494"}
+      ]
     }
   },
   "sources": {

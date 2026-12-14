@@ -1,18 +1,22 @@
 import {ColorAttachment, DepthRenderbufferAttachment, DepthTextureAttachment} from './value';
-import assert from 'assert';
+import Texture from '../render/texture';
+import assert from '../style-spec/util/assert';
 
 import type Context from './context';
 import type {DepthBufferType} from './types';
+import type {TextureFormat} from '../render/texture';
 
 class Framebuffer {
     context: Context;
     width: number;
     height: number;
+    format!: TextureFormat;
     framebuffer: WebGLFramebuffer;
-    colorAttachment0: ColorAttachment;
-    colorAttachment1: ColorAttachment;
-    depthAttachment: DepthRenderbufferAttachment | DepthTextureAttachment;
+    colorAttachment0: ColorAttachment | undefined;
+    colorAttachment1: ColorAttachment | undefined;
+    depthAttachment!: DepthRenderbufferAttachment | DepthTextureAttachment;
     depthAttachmentType: DepthBufferType | null | undefined;
+    _stencilRbo: WebGLRenderbuffer | null | undefined;
 
     constructor(context: Context, width: number, height: number, numColorAttachments: number, depthType?: DepthBufferType | null) {
         this.context = context;
@@ -40,6 +44,46 @@ class Framebuffer {
         }
     }
 
+    static createWithTexture(
+        context: Context,
+        existingFbo: Framebuffer | null | undefined,
+        width: number,
+        height: number,
+        attachStencil?: boolean
+    ): Framebuffer {
+        const gl = context.gl;
+
+        context.activeTexture.set(gl.TEXTURE1);
+        context.viewport.set([0, 0, width, height]);
+
+        if (existingFbo && existingFbo.width === width && existingFbo.height === height) {
+            gl.bindTexture(gl.TEXTURE_2D, existingFbo.colorAttachment0!.get() ?? null);
+            context.bindFramebuffer.set(existingFbo.framebuffer);
+            return existingFbo;
+        }
+
+        if (existingFbo) {
+            existingFbo.destroy();
+        }
+
+        const format: TextureFormat = (context.extRenderToTextureHalfFloat || context.extColorBufferFloat) ? context.gl.RGBA16F : context.gl.RGBA8;
+        const texture = new Texture(context, {width, height, data: null}, format);
+        texture.bind(gl.LINEAR, gl.CLAMP_TO_EDGE);
+
+        const fbo = context.createFramebuffer(width, height, 1, null);
+        fbo.format = format;
+        fbo.colorAttachment0!.set(texture.texture);
+
+        if (attachStencil) {
+            const stencilRbo = context.createRenderbuffer(gl.DEPTH24_STENCIL8, width, height);
+            context.bindFramebuffer.set(fbo.framebuffer);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, stencilRbo ?? null);
+            fbo._stencilRbo = stencilRbo;
+        }
+
+        return fbo;
+    }
+
     createColorAttachment(context: Context, idx: number) {
         if (idx === 0) {
             this.colorAttachment0 = new ColorAttachment(context, this.framebuffer, 0);
@@ -51,12 +95,12 @@ class Framebuffer {
     removeColorAttachment(context: Context, idx: number) {
         const gl = this.context.gl;
 
-        let texture: WebGLTexture;
+        let texture: WebGLTexture | null | undefined;
         if (idx === 0) {
-            texture = this.colorAttachment0.get();
+            texture = this.colorAttachment0!.get();
             this.colorAttachment0 = undefined;
         } else if (idx === 1) {
-            texture = this.colorAttachment1.get();
+            texture = this.colorAttachment1!.get();
             this.colorAttachment1 = undefined;
         }
         if (texture) gl.deleteTexture(texture);
@@ -83,6 +127,11 @@ class Framebuffer {
                 const texture = this.depthAttachment.get();
                 if (texture) gl.deleteTexture(texture);
             }
+        }
+
+        if (this._stencilRbo) {
+            gl.deleteRenderbuffer(this._stencilRbo);
+            this._stencilRbo = null;
         }
 
         gl.deleteFramebuffer(this.framebuffer);

@@ -4,11 +4,11 @@ import type Point from '@mapbox/point-geometry';
 import type {Handler, HandlerResult} from '../handler';
 
 export default class TapDragZoomHandler implements Handler {
-    _enabled: boolean;
-    _active: boolean;
+    _enabled!: boolean;
+    _active!: boolean;
     _swipePoint: Point | null | undefined;
-    _swipeTouch: number;
-    _tapTime: number;
+    _swipeTouch!: number;
+    _tapTime!: number;
     _tap: TapRecognizer;
 
     constructor() {
@@ -40,7 +40,7 @@ export default class TapDragZoomHandler implements Handler {
             this._tap.touchstart(e, points, mapTouches);
         } else if (mapTouches.length > 0) {
             this._swipePoint = points[0];
-            this._swipeTouch = mapTouches[0].identifier;
+            this._swipeTouch = mapTouches[0]!.identifier;
         }
 
     }
@@ -49,12 +49,12 @@ export default class TapDragZoomHandler implements Handler {
         if (!this._tapTime) {
             this._tap.touchmove(e, points, mapTouches);
         } else if (this._swipePoint) {
-            if (mapTouches[0].identifier !== this._swipeTouch) {
+            if (mapTouches[0]!.identifier !== this._swipeTouch) {
                 return;
             }
 
             const newSwipePoint = points[0];
-            const dist = newSwipePoint.y - this._swipePoint.y;
+            const dist = newSwipePoint!.y - this._swipePoint.y;
             this._swipePoint = newSwipePoint;
 
             e.preventDefault();

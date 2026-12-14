@@ -27,13 +27,13 @@ class StyleChanges {
     constructor() {
         this._changed = false;
 
-        this._updatedLayers = {};
-        this._removedLayers = {};
+        this._updatedLayers = Object.create(null) as typeof this._updatedLayers;
+        this._removedLayers = Object.create(null) as typeof this._removedLayers;
 
-        this._updatedSourceCaches = {};
+        this._updatedSourceCaches = Object.create(null) as typeof this._updatedSourceCaches;
         this._updatedPaintProps = new Set();
 
-        this._updatedImages = {};
+        this._updatedImages = Object.create(null) as typeof this._updatedImages;
     }
 
     isDirty(): boolean {
@@ -47,9 +47,7 @@ class StyleChanges {
         this._changed = true;
     }
 
-    getUpdatedSourceCaches(): {
-        [_: string]: 'clear' | 'reload';
-        } {
+    getUpdatedSourceCaches(): Record<string, 'clear' | 'reload'> {
         return this._updatedSourceCaches;
     }
 
@@ -104,7 +102,7 @@ class StyleChanges {
      */
     getRemovedLayer(layer: TypedStyleLayer): TypedStyleLayer | null | undefined {
         if (!this._removedLayers[layer.scope]) return null;
-        return this._removedLayers[layer.scope][layer.id];
+        return this._removedLayers[layer.scope]![layer.id];
     }
 
     /**
@@ -113,29 +111,24 @@ class StyleChanges {
      */
     discardLayerRemoval(layer: TypedStyleLayer) {
         if (!this._removedLayers[layer.scope]) return;
-        delete this._removedLayers[layer.scope][layer.id];
+        delete this._removedLayers[layer.scope]![layer.id];
     }
 
     /**
      * Returns a list of layer ids that have been updated or removed grouped by the scope.
      * @returns {{[scope: string]: {updatedIds: Array<string>, removedIds: Array<string>}}}}
      */
-    getLayerUpdatesByScope(): {
-        [_: string]: {
-            updatedIds?: Array<string>;
-            removedIds?: Array<string>;
-        };
-        } {
+    getLayerUpdatesByScope(): Record<string, {updatedIds?: Array<string>; removedIds?: Array<string>}> {
         const updatesByScope: Record<string, {updatedIds?: Array<string>; removedIds?: Array<string>}> = {};
 
         for (const scope in this._updatedLayers) {
             updatesByScope[scope] = updatesByScope[scope] || {};
-            updatesByScope[scope].updatedIds = Array.from(this._updatedLayers[scope].values());
+            updatesByScope[scope].updatedIds = Array.from(this._updatedLayers[scope]!.values());
         }
 
         for (const scope in this._removedLayers) {
             updatesByScope[scope] = updatesByScope[scope] || {};
-            updatesByScope[scope].removedIds = Object.keys(this._removedLayers[scope]);
+            updatesByScope[scope].removedIds = Object.keys(this._removedLayers[scope]!);
         }
 
         return updatesByScope;
@@ -180,13 +173,13 @@ class StyleChanges {
     reset() {
         this._changed = false;
 
-        this._updatedLayers = {};
-        this._removedLayers = {};
+        this._updatedLayers = Object.create(null) as typeof this._updatedLayers;
+        this._removedLayers = Object.create(null) as typeof this._removedLayers;
 
-        this._updatedSourceCaches = {};
+        this._updatedSourceCaches = Object.create(null) as typeof this._updatedSourceCaches;
         this._updatedPaintProps.clear();
 
-        this._updatedImages = {};
+        this._updatedImages = Object.create(null) as typeof this._updatedImages;
     }
 }
 

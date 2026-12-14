@@ -3,8 +3,13 @@
     "metadata": {
         "test": {
             "mapMode": "static",
-            "allowed": 0.00025,
-            "spriteFormat": "raster"
+            "spriteFormat": "raster",
+            "skip-test": [
+                {"platform-tag-contains": "native", "reason": "not-applicable: web-only"}
+            ],
+            "image-threshold": [
+                {"platform-tag-contains": "", "threshold": 0.00025}
+            ]
         }
     },
     "center": [

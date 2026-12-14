@@ -2,7 +2,7 @@ import DepthMode from '../gl/depth_mode';
 import CullFaceMode from '../gl/cull_face_mode';
 import {terrainRasterUniformValues} from './terrain_raster_program';
 import {globeRasterUniformValues} from './globe_raster_program';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import {easeCubicInOut} from '../util/util';
 import browser from '../util/browser';
 import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
@@ -19,7 +19,7 @@ import {
     globeUseCustomAntiAliasing,
     getLatitudinalLod
 } from '../geo/projection/globe_util';
-import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_renderer';
+import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_utils';
 import {getCutoffParams} from '../render/cutoff';
 
 import type Program from '../render/program';
@@ -60,7 +60,7 @@ class VertexMorphing {
         assert(from.tileID.key !== to.tileID.key);
 
         if (key in this.operations) {
-            const op = this.operations[key];
+            const op = this.operations[key]!;
             assert(op.from && op.to);
             // Queue the target tile unless it's being morphed to already
             if (op.to.tileID.key !== to.tileID.key)
@@ -85,7 +85,7 @@ class VertexMorphing {
         if (!(key in this.operations))
             return null;
 
-        const op = this.operations[key];
+        const op = this.operations[key]!;
         const from = op.from;
         const to = op.to;
         assert(from && to);
@@ -95,7 +95,7 @@ class VertexMorphing {
 
     update(now: number) {
         for (const key in this.operations) {
-            const op = this.operations[key];
+            const op = this.operations[key]!;
             assert(op.from && op.to);
 
             op.phase = (now - op.startTime) / op.duration;
@@ -141,28 +141,23 @@ const SHADER_DEFAULT = 0;
 const SHADER_MORPHING = 1;
 const defaultDuration = 250;
 
-const shaderDefines = {
-    "0": null,
-    "1": 'TERRAIN_VERTEX_MORPHING'
-};
-
 function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: SourceCache, tileIDs: Array<OverscaledTileID>, now: number) {
     const context = painter.context;
     const gl = context.gl;
 
-    let program: Program<GlobeRasterUniformsType>;
+    let program!: Program<GlobeRasterUniformsType>;
     let programMode: number;
     const tr = painter.transform;
     const useCustomAntialiasing = globeUseCustomAntiAliasing(painter, context, tr);
 
     const setShaderMode = (coord: OverscaledTileID, mode: number) => {
         if (programMode === mode) return;
-        const defines = [shaderDefines[mode], 'PROJECTION_GLOBE_VIEW'];
-
+        const defines: DynamicDefinesType[] = [];
+        if (mode === SHADER_MORPHING) defines.push('TERRAIN_VERTEX_MORPHING');
+        defines.push('PROJECTION_GLOBE_VIEW');
         if (useCustomAntialiasing) defines.push('CUSTOM_ANTIALIASING');
 
         const affectedByFog = painter.isTileAffectedByFog(coord);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         program = painter.getOrCreateProgram('globeRaster', {defines, overrideFog: affectedByFog});
         programMode = mode;
     };
@@ -193,10 +188,10 @@ function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: So
             const nextDemTile = terrain.terrainTileForTile[coord.key];
 
             if (demTileChanged(prevDemTile, nextDemTile)) {
-                vertexMorphing.newMorphing(coord.key, prevDemTile, nextDemTile, now, defaultDuration);
+                vertexMorphing.newMorphing(coord.key, prevDemTile!, nextDemTile!, now, defaultDuration);
             }
 
-            bindEmissiveTexture(painter, tile.emissiveTexture);
+            bindEmissiveTexture(painter, tile.emissiveTexture!);
 
             // Bind the main draped texture
             context.activeTexture.set(gl.TEXTURE0);
@@ -215,7 +210,7 @@ function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: So
             const latitudinalLod = getLatitudinalLod(tileBounds.getCenter().lat);
             const gridMatrix = getGridMatrix(coord.canonical, tileBounds, latitudinalLod, tr.worldSize / tr._pixelsPerMercatorPixel);
             const normalizeMatrix = globeNormalizeECEF(globeTileBounds(coord.canonical));
-            const emissiveTexture = painter.emissiveMode === 'mrt-fallback' ? 1.0 : 0.0;
+            const emissiveTexture = painter.isEmissiveMrtActive() ? 1.0 : 0.0;
             const uniformValues = globeRasterUniformValues(
                 tr.expandedFarZProjMatrix, globeMatrix, globeMercatorMatrix, normalizeMatrix, globeToMercatorTransition(tr.zoom),
                 mercatorCenter, tr.frustumCorners.TL, tr.frustumCorners.TR, tr.frustumCorners.BR,
@@ -256,7 +251,7 @@ function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: So
             if (segment && (topCap || bottomCap)) {
                 const tile = sourceCache.getTile(coord);
 
-                bindEmissiveTexture(painter, tile.emissiveTexture);
+                bindEmissiveTexture(painter, tile.emissiveTexture!);
 
                 // Bind the main draped texture
                 context.activeTexture.set(gl.TEXTURE0);
@@ -266,7 +261,7 @@ function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: So
 
                 let poleMatrix = globePoleMatrixForTile(z, x, tr);
                 const normalizeMatrix = globeNormalizeECEF(globeTileBounds(coord.canonical));
-                const emissiveTexture = painter.emissiveMode === 'mrt-fallback' ? 1.0 : 0.0;
+                const emissiveTexture = painter.isEmissiveMrtActive() ? 1.0 : 0.0;
 
                 const drawPole = (program: Program<GlobeRasterUniformsType>, vertexBuffer: VertexBuffer) => program.draw(
                     painter, gl.TRIANGLES, depthMode, StencilMode.disabled, colorMode, CullFaceMode.disabled,
@@ -298,7 +293,7 @@ function drawTerrainRaster(painter: Painter, terrain: Terrain, sourceCache: Sour
         const context = painter.context;
         const gl = context.gl;
 
-        let program: Program<TerrainRasterUniformsType>;
+        let program!: Program<TerrainRasterUniformsType>;
         let programMode: number;
         const shadowRenderer = painter.shadowRenderer;
         const cutoffParams = getCutoffParams(painter, painter.longestCutoffRange);
@@ -307,13 +302,12 @@ function drawTerrainRaster(painter: Painter, terrain: Terrain, sourceCache: Sour
             if (programMode === mode)
                 return;
             const modes: DynamicDefinesType[] = [];
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-            modes.push(shaderDefines[mode]);
+            if (mode === SHADER_MORPHING) modes.push('TERRAIN_VERTEX_MORPHING');
             if (cutoffParams.shouldRenderCutoff) {
                 modes.push('RENDER_CUTOFF');
             }
             if (shadowRenderer) {
-                modes.push('RENDER_SHADOWS', 'DEPTH_TEXTURE');
+                modes.push('RENDER_SHADOWS');
                 if (shadowRenderer.useNormalOffset) {
                     modes.push('NORMAL_OFFSET');
                 }
@@ -351,10 +345,10 @@ function drawTerrainRaster(painter: Painter, terrain: Terrain, sourceCache: Sour
                 const nextDemTile = terrain.terrainTileForTile[coord.key];
 
                 if (demTileChanged(prevDemTile, nextDemTile)) {
-                    vertexMorphing.newMorphing(coord.key, prevDemTile, nextDemTile, now, defaultDuration);
+                    vertexMorphing.newMorphing(coord.key, prevDemTile!, nextDemTile!, now, defaultDuration);
                 }
 
-                bindEmissiveTexture(painter, tile.emissiveTexture);
+                bindEmissiveTexture(painter, tile.emissiveTexture!);
 
                 // Bind the main draped texture
                 context.activeTexture.set(gl.TEXTURE0);
@@ -364,20 +358,19 @@ function drawTerrainRaster(painter: Painter, terrain: Terrain, sourceCache: Sour
 
                 const morph = vertexMorphing.getMorphValuesForProxy(coord.key);
                 const shaderMode = morph ? SHADER_MORPHING : SHADER_DEFAULT;
-                let elevationOptions;
+                let elevationOptions: {morphing: {srcDemTile: Tile, dstDemTile: Tile, phase: number}} | undefined;
 
                 if (morph) {
                     elevationOptions = {morphing: {srcDemTile: morph.from, dstDemTile: morph.to, phase: easeCubicInOut(morph.phase)}};
                 }
 
-                const emissiveTexture = painter.emissiveMode === 'mrt-fallback' ? 1.0 : 0.0;
+                const emissiveTexture = painter.isEmissiveMrtActive() ? 1.0 : 0.0;
                 const uniformValues = terrainRasterUniformValues(coord.projMatrix, isEdgeTile(coord.canonical, tr.renderWorldCopies) ? skirt / 10 : skirt, groundShadowFactor, emissiveTexture);
                 setShaderMode(shaderMode);
                 if (!program) {
                     continue;
                 }
 
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
                 terrain.setupElevationDraw(tile, program, elevationOptions);
 
                 const unwrappedId = coord.toUnwrapped();

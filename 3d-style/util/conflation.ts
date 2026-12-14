@@ -3,7 +3,7 @@ import type TriangleGridIndex from '../../src/util/triangle_grid_index';
 import type {UnwrappedTileID} from '../../src/source/tile_id';
 
 export type Footprint = {
-    vertices: Array<Point>;
+    vertices: Float64Array; // x,y pairs
     indices: Uint32Array | Array<number>;
     grid: TriangleGridIndex;
     min: Point;
@@ -21,5 +21,7 @@ export const LayerTypeMask = {
     Model: 1,
     Symbol: 2,
     FillExtrusion: 4,
-    All: 7
+    Raster: 8,
+    Custom: 16,
+    All: 31
 } as const;

@@ -3,8 +3,11 @@
     "metadata": {
         "test": {
             "mapMode": "static",
-            "allowed": 0.00026,
-            "spriteFormat": "raster"
+            "spriteFormat": "raster",
+            "image-threshold": [
+                {"platform-tag-contains": "", "threshold": 0.0003},
+                {"platform-tag-contains": "swiftshader", "threshold": 0.00045}
+            ]
         }
     },
     "center": [

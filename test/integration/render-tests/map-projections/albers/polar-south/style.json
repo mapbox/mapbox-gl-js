@@ -14,7 +14,8 @@
           "parallels": [-90, -90]
         }],
         ["wait"]
-      ]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2150"]
     }
   },
   "center": [12.5683, 55.6761],

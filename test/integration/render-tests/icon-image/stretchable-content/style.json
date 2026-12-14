@@ -4,7 +4,9 @@
     "test": {
       "width": 200,
       "height": 150,
-      "allowed": 0.02
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.02}
+      ]
     }
   },
   "zoom": 0.5,

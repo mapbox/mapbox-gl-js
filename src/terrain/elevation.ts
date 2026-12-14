@@ -4,7 +4,7 @@ import EXTENT from '../style-spec/data/extent';
 import {vec3} from 'gl-matrix';
 import Point from '@mapbox/point-geometry';
 import {OverscaledTileID} from '../source/tile_id';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 
 import type DEMData from '../data/dem_data';
 import type {vec4} from 'gl-matrix';
@@ -82,7 +82,7 @@ export class Elevation {
         }
 
         // Force a cast to null for both null and undefined
-        if (defaultIfNotLoaded == null) defaultIfNotLoaded = null;
+        defaultIfNotLoaded ??= null;
 
         const src = this._source();
         if (!src) return defaultIfNotLoaded;
@@ -114,7 +114,7 @@ export class Elevation {
     /*
      * point.x and point.y are offset within tile, in 0 .. EXTENT coordinate space.
      */
-    static getAtTileOffset(tileID: OverscaledTileID, point: Point, elevation: Elevation | null, elevationFeature: ElevationFeature | null): number {
+    static getAtTileOffset(tileID: OverscaledTileID, point: Point, elevation: Elevation | null | undefined, elevationFeature: ElevationFeature | null): number {
         const tilesAtTileZoom = 1 << tileID.canonical.z;
         if (elevationFeature) {
             return elevationFeature.pointElevation(point);
@@ -132,8 +132,8 @@ export class Elevation {
         lat: number,
         worldSize: number,
         projection: Projection,
-    ): (arg1: Point, arg2: Elevation, arg3?: ElevationFeature) => [number, number, number] {
-        return ((p: Point, elevation: Elevation, elevationFeature?: ElevationFeature) => {
+    ): (arg1: Point, arg2: Elevation | null | undefined, arg3: ElevationFeature | null) => [number, number, number] {
+        return ((p: Point, elevation: Elevation | null | undefined, elevationFeature: ElevationFeature | null) => {
             assert(p);
             const z = this.getAtTileOffset(tileID, p, elevation, elevationFeature);
             const upVector = projection.upVector(tileID.canonical, p.x, p.y);
@@ -164,7 +164,7 @@ export class Elevation {
         if (!helper) { return false; }
 
         points.forEach(p => {
-            p[2] = this.exaggeration() * helper.getElevationAt(p[0], p[1], interpolated);
+            p[2] = this.exaggeration() * helper.getElevationAt(p[0], p[1], interpolated, true);
         });
         return true;
     }
@@ -200,11 +200,11 @@ export class Elevation {
             xOffset *= 2;
             yOffset *= 2;
             const childOffset = 2 * Math.floor(yOffset) + Math.floor(xOffset);
-            index = tree.childOffsets[index] + childOffset;
+            index = tree.childOffsets[index]! + childOffset;
             xOffset = xOffset % 1;
             yOffset = yOffset % 1;
         }
-        return {min: this.exaggeration() * tree.minimums[index], max: this.exaggeration() * tree.maximums[index]};
+        return {min: this.exaggeration() * tree.minimums[index]!, max: this.exaggeration() * tree.maximums[index]!};
     }
 
     /**
@@ -225,7 +225,7 @@ export class Elevation {
      * @param {vec3} dir The ray direction.
      * @param {number} exaggeration The terrain exaggeration.
     */
-    raycast(_position: vec3, _dir: vec3, _exaggeration: number): number | null | undefined {
+    raycast(position: vec3, dir: vec3, exaggeration: number): number | null | undefined {
         throw new Error('Pure virtual method called.');
     }
 
@@ -238,7 +238,7 @@ export class Elevation {
      * 3D MercatorCoordinate's of intersection in its first 3 components, and elevation in meter in its 4th coordinate.
      * Otherwise returns null.
      */
-    pointCoordinate(_screenPoint: Point): vec4 | null | undefined {
+    pointCoordinate(screenPoint: Point): vec4 | null | undefined {
         throw new Error('Pure virtual method called.');
     }
 
@@ -330,7 +330,7 @@ export class DEMSampler {
     constructor(demTile: Tile, scale: number, offset: [number, number]) {
         this._demTile = demTile;
         // demTile.dem will always exist because the factory method `create` does the check
-        this._dem = this._demTile.dem;
+        this._dem = this._demTile.dem!;
         this._scale = scale;
         this._offset = offset;
     }

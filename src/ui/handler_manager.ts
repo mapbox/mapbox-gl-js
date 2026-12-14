@@ -17,7 +17,7 @@ import DragRotateHandler from './handler/shim/drag_rotate';
 import TouchZoomRotateHandler from './handler/shim/touch_zoom_rotate';
 import {bindAll} from '../util/util';
 import Point from '@mapbox/point-geometry';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import {vec3} from 'gl-matrix';
 import {latFromMercatorY, mercatorScale} from '../geo/mercator_coordinate';
 
@@ -26,12 +26,14 @@ import type {Map} from './map';
 import type {MapEvents} from './events';
 import type {Handler, HandlerResult} from './handler';
 
-export type InputEvent = MouseEvent | TouchEvent | KeyboardEvent | WheelEvent;
+export type InputEvent = MouseEvent | TouchEvent | KeyboardEvent | WheelEvent | FocusEvent;
 
 /**
  * One of modifier [KeyboardEvent.key](https://developer.mozilla.org/docs/Web/API/KeyboardEvent/key) values.
  */
 export type PitchRotateKey = 'Control' | 'Alt' | 'Shift' | 'Meta';
+
+type DefaultHandlerName = 'boxZoom' | 'doubleClickZoom' | 'tapDragZoom' | 'touchPitch' | 'dragRotate' | 'dragPan' | 'touchZoomRotate' | 'scrollZoom' | 'keyboard';
 
 export type HandlerManagerOptions = {
     interactive: boolean;
@@ -39,17 +41,23 @@ export type HandlerManagerOptions = {
     clickTolerance: number;
     bearingSnap: number;
     pitchRotateKey?: PitchRotateKey;
-};
+} & Partial<Record<DefaultHandlerName, unknown>>;
 
-type EventsInProgress = {
-    [T in keyof MapEvents]?: MapEvents[T];
-};
+export type KeepGesture = 'always' | 'ifPointerDown' | 'never';
+
+// A camera change in progress, and the handler that started it.
+type EventInProgress = {handlerName: string; originalEvent?: InputEvent};
+
+// Handler methods looked up by DOM event name (see `Handler`); signatures vary per event.
+type HandlerEventMethods = Record<string, ((e: InputEvent | RenderFrameEvent, points?: Point | Point[], mapTouches?: Touch[]) => HandlerResult | null | undefined) | undefined>;
+
+type EventsInProgress = Partial<Record<'zoom' | 'drag' | 'pitch' | 'rotate', EventInProgress>>;
 
 const isMoving = (p: EventsInProgress) => p.zoom || p.drag || p.pitch || p.rotate;
 
 class RenderFrameEvent extends Event<{renderFrame: {timeStamp: number}}, 'renderFrame'> {
-    override type: 'renderFrame';
-    timeStamp: number;
+    override type!: 'renderFrame';
+    timeStamp!: number;
 }
 
 class TrackingEllipsoid {
@@ -107,7 +115,7 @@ class HandlerManager {
     _handlers: Array<{
         handlerName: string;
         handler: Handler;
-        allowed: Array<string>;
+        allowed?: Array<string>;
     }>;
     _eventsInProgress: EventsInProgress;
     _frameId: number | null | undefined;
@@ -116,7 +124,7 @@ class HandlerManager {
     _handlersById: {
         [key: string]: Handler;
     };
-    _updatingCamera: boolean;
+    _updatingCamera!: boolean;
     _changes: Array<[HandlerResult, EventsInProgress, Record<string, InputEvent | RenderFrameEvent>]>;
     _previousActiveHandlers: {
         [key: string]: Handler;
@@ -125,6 +133,12 @@ class HandlerManager {
     _trackingEllipsoid: TrackingEllipsoid;
     _dragOrigin: vec3 | null | undefined;
     _originalZoom: number | null | undefined;
+
+    // Whether a pointer is currently physically down.
+    // Used to avoid tearing down an in-progress gesture when a soft camera update (jumpTo/easeTo/flyTo)
+    // is called while the user is still dragging.
+    _mouseBeingPressed: boolean;
+    _activeTouchCount: number;
 
     constructor(map: Map, options: HandlerManagerOptions) {
         this._map = map;
@@ -138,6 +152,8 @@ class HandlerManager {
         this._previousActiveHandlers = {};
         this._trackingEllipsoid = new TrackingEllipsoid();
         this._dragOrigin = null;
+        this._mouseBeingPressed = false;
+        this._activeTouchCount = 0;
 
         // Track whether map is currently moving, to compute start/move/end events
         this._eventsInProgress = {};
@@ -248,8 +264,7 @@ class HandlerManager {
 
         for (const name of ['boxZoom', 'doubleClickZoom', 'tapDragZoom', 'touchPitch', 'dragRotate', 'dragPan', 'touchZoomRotate', 'scrollZoom', 'keyboard'] as const) {
             if (options.interactive && options[name]) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-                map[name].enable(options[name]);
+                (map as unknown as Record<DefaultHandlerName, {enable: (options?: unknown) => void}>)[name].enable(options[name]);
             }
         }
     }
@@ -259,15 +274,17 @@ class HandlerManager {
         this._handlersById[handlerName] = handler;
     }
 
-    stop(allowEndAnimation: boolean) {
+    stop(keepGesture: KeepGesture = 'never') {
         // do nothing if this method was triggered by a gesture update
         if (this._updatingCamera) return;
+
+        if (keepGesture === 'always' || (keepGesture === 'ifPointerDown' && this._isPointerDown())) return;
 
         for (const {handler} of this._handlers) {
             handler.reset();
         }
         this._inertia.clear();
-        this._fireEvents({}, {}, allowEndAnimation);
+        this._fireEvents({}, {}, false);
         this._changes = [];
         this._originalZoom = undefined;
     }
@@ -299,12 +316,12 @@ class HandlerManager {
         activeHandlers: {
             [key: string]: Handler;
         },
-        allowed: Array<string>,
+        allowed: Array<string> | undefined,
         myName: string,
     ): boolean {
         for (const name in activeHandlers) {
             if (name === myName) continue;
-            if (!allowed || allowed.indexOf(name) < 0) {
+            if (!allowed || !allowed.includes(name)) {
                 return true;
             }
         }
@@ -315,7 +332,7 @@ class HandlerManager {
         this.handleEvent(e, `${e.type}Window`);
     }
 
-    _getMapTouches(touches: TouchList): TouchList {
+    _getMapTouches(touches: TouchList): Touch[] {
         const mapTouches: Touch[] = [];
         for (const t of touches) {
             const target = (t.target as Node);
@@ -323,10 +340,46 @@ class HandlerManager {
                 mapTouches.push(t);
             }
         }
-        return mapTouches as unknown as TouchList;
+        return mapTouches;
+    }
+
+    // Track raw physical pointer state from the DOM events
+    _updatePointerLiveness(e: InputEvent | RenderFrameEvent) {
+        switch (e.type) {
+        case 'mousedown':
+            this._mouseBeingPressed = true;
+            break;
+        case 'mousemove':
+            // A mousemove with no buttons held means the press was released
+            // outside the window/iframe and no mouseup was delivered.
+            if ((e as MouseEvent).buttons === 0) {
+                this._mouseBeingPressed = false;
+            }
+            break;
+        case 'mouseup':
+            this._mouseBeingPressed = false;
+            break;
+        case 'touchstart':
+        case 'touchmove':
+        case 'touchend':
+        case 'touchcancel':
+            this._activeTouchCount = (e as TouchEvent).touches ? (e as TouchEvent).touches.length : 0;
+            break;
+        case 'blur':
+            this._mouseBeingPressed = false;
+            this._activeTouchCount = 0;
+            break;
+        }
+    }
+
+    // Whether the user is still physically holding a pointer down (mouse or touch).
+    // Helps avoid an in-progress gesture being torn down unexpectedly.
+    _isPointerDown(): boolean {
+        return this._mouseBeingPressed || this._activeTouchCount > 0;
     }
 
     handleEvent(e: InputEvent | RenderFrameEvent, eventName?: string) {
+        this._updatePointerLiveness(e);
         this._updatingCamera = true;
         assert(e.timeStamp !== undefined);
 
@@ -355,10 +408,9 @@ class HandlerManager {
                 handler.reset();
 
             } else {
-                if (handler[eventName || e.type]) {
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
-                    data = handler[eventName || e.type](e, points, mapTouches);
-                    this.mergeHandlerResult(mergedHandlerResult, eventsInProgress, data, handlerName, inputEvent);
+                if ((handler as Handler & HandlerEventMethods)[eventName || e.type]) {
+                    data = (handler as Handler & HandlerEventMethods)[eventName || e.type]!(e, points, mapTouches);
+                    this.mergeHandlerResult(mergedHandlerResult, eventsInProgress, data!, handlerName, inputEvent);
                     if (data && data.needsRenderFrame) {
                         this._triggerRenderFrame();
                     }
@@ -373,7 +425,7 @@ class HandlerManager {
         const deactivatedHandlers: Record<string, InputEvent | RenderFrameEvent> = {};
         for (const name in this._previousActiveHandlers) {
             if (!activeHandlers[name]) {
-                deactivatedHandlers[name] = inputEvent;
+                deactivatedHandlers[name] = inputEvent!;
             }
         }
         this._previousActiveHandlers = activeHandlers;
@@ -384,7 +436,7 @@ class HandlerManager {
         }
 
         if (Object.keys(activeHandlers).length || hasChange(mergedHandlerResult)) {
-            this._map._stop(true);
+            this._map._stop({keepGesture: 'always'});
         }
 
         this._updatingCamera = false;
@@ -407,23 +459,23 @@ class HandlerManager {
 
         // track which handler changed which camera property
         if (handlerResult.zoomDelta !== undefined) {
-            eventsInProgress.zoom = eventData as MapEvents['zoom'];
+            eventsInProgress.zoom = eventData as EventInProgress;
         }
         if (handlerResult.panDelta !== undefined) {
-            eventsInProgress.drag = eventData as MapEvents['drag'];
+            eventsInProgress.drag = eventData as EventInProgress;
         }
         if (handlerResult.pitchDelta !== undefined) {
-            eventsInProgress.pitch = eventData as MapEvents['pitch'];
+            eventsInProgress.pitch = eventData as EventInProgress;
         }
         if (handlerResult.bearingDelta !== undefined) {
-            eventsInProgress.rotate = eventData as MapEvents['rotate'];
+            eventsInProgress.rotate = eventData as EventInProgress;
         }
     }
 
     _applyChanges() {
         const combined: HandlerResult = {};
         const combinedEventsInProgress: EventsInProgress = {};
-        const combinedDeactivatedHandlers: Record<string, Handler> = {};
+        const combinedDeactivatedHandlers: Record<string, InputEvent | RenderFrameEvent> = {};
 
         for (const [change, eventsInProgress, deactivatedHandlers] of this._changes) {
             if (change.panDelta) combined.panDelta = (combined.panDelta || new Point(0, 0))._add(change.panDelta);
@@ -443,21 +495,18 @@ class HandlerManager {
         this._changes = [];
     }
 
-    _updateMapTransform(combinedResult: HandlerResult, combinedEventsInProgress: EventsInProgress, deactivatedHandlers: Record<string, Handler>) {
+    _updateMapTransform(combinedResult: HandlerResult, combinedEventsInProgress: EventsInProgress, deactivatedHandlers: Record<string, InputEvent | RenderFrameEvent>) {
         const map = this._map;
         const tr = map.transform;
 
-        const eventStarted = (type: string) => {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        const eventStarted = (type: keyof EventsInProgress) => {
             const newEvent = combinedEventsInProgress[type];
             return newEvent && !this._eventsInProgress[type];
         };
 
-        const eventEnded = (type: string) => {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        const eventEnded = (type: keyof EventsInProgress) => {
             const event = this._eventsInProgress[type];
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            return event && !this._handlersById[event.handlerName].isActive();
+            return event && !this._handlersById[event.handlerName]!.isActive();
         };
 
         const toVec3 = (p: MercatorCoordinate): vec3 => [p.x, p.y, p.z];
@@ -478,7 +527,7 @@ class HandlerManager {
         }
 
         // Catches double click and double tap zooms when camera is constrained over terrain
-        if (tr._isCameraConstrained) map._stop(true);
+        if (tr._isCameraConstrained) map._stop({keepGesture: 'always'});
 
         if (!hasChange(combinedResult)) {
             this._fireEvents(combinedEventsInProgress, deactivatedHandlers, true);
@@ -489,7 +538,7 @@ class HandlerManager {
 
         if (tr._isCameraConstrained) {
             // Catches wheel zoom events when camera is constrained over terrain
-            if (zoomDelta > 0) zoomDelta = 0;
+            if (zoomDelta! > 0) zoomDelta = 0;
             tr._isCameraConstrained = false;
         }
 
@@ -509,7 +558,7 @@ class HandlerManager {
         tr.cameraElevationReference = "sea";
 
         // stop any ongoing camera animations (easeTo, flyTo)
-        map._stop(true);
+        map._stop({keepGesture: 'always'});
 
         around = around || map.transform.centerPoint;
         if (bearingDelta) tr.bearing += bearingDelta;
@@ -562,12 +611,12 @@ class HandlerManager {
                 // This scenario is possible if user is trying to zoom towards a feature like a hill or a mountain.
                 // Convert zoomDelta to a movement vector as if the camera would be orbiting around the picked point
                 const movement = tr.zoomDeltaToMovement(pickedPosition, zoomDelta);
-                vec3.scale(zoomVec as [number, number, number], aroundRay.dir, movement);
+                vec3.scale(zoomVec, aroundRay.dir, movement);
             }
         }
 
         // Mutate camera state via CameraAPI
-        const translation = vec3.add(panVec as [number, number, number], panVec as [number, number, number], zoomVec as [number, number, number]);
+        const translation = vec3.add(panVec, panVec, zoomVec);
         tr._translateCameraConstrained(translation);
 
         if (zoomDelta && Math.abs(tr.zoom - originalZoom) > 0.0001) {
@@ -581,21 +630,18 @@ class HandlerManager {
         this._fireEvents(combinedEventsInProgress, deactivatedHandlers, true);
     }
 
-    _fireEvents(newEventsInProgress: EventsInProgress, deactivatedHandlers: Record<string, Handler>, allowEndAnimation: boolean) {
+    _fireEvents(newEventsInProgress: EventsInProgress, deactivatedHandlers: Record<string, InputEvent | RenderFrameEvent>, allowEndAnimation: boolean) {
         const wasMoving = isMoving(this._eventsInProgress);
         const nowMoving = isMoving(newEventsInProgress);
 
-        const startEvents: EventsInProgress = {};
+        const startEvents: Record<string, InputEvent> = {};
 
         for (const eventName in newEventsInProgress) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const {originalEvent} = newEventsInProgress[eventName];
-            if (!this._eventsInProgress[eventName]) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-                startEvents[`${eventName}start`] = originalEvent;
+            const {originalEvent} = newEventsInProgress[eventName as keyof EventsInProgress]!;
+            if (!this._eventsInProgress[eventName as keyof EventsInProgress]) {
+                startEvents[`${eventName}start`] = originalEvent!;
             }
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            this._eventsInProgress[eventName] = newEventsInProgress[eventName];
+            this._eventsInProgress[eventName as keyof EventsInProgress] = newEventsInProgress[eventName as keyof EventsInProgress];
         }
 
         // fire start events only after this._eventsInProgress has been updated
@@ -604,7 +650,6 @@ class HandlerManager {
         }
 
         for (const name in startEvents) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             this._fireEvent(name as keyof MapEvents, startEvents[name]);
         }
 
@@ -613,30 +658,23 @@ class HandlerManager {
         }
 
         for (const eventName in newEventsInProgress) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const {originalEvent} = newEventsInProgress[eventName];
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            const {originalEvent} = newEventsInProgress[eventName as keyof EventsInProgress]!;
             this._fireEvent(eventName as keyof MapEvents, originalEvent);
         }
 
-        const endEvents: EventsInProgress = {};
+        const endEvents: Record<string, InputEvent> = {};
 
-        let originalEndEvent;
+        let originalEndEvent!: InputEvent;
         for (const eventName in this._eventsInProgress) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const {handlerName, originalEvent} = this._eventsInProgress[eventName];
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            if (!this._handlersById[handlerName].isActive()) {
-                delete this._eventsInProgress[eventName];
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-                originalEndEvent = deactivatedHandlers[handlerName] || originalEvent;
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            const {handlerName, originalEvent} = this._eventsInProgress[eventName as keyof EventsInProgress]!;
+            if (!this._handlersById[handlerName]!.isActive()) {
+                delete this._eventsInProgress[eventName as keyof EventsInProgress];
+                originalEndEvent = (deactivatedHandlers[handlerName] || originalEvent) as InputEvent;
                 endEvents[`${eventName}end`] = originalEndEvent;
             }
         }
 
         for (const name in endEvents) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             this._fireEvent(name as keyof MapEvents, endEvents[name]);
         }
 
@@ -651,11 +689,9 @@ class HandlerManager {
                 if (shouldSnapToNorth(inertialEase.bearing || this._map.getBearing())) {
                     inertialEase.bearing = 0;
                 }
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                 this._map.easeTo(inertialEase, {originalEvent: originalEndEvent});
             } else {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-                this._map.fire(new Event('moveend', {originalEvent: originalEndEvent}));
+                this._map.fire(new Event('moveend', {originalEvent: originalEndEvent as MouseEvent | TouchEvent | WheelEvent}));
                 if (shouldSnapToNorth(this._map.getBearing())) {
                     this._map.resetNorth();
                 }
@@ -665,7 +701,7 @@ class HandlerManager {
 
     }
 
-    _fireEvent(type: keyof MapEvents, event?: MouseEvent | TouchEvent) {
+    _fireEvent(type: keyof MapEvents, event?: InputEvent) {
         const eventData = (event ? {originalEvent: event} : {});
         this._map.fire(new Event(type, eventData as MapEvents[keyof MapEvents]));
     }

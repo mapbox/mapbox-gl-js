@@ -3,7 +3,6 @@ import ValidationError from '../error/validation_error';
 import validateProperty from './validate_property';
 import {unbundle} from '../util/unbundle_jsonlint';
 import validateExpression from './validate_expression';
-import latest from '../reference/latest';
 
 import type {StyleSpecification, LayerSpecification, AppearanceSpecification} from '../types';
 import type {StyleReference} from '../reference/latest';
@@ -29,12 +28,12 @@ export default function validateAppearance(options: AppearanceValidatorOptions):
     const errors = validateObject({
         key,
         value,
-        valueSpec: options.styleSpec.appearance as object,
+        valueSpec: options.styleSpec.appearance as Record<PropertyKey, unknown>,
         style: options.style,
         styleSpec: options.styleSpec,
         objectElementValidators: {
-            condition: (options) => validateCondition(Object.assign({layer, layerType}, options)),
-            properties: (options) => validateProperties(Object.assign({layer, layerType}, options)),
+            condition: (options) => validateCondition({layer, layerType, ...options}),
+            properties: (options) => validateProperties({layer, layerType, ...options}),
         }
     });
 
@@ -52,12 +51,12 @@ function validateProperties(options: AppearanceValidatorOptions): Array<Validati
 
     const paintProperties = styleSpec[`paint_${layerType}`] as Record<string, StylePropertySpecification> | undefined;
     const layoutProperties = styleSpec[`layout_${layerType}`] as Record<string, StylePropertySpecification> | undefined;
-    const properties = options.object[options.objectKey] as object;
+    const properties = (options.object as Record<string, unknown>)[options.objectKey!] as Record<string, unknown>;
 
     for (const propertyKey in properties) {
         const propertyType =
-            propertyKey in paintProperties ? 'paint' :
-            propertyKey in layoutProperties ? 'layout' :
+            propertyKey in paintProperties! ? 'paint' :
+            propertyKey in layoutProperties! ? 'layout' :
             undefined;
 
         if (!propertyType) {
@@ -65,15 +64,16 @@ function validateProperties(options: AppearanceValidatorOptions): Array<Validati
             continue;
         }
 
-        const propertyValidationOptions = Object.assign({}, options, {
+        const propertyValidationOptions = {
+            ...options,
             key: `${options.key}.${propertyKey}`,
             object: properties,
             objectKey: propertyKey,
             layer,
             layerType,
-            value: properties[propertyKey] as unknown,
-            valueSpec: (propertyType === 'paint' ? paintProperties[propertyKey] : layoutProperties[propertyKey]),
-        });
+            value: properties[propertyKey],
+            valueSpec: (propertyType === 'paint' ? paintProperties![propertyKey] : layoutProperties![propertyKey]),
+        };
 
         errors.push(...validateProperty(propertyValidationOptions, propertyType));
     }
@@ -90,7 +90,7 @@ function validateCondition(options: AppearanceValidatorOptions): Array<Validatio
     errors.push(...validateExpression({
         key: options.key,
         value: condition,
-        valueSpec: (latest['appearance'] as Record<string, unknown>)['condition'] as StylePropertySpecification,
+        valueSpec: (options.styleSpec['appearance'] as Record<string, Partial<StylePropertySpecification>>)['condition'],
         expressionContext: 'appearance'
     }));
 

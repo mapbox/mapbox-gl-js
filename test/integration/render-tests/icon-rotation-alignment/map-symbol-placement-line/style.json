@@ -2,9 +2,12 @@
   "version": 8,
   "metadata": {
     "test": {
+      "anisotropicTextureFiltering": true,
       "width": 64,
       "height": 64,
-      "allowed": 0.00147
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00147}
+      ]
     }
   },
   "bearing": 45,

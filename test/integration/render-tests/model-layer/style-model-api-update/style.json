@@ -3,12 +3,14 @@
   "metadata": {
     "test": {
       "height": 512,
-      "allowed": 0.00035,
       "operations": [
-        ["addModel", "tree", "/models/tree.glb"],
+        ["addModel", "tree", "local://models/tree.glb"],
         ["wait"],
-        ["addModel", "tree", "/models/nested-cubes.glb"],
+        ["addModel", "tree", "local://models/nested-cubes.glb"],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00035}
       ]
     }
   },

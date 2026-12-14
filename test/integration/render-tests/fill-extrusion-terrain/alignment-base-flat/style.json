@@ -1,12 +1,15 @@
 {
+  "description": "Checks fill-extrusion-height-alignment works as expected",
   "version": 8,
   "metadata": {
-    "description": "Checks fill-extrusion-height-alignment works as expected",
     "test": {
       "height": 256,
-      "allowed": 0.001,
       "operations": [
         ["wait"]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4289"],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.001}
       ]
     }
   },

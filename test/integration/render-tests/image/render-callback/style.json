@@ -13,6 +13,9 @@
         [
           "wait"
         ]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-applicable: web-only - JS callbacks for image generation"}
       ]
     }
   },

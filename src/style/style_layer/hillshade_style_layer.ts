@@ -1,7 +1,7 @@
 import StyleLayer from '../style_layer';
 import {getLayoutProperties, getPaintProperties} from './hillshade_style_layer_properties';
 
-import type {Transitionable, Transitioning, PossiblyEvaluated, ConfigOptions} from '../properties';
+import type {PossiblyEvaluated, ConfigOptions} from '../properties';
 import type {PaintProps} from './hillshade_style_layer_properties';
 import type {LayerSpecification} from '../../style-spec/types';
 import type {CreateProgramParams} from '../../render/painter';
@@ -9,11 +9,9 @@ import type {LUT} from "../../util/lut";
 import type {ProgramName} from '../../render/program';
 
 class HillshadeStyleLayer extends StyleLayer {
-    override type: 'hillshade';
+    override type!: 'hillshade';
 
-    override _transitionablePaint: Transitionable<PaintProps>;
-    override _transitioningPaint: Transitioning<PaintProps>;
-    override paint: PossiblyEvaluated<PaintProps>;
+    override paint!: PossiblyEvaluated<PaintProps>;
 
     constructor(layer: LayerSpecification, scope: string, lut: LUT | null, options?: ConfigOptions | null) {
         const properties = {

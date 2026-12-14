@@ -20,7 +20,7 @@ export default class DragPanHandler {
     _el: HTMLElement;
     _mousePan: MousePanHandler;
     _touchPan: TouchPanHandler;
-    _inertiaOptions: DragPanOptions;
+    _inertiaOptions!: DragPanOptions;
 
     /**
      * @private
@@ -56,6 +56,31 @@ export default class DragPanHandler {
         this._mousePan.enable();
         this._touchPan.enable();
         this._el.classList.add('mapboxgl-touch-drag-pan');
+    }
+
+    /**
+     * Returns the options that control the behavior of the panning inertia.
+     * The result is a copy. Options that are not set use their default values.
+     *
+     * @returns {Object} The inertia options.
+     * @example
+     * const {maxSpeed} = map.dragPan.getInertiaOptions();
+     */
+    getInertiaOptions(): DragPanOptions {
+        return {...this._inertiaOptions};
+    }
+
+    /**
+     * Sets the options that control the behavior of the panning inertia.
+     * This does not enable or disable the "drag to pan" interaction.
+     * A later call to {@link DragPanHandler#enable} replaces these options. A call without options resets them to the defaults.
+     *
+     * @param {Object} options Options object. See {@link DragPanHandler#enable} for the available options.
+     * @example
+     * map.dragPan.setInertiaOptions({maxSpeed: 0});
+     */
+    setInertiaOptions(options: DragPanOptions) {
+        this._inertiaOptions = {...options};
     }
 
     /**

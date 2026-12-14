@@ -1,0 +1,134 @@
+{
+  "description": "clip-layer-layers restricts a clip layer to only the named fill-extrusion layer: extrusion-a (red, odd-id buildings) must be hidden by the eraser polygon while extrusion-b (blue, even-id buildings), which overlaps the same eraser polygon, remains visible.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not implemented in gl-native yet - MAPSNAT-4548"}
+      ],
+      "height": 256,
+      "width": 256,
+      "image-threshold": [
+        {
+          "platform-tag-contains": "",
+          "threshold": 0.00085
+        }
+      ]
+    }
+  },
+  "zoom": 16.5,
+  "bearing": 264,
+  "center": [
+    -122.4027,
+    37.7845
+  ],
+  "sources": {
+    "mapbox": {
+      "type": "vector",
+      "maxzoom": 15,
+      "tiles": [
+        "local://tiles/{z}-{x}-{y}.vector.pbf"
+      ]
+    },
+    "eraser": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -122.41,
+              37.78
+            ],
+            [
+              -122.39,
+              37.78
+            ],
+            [
+              -122.39,
+              37.79
+            ],
+            [
+              -122.41,
+              37.79
+            ],
+            [
+              -122.41,
+              37.78
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "lightgray"
+      }
+    },
+    {
+      "id": "extrusion-a",
+      "type": "fill-extrusion",
+      "source": "mapbox",
+      "source-layer": "building",
+      "minzoom": 15,
+      "filter": [
+        "==",
+        [
+          "%",
+          [
+            "id"
+          ],
+          2
+        ],
+        0
+      ],
+      "paint": {
+        "fill-extrusion-color": "red",
+        "fill-extrusion-height": [
+          "get",
+          "height"
+        ]
+      }
+    },
+    {
+      "id": "extrusion-b",
+      "type": "fill-extrusion",
+      "source": "mapbox",
+      "source-layer": "building",
+      "minzoom": 15,
+      "filter": [
+        "==",
+        [
+          "%",
+          [
+            "id"
+          ],
+          2
+        ],
+        1
+      ],
+      "paint": {
+        "fill-extrusion-color": "blue",
+        "fill-extrusion-height": [
+          "get",
+          "height"
+        ]
+      }
+    },
+    {
+      "id": "eraser",
+      "type": "clip",
+      "source": "eraser",
+      "layout": {
+        "clip-layer-layers": [
+          "extrusion-a"
+        ]
+      }
+    }
+  ]
+}

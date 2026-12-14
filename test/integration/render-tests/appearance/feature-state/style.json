@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.00049,
+      
       "pixelRatio": 2,
       "height": 64,
       "width": 64,
@@ -22,7 +22,10 @@
                 "hover": false,
                 "clicked": true
             }]
-        ]
+        ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00049}
+      ]
     }
   },
   "sources": {
@@ -78,6 +81,7 @@
     }
   },
   "sprite": "local://sprites/sprite",
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "layers": [
     {
       "id": "icon",
@@ -85,10 +89,16 @@
       "source": "geojson",
       "layout": {
         "icon-allow-overlap": true,
+        "text-allow-overlap": true,
         "icon-image": "bank-12",
         "icon-size": 1,
         "icon-rotate": 0,
-        "icon-offset": [0, 0]
+        "icon-offset": [0, 0],
+        "text-field": "Label",
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-size": 12,
+        "text-offset": [0, 0],
+        "text-rotate": 0
       },
       "appearances": [
         {
@@ -96,9 +106,12 @@
           "condition": ["==", ["boolean", ["feature-state", "hover"], false], true],
           "properties": {
             "icon-image": "bakery-12",
-            "icon-size": 2,
+            "icon-size": 10,
             "icon-rotate": 90,
-            "icon-offset": [10, 10]
+            "icon-offset": [10, 10],
+            "text-size": 20,
+            "text-offset": [1, 1],
+            "text-rotate": 90
           }
         },
         {
@@ -107,7 +120,10 @@
           "properties": {
             "icon-image": "bank-12",
             "icon-size": 1,
-            "icon-rotate": 90
+            "icon-rotate": 90,
+            "text-size": 15,
+            "text-offset": [-1, -1],
+            "text-rotate": -90
           }
         }
       ],

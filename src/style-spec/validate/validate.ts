@@ -2,6 +2,7 @@ import {unbundle, deepUnbundle} from '../util/unbundle_jsonlint';
 import {isExpression} from '../expression/index';
 import {isFunction} from '../function/index';
 import validateImport from './validate_import';
+import validateOption from './validate_option';
 import validateFunction from './validate_function';
 import validateExpression from './validate_expression';
 import validateObject from './validate_object';
@@ -23,15 +24,26 @@ import validateFormatted from './validate_formatted';
 import validateImage from './validate_image';
 import validateProjection from './validate_projection';
 import validateIconset from './validate_iconset';
+import validateClipLayerTarget from './validate_clip_layer_target';
 
 import type ValidationError from '../error/validation_error';
 import type {StyleReference} from '../reference/latest';
 import type {StyleSpecification} from '../types';
-import type {FunctionValidatorOptions} from './validate_function';
 import type {StylePropertySpecification} from '../style-spec';
 import type {ExpressionValidatorOptions} from './validate_expression';
 
-const VALIDATORS: Record<string, (...args: unknown[]) => ValidationError[]> = {
+type Validator = {
+    // eslint-disable-next-line @typescript-eslint/method-signature-style
+    validate(options: {
+        key: string;
+        value: unknown;
+        valueSpec?: unknown;
+        style?: Partial<StyleSpecification>;
+        styleSpec?: StyleReference;
+    }): ValidationError[];
+}['validate'];
+
+const VALIDATORS: Record<string, Validator> = {
     '*': () => [],
     'array': validateArray,
     'boolean': validateBoolean,
@@ -54,6 +66,8 @@ const VALIDATORS: Record<string, (...args: unknown[]) => ValidationError[]> = {
     'projection': validateProjection,
     'import': validateImport,
     'iconset': validateIconset,
+    'option': validateOption,
+    'clipLayerTarget': validateClipLayerTarget,
 };
 
 export type ValidatorOptions = {
@@ -97,16 +111,16 @@ export type ValidatorOptions = {
  */
 export default function validate(options: ValidatorOptions, arrayAsExpression: boolean = false): ValidationError[] {
     const value = options.value;
-    const valueSpec = options.valueSpec;
+    const valueSpec = options.valueSpec!;
     const styleSpec = options.styleSpec;
 
     if (valueSpec.expression) {
-        if (isFunction(unbundle(value))) return validateFunction(options as unknown as FunctionValidatorOptions);
+        if (isFunction(unbundle(value))) return validateFunction(options);
         if (isExpression(deepUnbundle(value))) return validateExpression(options as unknown as ExpressionValidatorOptions);
     }
 
     if (valueSpec.type && VALIDATORS[valueSpec.type]) {
-        const errors = VALIDATORS[valueSpec.type](options);
+        const errors = VALIDATORS[valueSpec.type]!(options);
         if (arrayAsExpression === true && errors.length > 0 && Array.isArray(options.value)) {
             // Try to validate as an expression
             return validateExpression(options as unknown as ExpressionValidatorOptions);
@@ -115,10 +129,11 @@ export default function validate(options: ValidatorOptions, arrayAsExpression: b
         return errors;
     }
 
-    const errors = validateObject(Object.assign({}, options, {
+    const errors = validateObject({
+        ...options,
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         valueSpec: valueSpec.type ? styleSpec[valueSpec.type] : valueSpec
-    }));
+    });
 
     return errors;
 }

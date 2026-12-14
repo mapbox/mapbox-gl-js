@@ -1,5 +1,5 @@
 import {validateStyle} from './validate_style.min';
-import {v8} from './style-spec';
+import v8 from './reference/v8.json';
 import readStyle from './read_style';
 import ValidationError from './error/validation_error';
 import {isString, isBoolean} from './util/get_type';
@@ -13,13 +13,19 @@ import type {
     ImportSpecification
 } from './types';
 
+const MAPBOX_SOURCE_URL_RE = /^mapbox:\/\/([^/]*)$/;
+const MAPBOX_GLYPH_URL_RE = /^mapbox:\/\/fonts\/([^/]*)\/{fontstack}\/{range}.pbf$/;
+const MAPBOX_SPRITE_URL_RE = /^mapbox:\/\/sprites\/([^/]*)\/([^/]*)\/?([^/]*)?$/;
+const VISIBILITY_RE = /^(public|private)$/;
+
 type MapboxStyleSpecification = StyleSpecification & {
     visibility?: 'public' | 'private';
     protected?: boolean;
 };
 
 const SUPPORTED_SPEC_VERSION = 8;
-const MAX_SOURCES_IN_STYLE = 15;
+const MAX_SOURCES_IN_STYLE = 64;
+const MAX_TILESETS_IN_SOURCE = 15;
 
 function isValid(value: string | null | undefined, regex: RegExp): boolean {
     if (!value || !isString(value)) return true;
@@ -28,13 +34,13 @@ function isValid(value: string | null | undefined, regex: RegExp): boolean {
 
 function getSourceCount(source: SourceSpecification): number {
     if ('url' in source) {
-        return source.url.split(',').length;
+        return source.url!.split(',').length;
     } else {
         return 0;
     }
 }
 
-function getAllowedKeyErrors(obj: object, keys: string[], path?: string | null): Array<ValidationError> {
+function getAllowedKeyErrors(obj: Record<string, unknown>, keys: string[], path?: string | null): Array<ValidationError> {
     const allowed = new Set(keys);
     const errors: ValidationError[] = [];
     Object.keys(obj).forEach(k => {
@@ -46,16 +52,9 @@ function getAllowedKeyErrors(obj: object, keys: string[], path?: string | null):
     return errors;
 }
 
-const acceptedSourceTypes = new Set<SourceSpecification['type']>(['vector', 'raster', 'raster-dem', 'raster-array', 'model', 'batched-model']);
+const acceptedSourceTypes: ReadonlySet<SourceSpecification['type']> = new Set<SourceSpecification['type']>(['vector', 'raster', 'raster-dem', 'raster-array', 'model', 'batched-model']);
 function getSourceErrors(source: SourceSpecification, i: number): Array<ValidationError> {
     const errors: ValidationError[] = [];
-
-    /*
-     * Inlined sources are not supported by the Mapbox Styles API, so only
-     * "type", "url", and "tileSize", "promoteId" properties are valid
-     */
-    const sourceKeys = ['type', 'url', 'tileSize', 'promoteId'];
-    errors.push(...getAllowedKeyErrors(source, sourceKeys, 'source'));
 
     /*
      * "type" is required and must be one of "vector", "raster", "raster-dem", "raster-array"
@@ -70,8 +69,7 @@ function getSourceErrors(source: SourceSpecification, i: number): Array<Validati
      * mapbox://penny.abcd1234
      * mapbox://mapbox.abcd1234,penny.abcd1234
      */
-    const sourceUrlPattern = /^mapbox:\/\/([^/]*)$/;
-    if (!('url' in source) || !isValid(source.url, sourceUrlPattern)) {
+    if (!('url' in source) || !isValid(source.url, MAPBOX_SOURCE_URL_RE)) {
         errors.push(new ValidationError(`sources[${i}].url`, (source as {url?: string}).url, 'Expected a valid Mapbox tileset url'));
     }
 
@@ -81,8 +79,19 @@ function getSourceErrors(source: SourceSpecification, i: number): Array<Validati
 function getMaxSourcesErrors(sourcesCount: number): Array<ValidationError> {
     const errors: ValidationError[] = [];
     if (sourcesCount > MAX_SOURCES_IN_STYLE) {
-        errors.push(new ValidationError('sources', null, `Styles must contain ${MAX_SOURCES_IN_STYLE} or fewer sources`));
+        errors.push(new ValidationError('sources', null, `Styles must contain ${MAX_SOURCES_IN_STYLE} or fewer tilesets`));
     }
+    return errors;
+}
+
+function getMaxTilesetsErrors(sources: SourcesSpecification): Array<ValidationError> {
+    const errors: ValidationError[] = [];
+    Object.keys(sources).forEach((s: string, i: number) => {
+        const source = sources[s]!;
+        if (getSourceCount(source) > MAX_TILESETS_IN_SOURCE) {
+            errors.push(new ValidationError(`sources[${i}].url`, (source as {url?: string}).url, `Sources must contain ${MAX_TILESETS_IN_SOURCE} or fewer tilesets`));
+        }
+    });
     return errors;
 }
 
@@ -90,21 +99,20 @@ function getSourcesErrors(sources: SourcesSpecification): {
     errors: Array<ValidationError>;
     sourcesCount: number;
 } {
-    const errors = [];
+    const errors: ValidationError[] = [];
     let sourcesCount = 0;
 
     Object.keys(sources).forEach((s: string, i: number) => {
-        const sourceErrors = getSourceErrors(sources[s], i);
+        const sourceErrors = getSourceErrors(sources[s]!, i);
 
         // If source has errors, skip counting
         if (!sourceErrors.length) {
-            sourcesCount = sourcesCount + getSourceCount(sources[s]);
+            sourcesCount = sourcesCount + getSourceCount(sources[s]!);
         }
 
         errors.push(...sourceErrors);
     });
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     return {errors, sourcesCount};
 }
 
@@ -173,8 +181,7 @@ function getRootErrors(style: MapboxStyleSpecification, specKeys: string[]): Arr
      * mapbox://fonts/penny/{fontstack}/{range}.pbf
      * mapbox://fonts/mapbox/{fontstack}/{range}.pbf
      */
-    const glyphUrlPattern = /^mapbox:\/\/fonts\/([^/]*)\/{fontstack}\/{range}.pbf$/;
-    if (!isValid(style.glyphs, glyphUrlPattern)) {
+    if (!isValid(style.glyphs, MAPBOX_GLYPH_URL_RE)) {
         errors.push(new ValidationError('glyphs', style.glyphs, 'Styles must reference glyphs hosted by Mapbox'));
     }
 
@@ -184,8 +191,7 @@ function getRootErrors(style: MapboxStyleSpecification, specKeys: string[]): Arr
      * mapbox://sprites/mapbox/abcd1234/draft
      * mapbox://sprites/cyrus/abcd1234/abcd1234
      */
-    const spriteUrlPattern = /^mapbox:\/\/sprites\/([^/]*)\/([^/]*)\/?([^/]*)?$/;
-    if (!isValid(style.sprite, spriteUrlPattern)) {
+    if (!isValid(style.sprite, MAPBOX_SPRITE_URL_RE)) {
         errors.push(new ValidationError('sprite', style.sprite, 'Styles must reference sprites hosted by Mapbox'));
     }
 
@@ -194,8 +200,7 @@ function getRootErrors(style: MapboxStyleSpecification, specKeys: string[]): Arr
      * "private"
      * "public"
      */
-    const visibilityPattern = /^(public|private)$/;
-    if (!isValid(style.visibility, visibilityPattern)) {
+    if (!isValid(style.visibility, VISIBILITY_RE)) {
         errors.push(new ValidationError('visibility', style.visibility, 'Style visibility must be public or private'));
     }
 
@@ -232,6 +237,7 @@ export default function validateMapboxApiSupported(style: MapboxStyleSpecificati
         const sourcesErrors = getSourcesErrors(s.sources);
         sourcesCount += sourcesErrors.sourcesCount;
         errors = errors.concat(sourcesErrors.errors);
+        errors = errors.concat(getMaxTilesetsErrors(s.sources));
     }
 
     if (s.imports) {

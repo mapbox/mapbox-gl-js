@@ -1,5 +1,5 @@
 import Point from '@mapbox/point-geometry';
-import assert from 'assert';
+import assert from '../../src/style-spec/util/assert';
 import earcut from 'earcut';
 import {mat4, vec3} from 'gl-matrix';
 import {Aabb} from '../../src/util/primitives';
@@ -8,20 +8,22 @@ import {TriangleIndexArray,
     ModelLayoutArray,
     NormalLayoutArray,
     TexcoordLayoutArray,
+    TexcoordNormalizedLayoutArray,
     Color3fLayoutArray,
-    Color4fLayoutArray
+    Color4fLayoutArray,
+    FeatureVertexArray
 } from '../../src/data/array_types';
-import {GLTF_TO_ARRAY_TYPE, GLTF_COMPONENTS} from '../util/loaders';
+import {loadGLTF, GLTF_TO_ARRAY_TYPE, GLTF_COMPONENTS} from '../util/loaders';
 import {base64DecToArr} from '../../src/util/util';
 import TriangleGridIndex from '../../src/util/triangle_grid_index';
-import {HEIGHTMAP_DIM} from '../data/model';
+import Model, {HEIGHTMAP_DIM, PartIndices} from '../data/model';
+import {ModelBVH} from './model_bvh';
 
-import type {vec2} from 'gl-matrix';
 import type {Class} from '../../src/types/class';
 import type {Footprint} from '../util/conflation';
-import type {StructArray} from '../../src/util/struct_array';
 import type {TextureImage} from '../../src/render/texture';
 import type {GLTF, GLTFNode, GLTFAccessor, GLTFPrimitive} from '../util/loaders';
+import type {RequestParameters} from '../../src/util/ajax';
 import type {Mesh, ModelNode, Material, MaterialDescription, ModelTexture, Sampler, AreaLight, PbrMetallicRoughness} from '../data/model';
 
 function convertTextures(gltf: GLTF, images: Array<TextureImage>): Array<ModelTexture> {
@@ -35,9 +37,10 @@ function convertTextures(gltf: GLTF, images: Array<TextureImage>): Array<ModelTe
                 wrapS: gl.REPEAT,
                 wrapT: gl.REPEAT
             };
-            if (textureDesc.sampler !== undefined) Object.assign(sampler, gltf.json.samplers[textureDesc.sampler]);
+            if (textureDesc.sampler !== undefined) Object.assign(sampler, gltf.json.samplers![textureDesc.sampler]);
+            const source = textureDesc.extensions?.EXT_texture_webp?.source ?? textureDesc.source;
             textures.push({
-                image: images[textureDesc.source],
+                image: images[source!]!,
                 sampler,
                 uploaded: false
             });
@@ -66,7 +69,7 @@ function convertMaterial(materialDesc: Partial<MaterialDescription>, textures: A
         metallicRoughnessTexture
     } = materialDesc.pbrMetallicRoughness || {};
 
-    const modelOcclusionTexture = occlusionTexture ? textures[occlusionTexture.index] : undefined;
+    const modelOcclusionTexture = occlusionTexture ? textures[occlusionTexture.index!] : undefined;
     // Supporting texture transform only for occlusion (mbx landmarks)
     // Check if KHR_Texture_transform is set.
     if (occlusionTexture && occlusionTexture.extensions && occlusionTexture.extensions['KHR_texture_transform'] && modelOcclusionTexture) {
@@ -80,35 +83,18 @@ function convertMaterial(materialDesc: Partial<MaterialDescription>, textures: A
             baseColorFactor: new Color(...baseColorFactor as [number, number, number, number]),
             metallicFactor,
             roughnessFactor,
-            baseColorTexture: baseColorTexture ? textures[baseColorTexture.index] : undefined,
-            metallicRoughnessTexture: metallicRoughnessTexture ? textures[metallicRoughnessTexture.index] : undefined
+            baseColorTexture: baseColorTexture ? textures[baseColorTexture.index!] : undefined,
+            metallicRoughnessTexture: metallicRoughnessTexture ? textures[metallicRoughnessTexture.index!] : undefined
         },
         doubleSided,
         emissiveFactor: new Color(...emissiveFactor),
         alphaMode,
         alphaCutoff,
-        normalTexture: normalTexture ? textures[normalTexture.index] : undefined,
+        normalTexture: normalTexture ? textures[normalTexture.index!] : undefined,
         occlusionTexture: modelOcclusionTexture,
-        emissionTexture: emissiveTexture ? textures[emissiveTexture.index] : undefined,
+        emissionTexture: emissiveTexture ? textures[emissiveTexture.index!] : undefined,
         defined: materialDesc.defined === undefined // just to make the rendertests the same than native
     };
-}
-
-function computeCentroid(indexArray: Uint32Array | Float32Array, vertexArray: ArrayBufferView): vec3 {
-    const out: [number, number, number] = [0.0, 0.0, 0.0];
-    const indexSize = indexArray.length;
-    if (indexSize > 0) {
-        for (let i = 0; i < indexSize; i++) {
-            const index = indexArray[i] * 3;
-            out[0] += vertexArray[index];
-            out[1] += vertexArray[index + 1];
-            out[2] += vertexArray[index + 2];
-        }
-        out[0] /= indexSize;
-        out[1] /= indexSize;
-        out[2] /= indexSize;
-    }
-    return out;
 }
 
 function getNormalizedScale(arrayType: Class<ArrayBufferView>) {
@@ -127,7 +113,7 @@ function getNormalizedScale(arrayType: Class<ArrayBufferView>) {
 }
 
 function getBufferData(gltf: GLTF, accessor: GLTFAccessor): Uint32Array | Float32Array {
-    const bufferView = gltf.json.bufferViews[accessor.bufferView];
+    const bufferView = gltf.json.bufferViews[accessor.bufferView!]!;
     const buffer = gltf.buffers[bufferView.buffer];
     const offset = (accessor.byteOffset || 0) + (bufferView.byteOffset || 0);
     const ArrayType = GLTF_TO_ARRAY_TYPE[accessor.componentType] as Uint32ArrayConstructor | Float32ArrayConstructor;
@@ -137,29 +123,77 @@ function getBufferData(gltf: GLTF, accessor: GLTFAccessor): Uint32Array | Float3
         bufferView.byteStride / ArrayType.BYTES_PER_ELEMENT :
         GLTF_COMPONENTS[accessor.type];
 
-    const bufferData = new ArrayType(buffer, offset, accessor.count * stride);
+    const bufferData = new ArrayType(buffer!, offset, accessor.count * stride);
     return bufferData;
 }
 
-function setArrayData(gltf: GLTF, accessor: GLTFAccessor, array: StructArray, buffer: ArrayBufferView) {
-    const ArrayType = GLTF_TO_ARRAY_TYPE[accessor.componentType];
-    const norm = getNormalizedScale(ArrayType);
+// The tiler packs a vertex color and a feature id into the two halves of one 32-bit word, but V1 and
+// V2 tiles use opposite halves. Store them the way the model shader reads a_feature: color in .x,
+// feature id in .y. The first door color is kept while the words are read, so that the door lights
+// can be styled without walking the array again.
+function setFeatureData(gltf: GLTF, accessor: GLTFAccessor, swapHalves: boolean, mesh: Mesh) {
+    const data = getBufferData(gltf, accessor);
+    // V2 encodes the word as a float, so it indexes per vertex. V1 stores it as raw bytes, which the
+    // accessor describes as two uint16 components, so it has to be read back as one word per vertex.
+    const words = data instanceof Float32Array ? data : new Uint32Array(data.buffer, data.byteOffset, accessor.count);
+    const featureArray = new FeatureVertexArray();
+    featureArray.reserveExact(accessor.count);
+    let doorVertexColor = -1;
+    for (let i = 0; i < accessor.count; i++) {
+        const word = swapHalves ? (words[i]! >>> 16) | (words[i]! << 16) : words[i];
+        const color = word! & 0xffff;
+        const id = word! >>> 16;
+        doorVertexColor = doorVertexColor < 0 && (id & 0xf) === PartIndices.door ? color : doorVertexColor;
+        featureArray.emplaceBack(color, id);
+    }
+    mesh.featureArray = featureArray;
+    if (doorVertexColor >= 0) {
+        mesh.doorVertexColor = doorVertexColor;
+    }
+}
 
-    const bufferView = gltf.json.bufferViews[accessor.bufferView];
+// Copies one accessor into a destination view. Normalized destinations hold floats in [0, 1] /
+// [-1, 1]; raw destinations keep the source's integers and let the vertex fetch normalize them.
+function setArrayData(gltf: GLTF, accessor: GLTFAccessor, dest: Float32Array | Uint16Array, buffer: ArrayLike<number>, normalize: boolean = true) {
+    const ArrayType = GLTF_TO_ARRAY_TYPE[accessor.componentType]!;
+    const components = GLTF_COMPONENTS[accessor.type];
+    assert(dest.length === accessor.count * components);
 
-    const numElements = bufferView.byteStride ? bufferView.byteStride / ArrayType.BYTES_PER_ELEMENT : GLTF_COMPONENTS[accessor.type];
+    const norm = normalize ? getNormalizedScale(ArrayType) : 1;
 
-    const float32Array = (array).float32;
+    const bufferView = gltf.json.bufferViews[accessor.bufferView!]!;
 
-    const components = float32Array.length / array.capacity;
+    const numElements = bufferView.byteStride ? bufferView.byteStride / ArrayType.BYTES_PER_ELEMENT : components;
+    const total = accessor.count * numElements;
 
-    for (let i = 0, count = 0;  i < accessor.count * numElements; i += numElements, count += components) {
+    for (let i = 0, count = 0;  i < total; i += numElements, count += components) {
         for (let j = 0; j < components; j++) {
-            float32Array[count + j] = buffer[i + j] * norm;
+            dest[count + j] = buffer[i + j]! * norm;
         }
     }
+}
 
-    array._trim();
+// Quantizes normalized values onto signed bytes in [-127, 127]. Rounding and clamping are explicit
+// because Int8Array assignment truncates and wraps. The destination is wider than the source, and
+// the padding component the vertex fetch requires is left at zero.
+function setQuantizedArrayData(gltf: GLTF, accessor: GLTFAccessor, dest: Int8Array, buffer: ArrayLike<number>) {
+    const ArrayType = GLTF_TO_ARRAY_TYPE[accessor.componentType]!;
+    const norm = getNormalizedScale(ArrayType);
+
+    const bufferView = gltf.json.bufferViews[accessor.bufferView!]!;
+
+    const srcComponents = GLTF_COMPONENTS[accessor.type];
+    const components = dest.length / accessor.count;
+
+    const numElements = bufferView.byteStride ? bufferView.byteStride / ArrayType.BYTES_PER_ELEMENT : srcComponents;
+    const total = accessor.count * numElements;
+
+    for (let i = 0, count = 0;  i < total; i += numElements, count += components) {
+        for (let j = 0; j < srcComponents; j++) {
+            const value = buffer[i + j]! * norm;
+            dest[count + j] = Math.round(Math.min(1, Math.max(-1, value)) * 127);
+        }
+    }
 }
 
 function convertPrimitive(primitive: GLTFPrimitive, gltf: GLTF, textures: Array<ModelTexture>): Mesh {
@@ -169,90 +203,90 @@ function convertPrimitive(primitive: GLTFPrimitive, gltf: GLTF, textures: Array<
 
     const mesh: Mesh = {} as Mesh;
 
-    // eslint-disable-next-line no-warning-comments
-    // TODO: Investigate a better way to pass arrays to StructArrays and avoid the double componentType indices
     mesh.indexArray = new TriangleIndexArray();
-    // eslint-disable-next-line no-warning-comments
-    // TODO: There might be no need to copy element by element to mesh.indexArray.
-    const indexAccessor = gltf.json.accessors[indicesIdx];
+    const indexAccessor = gltf.json.accessors[indicesIdx]!;
 
-    const numTriangles = indexAccessor.count / 3;
-    mesh.indexArray.reserve(numTriangles);
     const indexArrayBuffer = getBufferData(gltf, indexAccessor);
-    for (let i = 0; i < numTriangles; i++) {
-        mesh.indexArray.emplaceBack(indexArrayBuffer[i * 3], indexArrayBuffer[i * 3 + 1], indexArrayBuffer[i * 3 + 2]);
-    }
-    mesh.indexArray._trim();
+    mesh.indexArray.resizeExact(indexAccessor.count / 3);
+    mesh.indexArray.uint16.set(indexArrayBuffer);
+
     // vertices
     mesh.vertexArray = new ModelLayoutArray();
 
-    const positionAccessor = gltf.json.accessors[attributeMap.POSITION];
+    const positionAccessor = gltf.json.accessors[attributeMap.POSITION!]!;
 
-    mesh.vertexArray.reserve(positionAccessor.count);
     const vertexArrayBuffer = getBufferData(gltf, positionAccessor);
-
-    for (let i = 0; i < positionAccessor.count; i++) {
-        mesh.vertexArray.emplaceBack(vertexArrayBuffer[i * 3], vertexArrayBuffer[i * 3 + 1], vertexArrayBuffer[i * 3 + 2]);
-    }
-    mesh.vertexArray._trim();
+    mesh.vertexArray.resizeExact(positionAccessor.count);
+    mesh.vertexArray.float32.set(vertexArrayBuffer);
     // bounding box
-    mesh.aabb = new Aabb(positionAccessor.min, positionAccessor.max);
-    mesh.centroid = computeCentroid(indexArrayBuffer, vertexArrayBuffer);
+    mesh.aabb = new Aabb(positionAccessor.min!, positionAccessor.max!);
+    const [minX, minY, minZ] = positionAccessor.min as [number, number, number];
+    const [maxX, maxY, maxZ] = positionAccessor.max as [number, number, number];
+    mesh.centroid = [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5];
 
     // colors
     if (attributeMap.COLOR_0 !== undefined) {
-        const colorAccessor = gltf.json.accessors[attributeMap.COLOR_0];
+        const colorAccessor = gltf.json.accessors[attributeMap.COLOR_0]!;
 
         const numElements = GLTF_COMPONENTS[colorAccessor.type];
         const colorArrayBuffer = getBufferData(gltf, colorAccessor);
         mesh.colorArray = numElements === 3 ? new Color3fLayoutArray() : new Color4fLayoutArray();
 
-        mesh.colorArray.resize(colorAccessor.count);
-        setArrayData(gltf, colorAccessor, mesh.colorArray, colorArrayBuffer);
+        mesh.colorArray.resizeExact(colorAccessor.count);
+        setArrayData(gltf, colorAccessor, mesh.colorArray.float32, colorArrayBuffer);
     }
 
     // normals
     if (attributeMap.NORMAL !== undefined) {
         mesh.normalArray = new NormalLayoutArray();
 
-        const normalAccessor = gltf.json.accessors[attributeMap.NORMAL];
+        const normalAccessor = gltf.json.accessors[attributeMap.NORMAL]!;
 
-        mesh.normalArray.resize(normalAccessor.count);
+        mesh.normalArray.resizeExact(normalAccessor.count);
         const normalArrayBuffer = getBufferData(gltf, normalAccessor);
-        setArrayData(gltf, normalAccessor, mesh.normalArray, normalArrayBuffer);
+        setQuantizedArrayData(gltf, normalAccessor, mesh.normalArray.int8, normalArrayBuffer);
     }
 
     // texcoord
     if (attributeMap.TEXCOORD_0 !== undefined && textures.length > 0) {
-        mesh.texcoordArray = new TexcoordLayoutArray();
-
-        const texcoordAccessor = gltf.json.accessors[attributeMap.TEXCOORD_0];
-
-        mesh.texcoordArray.resize(texcoordAccessor.count);
+        const texcoordAccessor = gltf.json.accessors[attributeMap.TEXCOORD_0]!;
         const texcoordArrayBuffer = getBufferData(gltf, texcoordAccessor);
-        setArrayData(gltf, texcoordAccessor, mesh.texcoordArray, texcoordArrayBuffer);
+
+        if (texcoordAccessor.normalized && GLTF_TO_ARRAY_TYPE[texcoordAccessor.componentType] === Uint16Array) {
+            mesh.texcoordArray = new TexcoordNormalizedLayoutArray();
+            mesh.texcoordArray.resizeExact(texcoordAccessor.count);
+            setArrayData(gltf, texcoordAccessor, mesh.texcoordArray.uint16, texcoordArrayBuffer, false);
+        } else {
+            mesh.texcoordArray = new TexcoordLayoutArray();
+            mesh.texcoordArray.resizeExact(texcoordAccessor.count);
+            setArrayData(gltf, texcoordAccessor, mesh.texcoordArray.float32, texcoordArrayBuffer);
+        }
     }
+
+    const isMeshoptCompressed = !!(gltf.json.extensionsUsed && gltf.json.extensionsUsed.includes('EXT_meshopt_compression'));
 
     // V2 tiles
     if (attributeMap._FEATURE_ID_RGBA4444 !== undefined) {
         const featureAccesor = gltf.json.accessors[attributeMap._FEATURE_ID_RGBA4444];
 
-        if (gltf.json.extensionsUsed && gltf.json.extensionsUsed.includes('EXT_meshopt_compression')) {
-            mesh.featureData = getBufferData(gltf, featureAccesor);
+        if (isMeshoptCompressed) {
+            setFeatureData(gltf, featureAccesor!, false, mesh);
         }
     }
 
     // V1 tiles
     if (attributeMap._FEATURE_RGBA4444 !== undefined) {
         const featureAccesor = gltf.json.accessors[attributeMap._FEATURE_RGBA4444];
-        mesh.featureData = new Uint32Array(getBufferData(gltf, featureAccesor).buffer);
+        setFeatureData(gltf, featureAccesor!, !isMeshoptCompressed, mesh);
     }
+
+    mesh.hasFeatureData = !!mesh.featureArray;
 
     // Material
     const materialIdx = primitive.material;
-    const materialDesc: Partial<MaterialDescription> = materialIdx !== undefined ?
+    const materialDesc: Partial<MaterialDescription> = (materialIdx !== undefined ?
         gltf.json.materials[materialIdx] :
-        {defined: false};
+        {defined: false})!;
 
     mesh.material = convertMaterial(materialDesc, textures);
 
@@ -261,6 +295,7 @@ function convertPrimitive(primitive: GLTFPrimitive, gltf: GLTF, textures: Array<
 
 function convertMeshes(gltf: GLTF, textures: Array<ModelTexture>): Array<Array<Mesh>> {
     const meshes: Mesh[][] = [];
+    if (!gltf.json.meshes) return meshes;
 
     for (const meshDesc of gltf.json.meshes) {
         const primitives: Mesh[] = [];
@@ -273,22 +308,118 @@ function convertMeshes(gltf: GLTF, textures: Array<ModelTexture>): Array<Array<M
     return meshes;
 }
 
+function loadNodeBVH(gltf: GLTF, extData: Record<string, number>, meshIdx: number | undefined): ModelBVH | null {
+    const binAccIdx = extData['binaryAccessor'];
+    const posMinAccIdx = extData['positionMinAccessor'];
+    const posMaxAccIdx = extData['positionMaxAccessor'];
+    const idxAccIdx = extData['indexAccessor'];
+
+    if (!Number.isInteger(binAccIdx) || !Number.isInteger(posMinAccIdx) ||
+        !Number.isInteger(posMaxAccIdx) || !Number.isInteger(idxAccIdx)) return null;
+
+    const accessors = gltf.json.accessors;
+    if (binAccIdx! >= accessors.length || posMinAccIdx! >= accessors.length ||
+        posMaxAccIdx! >= accessors.length || idxAccIdx! >= accessors.length) return null;
+
+    const binAcc = accessors[binAccIdx!]!;
+    const posMinAcc = accessors[posMinAccIdx!]!;
+    const posMaxAcc = accessors[posMaxAccIdx!]!;
+    const idxAcc = accessors[idxAccIdx!]!;
+
+    if (binAcc.bufferView === undefined || posMinAcc.bufferView === undefined ||
+        posMaxAcc.bufferView === undefined || idxAcc.bufferView === undefined) return null;
+
+    const bv = gltf.json.bufferViews;
+    if (binAcc.bufferView >= bv.length || posMinAcc.bufferView >= bv.length ||
+        posMaxAcc.bufferView >= bv.length || idxAcc.bufferView >= bv.length) return null;
+
+    const binBV = bv[binAcc.bufferView]!;
+    const posMinBV = bv[posMinAcc.bufferView]!;
+    const posMaxBV = bv[posMaxAcc.bufferView]!;
+    const idxBV = bv[idxAcc.bufferView]!;
+
+    if (binBV.buffer >= gltf.buffers.length || posMinBV.buffer >= gltf.buffers.length ||
+        posMaxBV.buffer >= gltf.buffers.length || idxBV.buffer >= gltf.buffers.length) return null;
+
+    // Validate each accessor's [byteOffset, byteOffset + dataSize) lies within its buffer view.
+    const fits = (accByteOffset: number, dataSize: number, viewLen: number) => accByteOffset >= 0 && accByteOffset <= viewLen && dataSize <= viewLen - accByteOffset;
+
+    const binAccOffset = binAcc.byteOffset || 0;
+    const posMinAccOffset = posMinAcc.byteOffset || 0;
+    const posMaxAccOffset = posMaxAcc.byteOffset || 0;
+    const idxAccOffset = idxAcc.byteOffset || 0;
+
+    if (!fits(binAccOffset, 0, binBV.byteLength) ||
+        !fits(posMinAccOffset, posMinAcc.count * 3 * 4, posMinBV.byteLength) ||
+        !fits(posMaxAccOffset, posMaxAcc.count * 3 * 4, posMaxBV.byteLength) ||
+        !fits(idxAccOffset, idxAcc.count * 4, idxBV.byteLength)) return null;
+
+    const binData = new Uint8Array(gltf.buffers[binBV.buffer]!, (binBV.byteOffset || 0) + binAccOffset, binBV.byteLength - binAccOffset);
+
+    const posMinData = new Float32Array(gltf.buffers[posMinBV.buffer]!, (posMinBV.byteOffset || 0) + posMinAccOffset, posMinAcc.count * 3);
+
+    const posMaxData = new Float32Array(gltf.buffers[posMaxBV.buffer]!, (posMaxBV.byteOffset || 0) + posMaxAccOffset, posMaxAcc.count * 3);
+
+    const idxData = new Uint32Array(gltf.buffers[idxBV.buffer]!, (idxBV.byteOffset || 0) + idxAccOffset, idxAcc.count);
+
+    const bvh = new ModelBVH();
+    bvh.serializeFromGltf(binData, posMinData, posMaxData, idxData);
+
+    // Set vertex positions from the mesh's POSITION accessor
+    if (meshIdx !== undefined && gltf.json.meshes && gltf.json.meshes[meshIdx]) {
+        const primitive = gltf.json.meshes[meshIdx].primitives[0];
+        if (primitive && primitive.attributes.POSITION !== undefined &&
+            primitive.attributes.POSITION < accessors.length) {
+            const posAcc = accessors[primitive.attributes.POSITION]!;
+            if (posAcc.bufferView !== undefined && posAcc.bufferView < bv.length) {
+                const posBV = bv[posAcc.bufferView]!;
+                if (posBV.buffer < gltf.buffers.length) {
+                    const posAccOffset = posAcc.byteOffset || 0;
+                    const stride = posBV.byteStride ? posBV.byteStride / 4 : 3;
+                    const needed = posAcc.count * stride * 4;
+                    if (fits(posAccOffset, needed, posBV.byteLength)) {
+                        const byteOffset = (posBV.byteOffset || 0) + posAccOffset;
+                        if (stride === 3) {
+                            // copy so the BVH doesn't retain the whole glTF buffer (textures and all other attributes)
+                            bvh.setVertices(new Float32Array(gltf.buffers[posBV.buffer]!, byteOffset, posAcc.count * 3).slice());
+                        } else {
+                            const src = new Float32Array(gltf.buffers[posBV.buffer]!, byteOffset, posAcc.count * stride);
+                            const vertices = new Float32Array(posAcc.count * 3);
+                            for (let i = 0; i < posAcc.count; i++) {
+                                vertices[i * 3] = src[i * stride]!;
+                                vertices[i * 3 + 1] = src[i * stride + 1]!;
+                                vertices[i * 3 + 2] = src[i * stride + 2]!;
+                            }
+                            bvh.setVertices(vertices);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return bvh;
+}
+
 function convertNode(nodeDesc: GLTFNode, gltf: GLTF, meshes: Array<Array<Mesh>>): ModelNode {
     const {matrix, rotation, translation, scale, mesh, extras, children, name} = nodeDesc;
     const node = {} as ModelNode;
     node.name = name;
-    node.localMatrix = matrix || mat4.fromRotationTranslationScale([], rotation || [0, 0, 0, 1], translation || [0, 0, 0], scale || [1, 1, 1]);
+    node.localMatrix = matrix ? Float64Array.from(matrix) : mat4.fromRotationTranslationScale(new Float64Array(16), rotation || [0, 0, 0, 1], translation || [0, 0, 0], scale || [1, 1, 1]);
     node.globalMatrix = mat4.clone(node.localMatrix);
     if (mesh !== undefined) {
-        node.meshes = meshes[mesh];
-        const anchor: vec2 = node.anchor = [0, 0];
+        node.meshes = meshes[mesh]!;
+        // Use the center of the mesh bounds. The node matrix moves it from mesh space into tile coordinates.
+        const center: vec3 = [0, 0, 0];
         for (const mesh of node.meshes) {
             const {min, max} = mesh.aabb;
-            anchor[0] += min[0] + max[0];
-            anchor[1] += min[1] + max[1];
+            center[0] += min[0] + max[0];
+            center[1] += min[1] + max[1];
         }
-        anchor[0] = Math.floor(anchor[0] / node.meshes.length / 2);
-        anchor[1] = Math.floor(anchor[1] / node.meshes.length / 2);
+        center[0] /= node.meshes.length * 2;
+        center[1] /= node.meshes.length * 2;
+        vec3.transformMat4(center, center, node.localMatrix);
+        node.anchor = [Math.floor(center[0]), Math.floor(center[1])];
     }
 
     if (extras) {
@@ -302,14 +433,34 @@ function convertNode(nodeDesc: GLTFNode, gltf: GLTF, meshes: Array<Array<Mesh>>)
         if (extras['MAPBOX_geometry_bloom']) {
             node.isGeometryBloom = extras['MAPBOX_geometry_bloom'] as boolean;
         }
+        if (extras['MAPBOX_zoom_min']) {
+            node.minZoom = extras['MAPBOX_zoom_min'] as number;
+        }
+        if (extras['MAPBOX_zoom_max']) {
+            node.maxZoom = extras['MAPBOX_zoom_max'] as number;
+        }
     }
 
     if (children) {
         const converted: ModelNode[] = [];
         for (const childNodeIdx of children) {
-            converted.push(convertNode(gltf.json.nodes[childNodeIdx], gltf, meshes));
+            converted.push(convertNode(gltf.json.nodes[childNodeIdx]!, gltf, meshes));
         }
         node.children = converted;
+    }
+
+    if (nodeDesc.extensions && nodeDesc.extensions['mbx_bvh']) {
+        node.meshBVH = loadNodeBVH(gltf, nodeDesc.extensions['mbx_bvh'] as Record<string, number>, mesh)!;
+    }
+
+    // Propagate meshBVH from children if this node has none
+    if (!node.meshBVH && node.children) {
+        for (const child of node.children) {
+            if (child.meshBVH) {
+                node.meshBVH = child.meshBVH;
+                break;
+            }
+        }
     }
 
     return node;
@@ -328,12 +479,18 @@ function convertFootprint(mesh: FootprintMesh): Footprint | null | undefined {
     // Use a fixed size triangle grid (8x8 cells) for acceleration intersection queries
     // with an exception that the cell size should never be larger than 256 tile units
     // (equals to 32x32 subdivision).
-    const grid = new TriangleGridIndex(mesh.vertices, mesh.indices, 8, 256);
+    const vertices = new Float64Array(mesh.vertices.length * 2);
+    for (let i = 0; i < mesh.vertices.length; i++) {
+        vertices[i * 2] = mesh.vertices[i]!.x;
+        vertices[i * 2 + 1] = mesh.vertices[i]!.y;
+    }
+    const indices = new Uint32Array(mesh.indices);
+    const grid = new TriangleGridIndex(mesh.vertices, indices, 8, 256);
     const [min, max] = [grid.min.clone(), grid.max.clone()];
 
     return {
-        vertices: mesh.vertices,
-        indices: mesh.indices,
+        vertices,
+        indices,
         grid,
         min,
         max
@@ -377,7 +534,7 @@ function parseLegacyFootprintMesh(gltfNode: GLTFNode): FootprintMesh | null | un
         return null;
     }
 
-    if (vertices.length > 1 && vertices[vertices.length - 1].equals(vertices[0])) {
+    if (vertices.length > 1 && vertices.at(-1)!.equals(vertices[0]!)) {
         vertices.pop();
     }
 
@@ -385,9 +542,9 @@ function parseLegacyFootprintMesh(gltfNode: GLTFNode): FootprintMesh | null | un
     let cross = 0;
 
     for (let i = 0; i < vertices.length; i++) {
-        const a = vertices[i];
-        const b = vertices[(i + 1) % vertices.length];
-        const c = vertices[(i + 2) % vertices.length];
+        const a = vertices[i]!;
+        const b = vertices[(i + 1) % vertices.length]!;
+        const c = vertices[(i + 2) % vertices.length]!;
 
         cross += (a.x - b.x) * (c.y - b.y) - (c.x - b.x) * (a.y - b.y);
     }
@@ -398,8 +555,7 @@ function parseLegacyFootprintMesh(gltfNode: GLTFNode): FootprintMesh | null | un
 
     // Triangulate the footprint and compute grid acceleration structure for
     // more performant intersection queries.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
-    const indices: number[] = earcut(vertices.flatMap(v => [v.x, v.y]), []);
+    const indices = earcut(vertices.flatMap(v => [v.x, v.y]));
 
     if (indices.length === 0) {
         return null;
@@ -422,15 +578,15 @@ function parseNodeFootprintMesh(meshes: Array<Mesh>, matrix: mat4): FootprintMes
         const iArray = mesh.indexArray.uint16;
 
         for (let i = 0; i < mesh.vertexArray.length; i++) {
-            tempVertex[0] = vArray[i * 3 + 0];
-            tempVertex[1] = vArray[i * 3 + 1];
-            tempVertex[2] = vArray[i * 3 + 2];
+            tempVertex[0] = vArray[i * 3 + 0]!;
+            tempVertex[1] = vArray[i * 3 + 1]!;
+            tempVertex[2] = vArray[i * 3 + 2]!;
             vec3.transformMat4(tempVertex, tempVertex, matrix);
             vertices.push(new Point(tempVertex[0], tempVertex[1]));
         }
 
         for (let i = 0; i < mesh.indexArray.length * 3; i++) {
-            indices.push(iArray[i] + baseVertex);
+            indices.push(iArray[i]! + baseVertex);
         }
     }
 
@@ -439,12 +595,12 @@ function parseNodeFootprintMesh(meshes: Array<Mesh>, matrix: mat4): FootprintMes
     }
 
     for (let i = 0; i < indices.length; i += 3) {
-        const a = vertices[indices[i + 0]];
-        const b = vertices[indices[i + 1]];
-        const c = vertices[indices[i + 2]];
+        const a = vertices[indices[i + 0]!]!;
+        const b = vertices[indices[i + 1]!]!;
+        const c = vertices[indices[i + 2]!]!;
 
         if ((a.x - b.x) * (c.y - b.y) - (c.x - b.x) * (a.y - b.y) > 0) {
-            [indices[i + 1], indices[i + 2]] = [indices[i + 2], indices[i + 1]];
+            [indices[i + 1], indices[i + 2]] = [indices[i + 2]!, indices[i + 1]!];
         }
     }
 
@@ -467,7 +623,7 @@ function convertFootprints(convertedNodes: ModelNode[], sceneNodes: number[], mo
     const footprintNodeIndices = new Set<number>();
 
     for (let i = 0; i < convertedNodes.length; i++) {
-        const gltfNode = modelNodes[sceneNodes[i]];
+        const gltfNode = modelNodes[sceneNodes[i]!]!;
 
         if (!gltfNode.extras) {
             continue;
@@ -493,9 +649,9 @@ function convertFootprints(convertedNodes: ModelNode[], sceneNodes: number[], mo
             continue;
         }
 
-        const node = convertedNodes[i];
+        const node = convertedNodes[i]!;
 
-        const gltfNode = modelNodes[sceneNodes[i]];
+        const gltfNode = modelNodes[sceneNodes[i]!]!;
 
         if (!gltfNode.extras) {
             continue;
@@ -505,7 +661,7 @@ function convertFootprints(convertedNodes: ModelNode[], sceneNodes: number[], mo
         let fpMesh: FootprintMesh | null | undefined = null;
 
         if (node.id in nodeFootprintLookup) {
-            fpMesh = parseNodeFootprintMesh(convertedNodes[nodeFootprintLookup[node.id]].meshes, node.localMatrix);
+            fpMesh = parseNodeFootprintMesh(convertedNodes[nodeFootprintLookup[node.id]!]!.meshes, node.localMatrix);
         }
 
         if (!fpMesh) {
@@ -522,9 +678,16 @@ function convertFootprints(convertedNodes: ModelNode[], sceneNodes: number[], mo
         const nodesToRemove: number[] = Array.from(footprintNodeIndices.values()).sort((a, b) => a - b);
 
         for (let i = nodesToRemove.length - 1; i >= 0; i--) {
-            convertedNodes.splice(nodesToRemove[i], 1);
+            convertedNodes.splice(nodesToRemove[i]!, 1);
         }
     }
+}
+
+function findScene(scenes: Array<{name?: string; nodes: number[]}>, name: string): number {
+    for (let i = 0; i < scenes.length; i++) {
+        if (scenes[i]!.name === name) return i;
+    }
+    return -1;
 }
 
 export default function convertModel(gltf: GLTF): Array<ModelNode> {
@@ -533,29 +696,83 @@ export default function convertModel(gltf: GLTF): Array<ModelNode> {
 
     const {scenes, scene, nodes} = gltf.json;
 
-    // select the correct node hierarchy
-    const sceneNodes = scenes ?
-        scenes[scene || 0].nodes :
-        [...nodes.keys()];
+    // Find "Default Scene" by name; fall back to the GLTF default scene index
+    let sceneIndex = scenes ? findScene(scenes, "Default Scene") : -1;
+    if (sceneIndex < 0) sceneIndex = scene || 0;
+    const sceneNodes: number[] = scenes && scenes[sceneIndex] ? scenes[sceneIndex]!.nodes || [] : [...nodes.keys()];
 
     const resultNodes: ModelNode[] = [];
     for (const nodeIdx of sceneNodes) {
-        resultNodes.push(convertNode(nodes[nodeIdx], gltf, meshes));
+        resultNodes.push(convertNode(nodes[nodeIdx]!, gltf, meshes));
     }
 
     convertFootprints(resultNodes, sceneNodes, gltf.json.nodes);
+
+    // Find "LOD" scene by name; match nodes to primary scene counterparts via extras.id
+    const lodSceneIndex = scenes ? findScene(scenes, "LOD") : -1;
+    if (lodSceneIndex >= 0) {
+        const lodSceneNodes = scenes![lodSceneIndex]!.nodes;
+        const lodNodeById: Map<string, ModelNode> = new Map();
+        for (const nodeIdx of lodSceneNodes) {
+            const lodNode = convertNode(nodes[nodeIdx]!, gltf, meshes);
+            if (lodNode.id) {
+                lodNodeById.set(lodNode.id, lodNode);
+            }
+        }
+        for (const node of resultNodes) {
+            if (node.id) {
+                const lodNode = lodNodeById.get(node.id);
+                if (lodNode && lodNode.meshes) {
+                    node.lodMeshes = lodNode.meshes;
+                    if (lodNode.meshBVH) {
+                        node.meshBVH = lodNode.meshBVH;
+                    }
+                }
+            }
+        }
+    }
+
     return resultNodes;
+}
+
+// Fetches a glTF, converts it, and builds a Model. Reached from core `ModelManager` through the
+// `Standard` facade so that the glTF/draco/meshopt loaders stay out of core.
+export async function loadModel(transformRequest: (url: string) => Promise<RequestParameters>, id: string, url: string): Promise<Model> {
+    const gltf = await loadGLTF(url, transformRequest);
+    const model = new Model(id, url, undefined, undefined, convertModel(gltf));
+    model.computeBoundsAndApplyParent();
+    return model;
 }
 
 export function process3DTile(gltf: GLTF, zScale: number): Array<ModelNode> {
     const nodes = convertModel(gltf);
     for (const node of nodes) {
-        for (const mesh of node.meshes) {
-            parseHeightmap(mesh);
+        // Tiled models must keep all meshes on root nodes. convertNode computes the anchor of a node (the position of
+        // queried features, the model-scale pivot and the depth for sorting) from its mesh bounds and its own matrix
+        // only. For a mesh on a child node, the parent matrices are missing, so the anchor is not in tile coordinates.
+        // To support child meshes, compute the anchor with the global matrix of the node.
+        assert(!node.children || node.children.every(child => !child.meshes), 'Tiled model has a mesh on a child node, its anchor is not in tile coordinates');
+        // A node without its own BVH picking mesh (own extension, or inherited from a child or LOD
+        // counterpart can't skip the expensive heightmap bake, otherwise there would be no height
+        // info for this model
+        if (!node.meshBVH) {
+            for (const mesh of node.meshes) {
+                parseHeightmap(mesh);
+            }
         }
         if (node.lights) {
+            // The door lights borrow the door part's style: the vertex color they blend the styled
+            // color over, and the bounds their emissive height gradient resolves against. The last
+            // mesh carrying door geometry wins, as it did when this was recomputed per evaluation.
+            let doorVertexColor = 0xffff;
+            for (const mesh of node.meshes) {
+                if (mesh.doorVertexColor !== undefined) {
+                    doorVertexColor = mesh.doorVertexColor;
+                    node.lightsStyleAabb = mesh.aabb;
+                }
+            }
             node.lightMeshIndex = node.meshes.length;
-            node.meshes.push(createLightsMesh(node.lights, zScale));
+            node.meshes.push(createLightsMesh(node.lights, zScale, doorVertexColor));
         }
     }
     return nodes;
@@ -582,12 +799,12 @@ function parseHeightmap(mesh: Mesh) {
     for (let i = 0; i < vertices.length; i += 3) {
         const px = vertices[i + 0];
         const py = vertices[i + 1];
-        const pz = vertices[i + 2];
-        const x = ((px - xMin) * xCellInv) | 0;
-        const y = ((py - yMin) * yCellInv) | 0;
+        const pz = vertices[i + 2]!;
+        const x = ((px! - xMin) * xCellInv) | 0;
+        const y = ((py! - yMin) * yCellInv) | 0;
         assert(x >= 0 && x < HEIGHTMAP_DIM);
         assert(y >= 0 && y < HEIGHTMAP_DIM);
-        if (pz > mesh.heightmap[y * HEIGHTMAP_DIM + x]) {
+        if (pz > mesh.heightmap[y * HEIGHTMAP_DIM + x]!) {
             mesh.heightmap[y * HEIGHTMAP_DIM + x] = pz;
         }
     }
@@ -618,14 +835,14 @@ export function calculateLightsMesh(lights: Array<AreaLight>, zScale: number, in
         // door posts. Later, additional vertices at depth distance from door could be reconsidered.
         // 0.01f to prevent intersection with door post.
         const width = light.width - 2 * light.depth * zScale * (horizontalSpread + 0.01);
-        const v1 = vec3.scaleAndAdd([], light.pos, tangent as [number, number, number], width / 2);
-        const v2 = vec3.scaleAndAdd([], light.pos, tangent as [number, number, number], -width / 2);
+        const v1 = vec3.scaleAndAdd([], light.pos, tangent, width / 2);
+        const v2 = vec3.scaleAndAdd([], light.pos, tangent, -width / 2);
         const v0 = [v1[0], v1[1], v1[2] + light.height];
         const v3 = [v2[0], v2[1], v2[2] + light.height];
 
-        const v1extrusion = vec3.scaleAndAdd([], light.normal, tangent as [number, number, number], horizontalSpread);
+        const v1extrusion = vec3.scaleAndAdd([], light.normal, tangent, horizontalSpread);
         vec3.scale(v1extrusion, v1extrusion, fallOff);
-        const v2extrusion = vec3.scaleAndAdd([], light.normal, tangent as [number, number, number], -horizontalSpread);
+        const v2extrusion = vec3.scaleAndAdd([], light.normal, tangent, -horizontalSpread);
         vec3.scale(v2extrusion, v2extrusion, fallOff);
 
         vec3.add(v1extrusion, v1, v1extrusion);
@@ -638,8 +855,8 @@ export function calculateLightsMesh(lights: Array<AreaLight>, zScale: number, in
         vertexArray.emplaceBack(v1[0], v1[1], v1[2]);
         vertexArray.emplaceBack(v2[0], v2[1], v2[2]);
         // side: top
-        vertexArray.emplaceBack(v0[0], v0[1], v0[2]);
-        vertexArray.emplaceBack(v3[0], v3[1], v3[2]);
+        vertexArray.emplaceBack(v0[0]!, v0[1]!, v0[2]!);
+        vertexArray.emplaceBack(v3[0]!, v3[1]!, v3[2]!);
         // side
         vertexArray.emplaceBack(v1[0], v1[1], v1[2]);
         vertexArray.emplaceBack(v2[0], v2[1], v2[2]);
@@ -678,13 +895,29 @@ export function calculateLightsMesh(lights: Array<AreaLight>, zScale: number, in
     }
 }
 
-function createLightsMesh(lights: Array<AreaLight>, zScale: number): Mesh {
+function createLightsMesh(lights: Array<AreaLight>, zScale: number, doorVertexColor: number): Mesh {
     const mesh = {} as Mesh;
     mesh.indexArray = new TriangleIndexArray();
     mesh.vertexArray = new ModelLayoutArray();
     mesh.colorArray = new Color4fLayoutArray();
 
+    // calculateLightsMesh emits 4 triangles, 10 vertices, and 10 colors per light;
+    // pre-size exactly so so we don't overallocate for a known size
+    mesh.indexArray.reserveExact(lights.length * 4);
+    mesh.vertexArray.reserveExact(lights.length * 10);
+    mesh.colorArray.reserveExact(lights.length * 10);
+
     calculateLightsMesh(lights, zScale, mesh.indexArray, mesh.vertexArray, mesh.colorArray);
+
+    // The door lights are drawn with the evaluated style of the door part, which they select by
+    // carrying its part id on every vertex, blended over the door geometry's own vertex color so
+    // that model-color-mix-intensity resolves the same way it does on the door itself.
+    mesh.featureArray = new FeatureVertexArray();
+    mesh.featureArray.reserveExact(mesh.vertexArray.length);
+    for (let i = 0; i < mesh.vertexArray.length; i++) {
+        mesh.featureArray.emplaceBack(doorVertexColor, PartIndices.door);
+    }
+    mesh.hasFeatureData = true;
 
     const material = {} as Material;
     material.defined = true;
@@ -709,13 +942,13 @@ function decodeLights(base64: string): Array<AreaLight> {
     const lightDataFloat = new Float32Array(decoded.buffer);
     const stride = 6;
     for (let i = 0; i < lightCount; i++) {
-        const height = lightData[i * 2 * stride] / 30;
-        const elevation = lightData[i * 2 * stride + 1] / 30;
-        const depth = lightData[i * 2 * stride + 10] / 100;
-        const x0 = lightDataFloat[i * stride + 1];
-        const y0 = lightDataFloat[i * stride + 2];
-        const x1 = lightDataFloat[i * stride + 3];
-        const y1 = lightDataFloat[i * stride + 4];
+        const height = lightData[i * 2 * stride]! / 30;
+        const elevation = lightData[i * 2 * stride + 1]! / 30;
+        const depth = lightData[i * 2 * stride + 10]! / 100;
+        const x0 = lightDataFloat[i * stride + 1]!;
+        const y0 = lightDataFloat[i * stride + 2]!;
+        const x1 = lightDataFloat[i * stride + 3]!;
+        const y1 = lightDataFloat[i * stride + 4]!;
         const dx = x1 - x0;
         const dy = y1 - y0;
         const width = Math.hypot(dx, dy);

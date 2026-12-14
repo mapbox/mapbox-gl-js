@@ -2,17 +2,17 @@
 // @ts-nocheck
 import {describe, test, expect} from '../../util/vitest';
 import * as shaping from '../../../src/symbol/shaping';
+import {WritingMode, shapeIcon, fitIconToText} from '../../../src/symbol/shaping_shared';
 import Formatted, {FormattedSection} from '../../../src/style-spec/expression/types/formatted';
 import ResolvedImage from '../../../src/style-spec/expression/types/resolved_image';
 import {ICON_PADDING, ImagePosition} from '../../../src/render/image_atlas';
 import fontstackGlyphs from '../../fixtures/fontstack-glyphs.json';
 
-const WritingMode = shaping.WritingMode;
+import type {Shaping} from '../../../src/symbol/shaping_shared';
 
 describe('shaping', () => {
     const oneEm = 24;
     const layoutTextSize = 16;
-    const layoutTextSizeThisZoom = 16;
     const fontStack = 'Test';
     const glyphMap = {
         'Test': fontstackGlyphs
@@ -30,6 +30,7 @@ describe('shaping', () => {
         [ResolvedImage.build('square').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 16, h: 16}, {pixelRatio: 1, version: 1}, ICON_PADDING)],
         [ResolvedImage.build('tall').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 16, h: 32}, {pixelRatio: 1, version: 1}, ICON_PADDING)],
         [ResolvedImage.build('wide').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 32, h: 16}, {pixelRatio: 1, version: 1}, ICON_PADDING)],
+        [ResolvedImage.build('sdf').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 32, h: 16}, {pixelRatio: 1, version: 1, sdf: true}, ICON_PADDING)],
     ]);
 
     const sectionForImage = (name) => {
@@ -45,43 +46,43 @@ describe('shaping', () => {
     const basePath = '../../fixtures/expected';
 
     test('Text shaping null', async () => {
-        const shaped = shaping.shapeText(Formatted.fromString(`hi${String.fromCharCode(0)}`), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString(`hi${String.fromCharCode(0)}`), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-null.json`);
     });
 
     // Default shaping.
     test('Default shaping', async () => {
-        const shaped = shaping.shapeText(Formatted.fromString('abcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString('abcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-default.json`);
     });
 
     test('Letter spacing', async () => {
-        const shaped = shaping.shapeText(Formatted.fromString('abcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0.125 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString('abcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0.125 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-spacing.json`);
     });
 
     test('Line break', async () => {
-        const shaped = shaping.shapeText(Formatted.fromString('abcde abcde'), glyphMap, glyphPositions, images, fontStack, 4 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString('abcde abcde'), glyphMap, glyphPositions, images, fontStack, 4 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-linebreak.json`);
     });
 
     test('New line', async () => {
-        const shaped = shaping.shapeText(Formatted.fromString('abcde\nabcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString('abcde\nabcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-newline.json`);
     });
 
     test('New line with carriage return', async () => {
-        const shaped = shaping.shapeText(Formatted.fromString('abcde\r\nabcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString('abcde\r\nabcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-newline-carriege.json`);
     });
 
     test('New lines in the middle', async () => {
-        const shaped = shaping.shapeText(Formatted.fromString('abcde\n\nabcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString('abcde\n\nabcde'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-newlines-in-middle.json`);
     });
 
     test('Zero width space', async () => {
-        const shaped = shaping.shapeText(Formatted.fromString('三三\u200b三三\u200b三三\u200b三三三三三三\u200b三三'), glyphMap, glyphPositions, images, fontStack, 5 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString('三三\u200b三三\u200b三三\u200b三三三三三三\u200b三三'), glyphMap, glyphPositions, images, fontStack, 5 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-zero-width-space.json`);
     });
 
@@ -89,21 +90,21 @@ describe('shaping', () => {
         let shaped: any;
 
         // Null shaping.
-        shaped = shaping.shapeText(Formatted.fromString(''), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        shaped = shaping.shapeText(Formatted.fromString(''), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         expect(undefined).toEqual(shaped);
 
-        shaped = shaping.shapeText(Formatted.fromString(String.fromCharCode(0)), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        shaped = shaping.shapeText(Formatted.fromString(String.fromCharCode(0)), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         expect(undefined).toEqual(shaped);
     });
 
     test('mapbox-gl-js#3254', () => {
-        const shaped = shaping.shapeText(Formatted.fromString('   foo bar\n'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
-        const shaped2 = shaping.shapeText(Formatted.fromString('foo bar'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(Formatted.fromString('   foo bar\n'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize);
+        const shaped2 = shaping.shapeText(Formatted.fromString('foo bar'), glyphMap, glyphPositions, images, fontStack, 15 * oneEm, oneEm, 'center', 'center', 0 * oneEm, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         expect(shaped.positionedLines).toStrictEqual(shaped2.positionedLines);
     });
 
     test('basic image shaping', () => {
-        const shaped = shaping.shapeText(new Formatted([sectionForImage('square')]), glyphMap, glyphPositions, images, fontStack, 5 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(new Formatted([sectionForImage('square')]), glyphMap, glyphPositions, images, fontStack, 5 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         expect(shaped.top).toBe(-12);    // 1em line height
         expect(shaped.left).toBe(-10.5); // 16 - 2px border * 1.5 scale factor
     });
@@ -118,8 +119,56 @@ describe('shaping', () => {
             sectionForImage('square'),
             sectionForText(' bar'),
         ]);
-        const shaped = shaping.shapeText(horizontalFormatted, glyphMap, glyphPositions, images, fontStack, 5 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(horizontalFormatted, glyphMap, glyphPositions, images, fontStack, 5 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-images-horizontal.json`);
+    });
+
+    // An SDF image in text-field is dropped before the shaping measures it, so it contributes neither advance
+    // nor a break opportunity. Asserted against the same text without the image rather than against numbers,
+    // so the cases survive a change to the test font's metrics. Mirrors ShapingSdfImage in
+    // gl-native's test/text/shaping.test.cpp.
+    const shapeSections = (sections: FormattedSection[], maxWidthInChars = 20) => shaping.shapeText(
+        new Formatted(sections), glyphMap, glyphPositions, images, fontStack, maxWidthInChars * oneEm, oneEm,
+        'center', 'center', 0, [0, 0], WritingMode.horizontal, false, layoutTextSize);
+
+    const expectSameBox = (left: Shaping, right: Shaping) => {
+        expect(left).toBeTruthy();
+        expect(right).toBeTruthy();
+        expect(left.positionedLines.length).toEqual(right.positionedLines.length);
+        expect([left.left, left.right, left.top, left.bottom]).toEqual([right.left, right.right, right.top, right.bottom]);
+    };
+
+    test('sdf image in text-field is not measured', () => {
+        expectSameBox(shapeSections([sectionForText('Foo'), sectionForImage('sdf')]), shapeSections([sectionForText('Foo')]));
+        expectSameBox(shapeSections([sectionForImage('sdf'), sectionForText('Foo')]), shapeSections([sectionForText('Foo')]));
+    });
+
+    test('trailing space before a dropped sdf image is trimmed', () => {
+        // The space is interior while the image is still there, so only dropping the image ahead of the trim
+        // gets it stripped -- the half of the fix that a drop at quad generation could not reach.
+        expectSameBox(shapeSections([sectionForText('Foo '), sectionForImage('sdf')]), shapeSections([sectionForText('Foo')]));
+    });
+
+    test('non-sdf image is still measured', () => {
+        // The control: the mechanism is keyed on the image being one nothing draws, not on it being an image.
+        const withImage = shapeSections([sectionForText('Foo'), sectionForImage('wide')]);
+        const withoutImage = shapeSections([sectionForText('Foo')]);
+        expect(withImage.right - withImage.left).toBeGreaterThan(withoutImage.right - withoutImage.left);
+    });
+
+    test('text of nothing but an sdf image shapes nothing', () => {
+        // Every character is dropped, which the BiDi processing cannot be handed.
+        expect(shapeSections([sectionForImage('sdf')])).toEqual(undefined);
+    });
+
+    test('a dropped sdf image opens no line break', () => {
+        // Text on both sides, because a break opportunity is only taken when something follows it.
+        const around = (image: string): FormattedSection[] => [sectionForText('Foo'), sectionForImage(image), sectionForText('Foo')];
+        const maxWidthInChars = 3;
+        const linesWithoutImage = shapeSections([sectionForText('FooFoo')], maxWidthInChars).positionedLines.length;
+        // The control makes the case prove itself: an image of the same size that is measured does break here.
+        expect(shapeSections(around('wide'), maxWidthInChars).positionedLines.length).toBeGreaterThan(linesWithoutImage);
+        expect(shapeSections(around('sdf'), maxWidthInChars).positionedLines.length).toEqual(linesWithoutImage);
     });
 
     test('images in vertical layout', async () => {
@@ -132,7 +181,7 @@ describe('shaping', () => {
             sectionForImage('square'),
             sectionForText('三'),
         ]);
-        const shaped = shaping.shapeText(horizontalFormatted, glyphMap, glyphPositions, images, fontStack, 5 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.vertical, true, layoutTextSize, layoutTextSizeThisZoom);
+        const shaped = shaping.shapeText(horizontalFormatted, glyphMap, glyphPositions, images, fontStack, 5 * oneEm, oneEm, 'center', 'center', 0, [0, 0], WritingMode.vertical, true, layoutTextSize);
         await expect(JSON.stringify(shaped, null, 2)).toMatchFileSnapshot(`${basePath}/text-shaping-images-vertical.json`);
     });
 });
@@ -154,7 +203,7 @@ describe('shapeIcon', () => {
     });
 
     test('text-anchor: center', () => {
-        expect(shaping.shapeIcon(imagePosition, undefined, [0, 0], 'center')).toEqual({
+        expect(shapeIcon(imagePosition, undefined, [0, 0], 'center')).toEqual({
             top: -10,
             bottom: 10,
             left: -10,
@@ -163,7 +212,7 @@ describe('shapeIcon', () => {
             imageSecondary: undefined
         });
 
-        expect(shaping.shapeIcon(imagePosition, undefined, [4, 7], 'center')).toEqual({
+        expect(shapeIcon(imagePosition, undefined, [4, 7], 'center')).toEqual({
             top: -3,
             bottom: 17,
             left: -6,
@@ -174,7 +223,7 @@ describe('shapeIcon', () => {
     });
 
     test('text-anchor: left', () => {
-        expect(shaping.shapeIcon(imagePosition, undefined, [0, 0], 'left')).toEqual({
+        expect(shapeIcon(imagePosition, undefined, [0, 0], 'left')).toEqual({
             top: -10,
             bottom: 10,
             left: 0,
@@ -183,7 +232,7 @@ describe('shapeIcon', () => {
             imageSecondary: undefined
         });
 
-        expect(shaping.shapeIcon(imagePosition, undefined, [4, 7], 'left')).toEqual({
+        expect(shapeIcon(imagePosition, undefined, [4, 7], 'left')).toEqual({
             top: -3,
             bottom: 17,
             left: 4,
@@ -194,7 +243,7 @@ describe('shapeIcon', () => {
     });
 
     test('text-anchor: bottom-right', () => {
-        expect(shaping.shapeIcon(imagePosition, undefined, [0, 0], 'bottom-right')).toEqual({
+        expect(shapeIcon(imagePosition, undefined, [0, 0], 'bottom-right')).toEqual({
             top: -20,
             bottom: 0,
             left: -20,
@@ -203,7 +252,7 @@ describe('shapeIcon', () => {
             imageSecondary: undefined
         });
 
-        expect(shaping.shapeIcon(imagePosition, undefined, [4, 7], 'bottom-right')).toEqual({
+        expect(shapeIcon(imagePosition, undefined, [4, 7], 'bottom-right')).toEqual({
             top: -13,
             bottom: 7,
             left: -16,
@@ -239,7 +288,7 @@ describe('fitIconToText', () => {
 
     test('icon-text-fit: width', () => {
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'width', [0, 0, 0, 0], [0, 0], 24 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'width', [0, 0, 0, 0], [0, 0], 24 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -251,7 +300,7 @@ describe('fitIconToText', () => {
         });
 
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'width', [0, 0, 0, 0], [3, 7], 24 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'width', [0, 0, 0, 0], [3, 7], 24 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -263,7 +312,7 @@ describe('fitIconToText', () => {
         });
 
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'width', [0, 0, 0, 0], [0, 0], 12 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'width', [0, 0, 0, 0], [0, 0], 12 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -276,7 +325,7 @@ describe('fitIconToText', () => {
 
         // Ignores padding for top/bottom, since the icon is only stretched to the text's width but not height
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'width', [5, 10, 5, 10], [0, 0], 12 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'width', [5, 10, 5, 10], [0, 0], 12 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -290,7 +339,7 @@ describe('fitIconToText', () => {
 
     test('icon-text-fit: height', () => {
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'height', [0, 0, 0, 0], [0, 0], 24 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'height', [0, 0, 0, 0], [0, 0], 24 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -302,7 +351,7 @@ describe('fitIconToText', () => {
         });
 
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'height', [0, 0, 0, 0], [3, 7], 24 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'height', [0, 0, 0, 0], [3, 7], 24 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -314,7 +363,7 @@ describe('fitIconToText', () => {
         });
 
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'height', [0, 0, 0, 0], [0, 0], 12 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'height', [0, 0, 0, 0], [0, 0], 12 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -327,7 +376,7 @@ describe('fitIconToText', () => {
 
         // Ignores padding for left/right, since the icon is only stretched to the text's height but not width
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'height', [5, 10, 5, 10], [0, 0], 12 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'height', [5, 10, 5, 10], [0, 0], 12 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -341,7 +390,7 @@ describe('fitIconToText', () => {
 
     test('icon-text-fit: both', () => {
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'both', [0, 0, 0, 0], [0, 0], 24 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'both', [0, 0, 0, 0], [0, 0], 24 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -353,7 +402,7 @@ describe('fitIconToText', () => {
         });
 
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'both', [0, 0, 0, 0], [3, 7], 24 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'both', [0, 0, 0, 0], [3, 7], 24 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -365,7 +414,7 @@ describe('fitIconToText', () => {
         });
 
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'both', [0, 0, 0, 0], [0, 0], 12 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'both', [0, 0, 0, 0], [0, 0], 12 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -377,7 +426,7 @@ describe('fitIconToText', () => {
         });
 
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'both', [5, 10, 5, 10], [0, 0], 12 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'both', [5, 10, 5, 10], [0, 0], 12 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,
@@ -389,7 +438,7 @@ describe('fitIconToText', () => {
         });
 
         expect(
-            shaping.fitIconToText(shapedIcon, shapedText, 'both', [0, 5, 10, 15], [0, 0], 12 / glyphSize)
+            fitIconToText(shapedIcon, shapedText, 'both', [0, 5, 10, 15], [0, 0], 12 / glyphSize)
         ).toEqual({
             imagePrimary: shapedIcon.imagePrimary,
             imageSecondary: undefined,

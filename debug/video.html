@@ -4,6 +4,9 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="A `video` source over satellite imagery with play/pause, a seek slider, terrain toggle and projection picker.">
+    <meta name="mapbox:role" content="feature">
+    <meta name="mapbox:in-release-testing" content="true">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <link href="https://www.mapbox.com/base/latest/base.css" rel="stylesheet" />
     <style>
@@ -34,11 +37,9 @@
 <div class='pin-bottom pad1 z100 col12 bg-white' style='background:white'>
     <input class="timeslider col12 fr" type="range" value="0" min="0" max="45" step="0.1" id="timeslider">
 </div>
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
+import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
 import {getAccessToken} from './access_token_generated.js';
-
-mapboxgl.accessToken = getAccessToken();
 
 var videoStyle = {
     "version": 8,
@@ -82,6 +83,7 @@ var videoStyle = {
     }]
 };
 var map = new mapboxgl.Map({
+    accessToken: getAccessToken(),
     container: 'map',
     devtools: true,
     minZoom: 14,

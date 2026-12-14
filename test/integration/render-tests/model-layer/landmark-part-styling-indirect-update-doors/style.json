@@ -2,9 +2,10 @@
   "version": 8,
    "metadata": {
     "test": {
-      "allowed": 0.00025,
+      
       "width": 1024,
       "height": 1024,
+      "pixelRatio": 0.5,
       "operations": [
         ["wait"],
         [
@@ -35,6 +36,9 @@
         ["wait"],
         ["setZoom", 20.68],
         ["wait", 500]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00025}
       ]
     }
   },

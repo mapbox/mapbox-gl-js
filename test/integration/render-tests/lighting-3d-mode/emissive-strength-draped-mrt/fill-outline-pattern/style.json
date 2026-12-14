@@ -4,10 +4,12 @@
     "test": {
       "width": 8,
       "height": 128,
-      "allowed": 0.00075,
       "forceEmissiveFallback": true,
       "operations": [
         [ "wait" ]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00075}
       ]
     }
   },

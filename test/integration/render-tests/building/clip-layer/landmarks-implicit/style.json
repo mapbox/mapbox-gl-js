@@ -1,0 +1,85 @@
+{
+  "description": "A clip layer above a landmark layer always removes the landmarks it touches, even with the default empty clip-layer-types: the eraser covers the east half of the view, so the eastern landmark is removed and the western one remains.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "operations": [
+        [
+          "wait"
+        ]
+      ],
+      "image-threshold": [
+        {
+          "platform-tag-contains": "",
+          "threshold": 0.0016
+        }
+      ]
+    }
+  },
+  "sources": {
+    "file-system-tiles": {
+      "type": "batched-model",
+      "maxzoom": 14,
+      "tiles": [
+        "local://models/landmark/mbx/{x}-{y}-{z}.glb"
+      ]
+    },
+    "eraser": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              11.574606,
+              48.0
+            ],
+            [
+              11.7,
+              48.0
+            ],
+            [
+              11.7,
+              48.3
+            ],
+            [
+              11.574606,
+              48.3
+            ],
+            [
+              11.574606,
+              48.0
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "zoom": 15.1,
+  "center": [
+    11.574606,
+    48.138809
+  ],
+  "layers": [
+    {
+      "type": "background",
+      "paint": {
+        "background-color": "rgb(230, 228, 224)"
+      },
+      "id": "land"
+    },
+    {
+      "minzoom": 14.0,
+      "type": "model",
+      "source": "file-system-tiles",
+      "id": "landmarks"
+    },
+    {
+      "id": "eraser",
+      "type": "clip",
+      "source": "eraser"
+    }
+  ]
+}

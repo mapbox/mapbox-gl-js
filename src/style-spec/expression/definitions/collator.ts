@@ -20,28 +20,30 @@ export default class CollatorExpression implements Expression {
     }
 
     static parse(args: ReadonlyArray<unknown>, context: ParsingContext): Expression | null | undefined {
-        if (args.length !== 2)
-        // @ts-expect-error - TS2322 - Type 'void' is not assignable to type 'Expression'.
-            return context.error(`Expected one argument.`);
+        if (args.length !== 2) {
+            context.error(`Expected one argument.`);
+            return null;
+        }
 
-        const options = args[1];
-        if (typeof options !== "object" || Array.isArray(options))
-        // @ts-expect-error - TS2322 - Type 'void' is not assignable to type 'Expression'.
-            return context.error(`Collator options argument must be an object.`);
+        const options = args[1] as Record<string, unknown> | unknown[] | null;
+        if (typeof options !== "object" || Array.isArray(options)) {
+            context.error(`Collator options argument must be an object.`);
+            return null;
+        }
 
-        const caseSensitive = options['case-sensitive'] === undefined ?
+        const caseSensitive = options!['case-sensitive'] === undefined ?
             context.parse(false, 1, BooleanType) :
-            context.parseObjectValue(options['case-sensitive'], 1, 'case-sensitive', BooleanType);
+            context.parseObjectValue(options!['case-sensitive'], 1, 'case-sensitive', BooleanType);
         if (!caseSensitive) return null;
 
-        const diacriticSensitive = options['diacritic-sensitive'] === undefined ?
+        const diacriticSensitive = options!['diacritic-sensitive'] === undefined ?
             context.parse(false, 1, BooleanType) :
-            context.parseObjectValue(options['diacritic-sensitive'], 1, 'diacritic-sensitive', BooleanType);
+            context.parseObjectValue(options!['diacritic-sensitive'], 1, 'diacritic-sensitive', BooleanType);
         if (!diacriticSensitive) return null;
 
-        let locale: Expression = null;
-        if (options['locale']) {
-            locale = context.parseObjectValue(options['locale'], 1, 'locale', StringType) as Expression;
+        let locale: Expression | null = null;
+        if (options!['locale']) {
+            locale = context.parseObjectValue(options!['locale'], 1, 'locale', StringType) as Expression | null;
             if (!locale) return null;
         }
 

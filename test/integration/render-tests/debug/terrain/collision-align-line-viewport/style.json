@@ -2,8 +2,8 @@
   "version": 8,
   "metadata": {
     "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4295"],
       "height": 256,
-      "allowed": 0.01,
       "collisionDebug": true,
       "operations": [
         ["wait"],
@@ -12,6 +12,13 @@
           "exaggeration": 1.5
         }],
         ["waitFrameReady", 30]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.01},
+        {"platform-tag-contains": "native-android", "threshold": 0.0046}
+      ],
+      "ignore-metrics": [
+        {"platform-tag-contains": "", "reason": "Flaky - checked oct 2026"}
       ]
     }
   },

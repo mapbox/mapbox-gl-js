@@ -3,7 +3,6 @@
   "metadata": {
     "test": {
       "height": 256,
-      "allowed": 0.0014,
       "operations": [
         [
           "setStyle",
@@ -59,6 +58,10 @@
         [
           "wait"
         ]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0014},
+        {"platform-tag-contains": "native", "threshold": 0.0016}
       ]
     }
   },

@@ -3,7 +3,7 @@ import {ParticleIndexLayoutArray} from '../data/array_types';
 import particleAttributes from '../data/particle_attributes';
 import SegmentVector from '../data/segment';
 import Texture from './texture';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 
 import type Context from '../gl/context';
 import type {OverscaledTileID} from "../source/tile_id";
@@ -13,13 +13,13 @@ import type {RGBAImage} from "../util/image";
 
 class RasterParticleState {
     context: Context;
-    particleTexture0: Texture;
-    particleTexture1: Texture;
-    particleIndexBuffer: VertexBuffer;
-    particleSegment: SegmentVector;
+    particleTexture0!: Texture;
+    particleTexture1!: Texture;
+    particleIndexBuffer!: VertexBuffer;
+    particleSegment!: SegmentVector;
     targetColorTexture: Texture;
     backgroundColorTexture: Texture;
-    particleTextureDimension: number;
+    particleTextureDimension!: number;
     lastInvalidatedAt: number;
 
     constructor(

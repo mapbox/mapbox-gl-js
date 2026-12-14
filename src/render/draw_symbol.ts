@@ -1,17 +1,16 @@
 import Point from '@mapbox/point-geometry';
-import drawCollisionDebug from './draw_collision_debug';
+import {DebugModule} from '../../modules/debug';
 import SegmentVector from '../data/segment';
 import * as symbolProjection from '../symbol/projection';
 import {mat4, vec3, vec4} from 'gl-matrix';
-import {clamp} from '../util/util';
 import StencilMode from '../gl/stencil_mode';
 import DepthMode from '../gl/depth_mode';
 import CullFaceMode from '../gl/cull_face_mode';
 import {addDynamicAttributes} from '../data/bucket/symbol_bucket';
-import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_renderer';
-import {getAnchorAlignment, WritingMode} from '../symbol/shaping';
+import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_utils';
+import {getAnchorAlignment, WritingMode} from '../symbol/shaping_shared';
 import ONE_EM from '../symbol/one_em';
-import {evaluateVariableOffset} from '../symbol/symbol_layout';
+import {evaluateVariableOffset} from '../symbol/symbol_layout_shared';
 import {
     mercatorXfromLng,
     mercatorYfromLat
@@ -20,8 +19,9 @@ import {globeToMercatorTransition} from '../geo/projection/globe_util';
 import {
     symbolUniformValues
 } from './program/symbol_program';
+import {maxUBOSizeVec4Define} from './program';
 import {getSymbolTileProjectionMatrix} from '../geo/projection/projection_util';
-import {evaluateSizeForFeature, evaluateSizeForZoom, type InterpolatedSize} from '../symbol/symbol_size';
+import {evaluateSizeForFeature, type InterpolatedSize} from '../symbol/symbol_size';
 import EXTENT from '../style-spec/data/extent';
 import {Texture3D} from '../render/texture';
 import TextureSlots from '../../3d-style/render/texture_slots';
@@ -41,7 +41,6 @@ import type {UniformValues} from './uniform_binding';
 import type {SymbolUniformsType} from './program/symbol_program';
 import type {CrossTileID, VariableOffset} from '../symbol/placement';
 import type {DynamicDefinesType} from './program/program_uniforms';
-import type {LightsUniformsType} from '../../3d-style/render/lights';
 import type Program from './program';
 
 export default drawSymbols;
@@ -56,13 +55,15 @@ type SymbolTileRenderState = {
         atlasTexture: Texture | null;
         atlasTextureIcon: Texture | null;
         atlasInterpolation: WebGLRenderingContextBase["NEAREST"] | WebGLRenderingContextBase["LINEAR"];
-        atlasInterpolationIcon: WebGLRenderingContextBase["NEAREST"] | WebGLRenderingContextBase["LINEAR"];
+        atlasInterpolationIcon: WebGLRenderingContextBase["NEAREST"] | WebGLRenderingContextBase["LINEAR"] | null | undefined;
+        atlasMipmaps: boolean;
         isSDF: boolean;
         hasHalo: boolean;
         depthMode: DepthMode;
         tile: Tile;
         renderWithShadows: boolean;
         labelPlaneMatrixInv: mat4 | null | undefined;
+        fogMatrix: mat4 | null;
     } | null;
 };
 
@@ -77,8 +78,6 @@ function drawSymbols(painter: Painter, sourceCache: SourceCache, layer: SymbolSt
     const stencilMode = StencilMode.disabled;
     const colorMode = painter.colorModeForRenderPass();
     const variablePlacement = layer.layout.get('text-variable-anchor');
-    const textSizeScaleRange = layer.layout.get('text-size-scale-range');
-    const textScaleFactor = clamp(painter.scaleFactor, textSizeScaleRange[0], textSizeScaleRange[1]);
 
     //Compute variable-offsets before painting since icons and text data positioning
     //depend on each other in this case.
@@ -87,8 +86,7 @@ function drawSymbols(painter: Painter, sourceCache: SourceCache, layer: SymbolSt
 
             layer.layout.get('text-rotation-alignment'),
             layer.layout.get('text-pitch-alignment'),
-            variableOffsets,
-            textScaleFactor
+            variableOffsets
         );
     }
 
@@ -111,19 +109,19 @@ function drawSymbols(painter: Painter, sourceCache: SourceCache, layer: SymbolSt
         }
     }
 
-    if (sourceCache.map.showCollisionBoxes) {
+    if (sourceCache.map.showCollisionBoxes && sourceCache.map._placementAlgorithm !== 'global' && DebugModule.drawCollisionDebug) {
 
-        drawCollisionDebug(painter, sourceCache, layer, coords, layer.paint.get('text-translate'),
+        DebugModule.drawCollisionDebug(painter, sourceCache, layer, coords, layer.paint.get('text-translate'),
             layer.paint.get('text-translate-anchor'), true);
 
-        drawCollisionDebug(painter, sourceCache, layer, coords, layer.paint.get('icon-translate'),
+        DebugModule.drawCollisionDebug(painter, sourceCache, layer, coords, layer.paint.get('icon-translate'),
             layer.paint.get('icon-translate-anchor'), false);
     }
 }
 
 function computeGlobeCameraUp(transform: Transform): [number, number, number] {
     const viewMatrix = transform._camera.getWorldToCamera(transform.worldSize, 1);
-    const viewToEcef = mat4.multiply([], viewMatrix, transform.globeMatrix);
+    const viewToEcef = mat4.multiply(new Float64Array(16), viewMatrix, transform.globeMatrix);
     mat4.invert(viewToEcef, viewToEcef);
 
     const cameraUpVector: [number, number, number] = [0, 0, 0];
@@ -157,7 +155,7 @@ function calculateVariableRenderShift(
     );
 }
 
-function updateVariableAnchors(coords: Array<OverscaledTileID>, painter: Painter, layer: SymbolStyleLayer, sourceCache: SourceCache, rotationAlignment: Alignment, pitchAlignment: Alignment, variableOffsets: Partial<Record<CrossTileID, VariableOffset>>, textScaleFactor: number) {
+function updateVariableAnchors(coords: Array<OverscaledTileID>, painter: Painter, layer: SymbolStyleLayer, sourceCache: SourceCache, rotationAlignment: Alignment, pitchAlignment: Alignment, variableOffsets: Partial<Record<CrossTileID, VariableOffset>>) {
     const tr = painter.transform;
     const rotateWithMap = rotationAlignment === 'map';
     const pitchWithMap = pitchAlignment === 'map';
@@ -169,8 +167,7 @@ function updateVariableAnchors(coords: Array<OverscaledTileID>, painter: Painter
             continue;
         }
 
-        const sizeData = bucket.textSizeData;
-        const size = evaluateSizeForZoom(sizeData, tr.zoom, textScaleFactor);
+        const size = bucket.evaluateTextSizeForZoom(tr.zoom);
         const tileMatrix = getSymbolTileProjectionMatrix(coord, bucket.getProjection(), tr);
 
         const pixelsToTileUnits = tr.calculatePixelsToTileUnitsMatrix(tile);
@@ -218,8 +215,22 @@ function updateVariableAnchorsForBucket(bucket: SymbolBucket, rotateWithMap: boo
             let dx = 0, dy = 0, dz = 0;
             const renderElevatedRoads = bucket.elevationType === 'road';
             if (elevation || renderElevatedRoads) {
-                const elevationFeature = renderElevatedRoads ? bucket.getElevationFeatureForText(s) : null;
-                const h = Elevation.getAtTileOffset(coord, new Point(tileAnchorX, tileAnchorY), elevation, elevationFeature);
+                const anchor = new Point(tileAnchorX, tileAnchorY);
+                let h = 0;
+                if (renderElevatedRoads && bucket.hdExt) {
+                    const symbolInstance = bucket.symbolInstances.get(bucket.text.symbolInstanceIndices[s]!);
+                    if (bucket.hdExt.isCrossTileRoadElevation(symbolInstance.elevationFeatureIndex, coord.canonical)) {
+                        const roadHeight = bucket.hdExt.getRoadFeatureHeightForPlacedSymbol(
+                            bucket, bucket.text, s, anchor, coord.canonical);
+                        h = roadHeight !== null ? roadHeight : 0;
+                    } else {
+                        const elevationFeature = bucket.hdExt.getElevationFeatureForPlacedSymbol(bucket, bucket.text, s);
+                        h = Elevation.getAtTileOffset(coord, anchor, elevation,
+                            elevationFeature !== undefined ? elevationFeature : null);
+                    }
+                } else {
+                    h = Elevation.getAtTileOffset(coord, anchor, elevation, null);
+                }
                 const [ux, uy, uz] = projection.upVector(coord.canonical, tileAnchorX, tileAnchorY);
                 dx = h * ux * metersToTile;
                 dy = h * uy * metersToTile;
@@ -231,7 +242,7 @@ function updateVariableAnchorsForBucket(bucket: SymbolBucket, rotateWithMap: boo
                 symbol.projectedAnchorZ + dz,
                 pitchWithMap ? tileMatrix : labelPlaneMatrix);
 
-            const perspectiveRatio = symbolProjection.getPerspectiveRatio(transform.getCameraToCenterDistance(projection), w);
+            const perspectiveRatio = symbolProjection.getPerspectiveRatio(transform.getCameraToCenterDistance(projection), w!);
             let renderTextSize = evaluateSizeForFeature(bucket.textSizeData, size, symbol) * perspectiveRatio / ONE_EM;
             if (pitchWithMap) {
                 // Go from size in pixels to equivalent size in tile units
@@ -249,18 +260,18 @@ function updateVariableAnchorsForBucket(bucket: SymbolBucket, rotateWithMap: boo
 
             } else {
                 if (rotateWithMap) shift._rotate(-transform.angle);
-                x += shift.x;
-                y += shift.y;
+                x! += shift.x;
+                y! += shift.y;
                 z = 0;
             }
 
             const angle = (bucket.allowVerticalPlacement && symbol.placedOrientation === WritingMode.vertical) ? Math.PI / 2 : 0;
             for (let g = 0; g < numGlyphs; g++) {
-                addDynamicAttributes(dynamicTextLayoutVertexArray, x, y, z, angle);
+                addDynamicAttributes(dynamicTextLayoutVertexArray, x!, y!, z!, angle);
             }
             //Only offset horizontal text icons
             if (updateTextFitIcon && symbol.associatedIconIndex >= 0) {
-                placedTextShifts[symbol.associatedIconIndex] = {x, y, z, angle};
+                placedTextShifts[symbol.associatedIconIndex] = {x, y, z, angle} as PlacedTextShift;
             }
         }
     }
@@ -341,6 +352,9 @@ function drawLayerSymbols(
     const tileRenderState: Array<SymbolTileRenderState> = [];
 
     const mercatorCameraUp: [number, number, number] = [0, -1, 0];
+    // Symbols rotating with the viewport on the globe align to the camera up vector, the same for every tile
+    let globeCameraUp: [number, number, number] | undefined;
+    const getGlobeCameraUp = () => (globeCameraUp = globeCameraUp || computeGlobeCameraUp(tr));
 
     for (const coord of coords) {
         const tile = sourceCache.getTile(coord);
@@ -359,6 +373,10 @@ function drawLayerSymbols(
         const bucketIsGlobeProjection = bucket.projection.name === 'globe';
         const globeToMercator = bucketIsGlobeProjection ? globeToMercatorTransition(tr.zoom) : 0.0;
         const tileMatrix = getSymbolTileProjectionMatrix(coord, bucket.getProjection(), tr);
+        // Like tileMatrix, a bucket built for another projection needs its own fog tile matrix.
+        const fogMatrix = bucket.getProjection().name !== tr.projection.name ?
+            mat4.multiply(mat4.create(), tr.worldToFogMatrix, bucket.getProjection().createTileMatrix(tr, tr.cameraWorldSizeForFog, coord.toUnwrapped())) :
+            null;
 
         const s = tr.calculatePixelsToTileUnitsMatrix(tile);
 
@@ -384,6 +402,10 @@ function drawLayerSymbols(
                 }
             }
             return groundShadowFactor;
+        };
+
+        const setUBODefines = (defines: DynamicDefinesType[]) => {
+            defines.push(maxUBOSizeVec4Define(painter.context));
         };
 
         const setOcclusionDefines = (defines: DynamicDefinesType[]) => {
@@ -421,7 +443,7 @@ function drawLayerSymbols(
 
         };
 
-        const getIconState = () => {
+        const getIconState = (): SymbolTileRenderState['state'] => {
             const alongLine = iconRotateWithMap && layer.layout.get('symbol-placement') !== 'point';
 
             const baseDefines: DynamicDefinesType[] = [];
@@ -444,9 +466,6 @@ function drawLayerSymbols(
             }
             if (bucketIsGlobeProjection) {
                 baseDefines.push('PROJECTION_GLOBE_VIEW');
-                if (projectedPosOnLabelSpace) {
-                    baseDefines.push('PROJECTED_POS_ON_VIEWPORT');
-                }
             }
             if (transitionProgress > 0.0 && bucket.hasAnySecondaryIcon) {
                 baseDefines.push('ICON_TRANSITION');
@@ -455,59 +474,61 @@ function drawLayerSymbols(
                 baseDefines.push('Z_OFFSET');
             }
 
+            if (bucket.icon.fadeVertexBuffer) {
+                baseDefines.push('GLOBAL_PLACEMENT_FADE');
+            } else {
+                baseDefines.push('LEGACY_PLACEMENT_FADE');
+            }
+
             if (iconSaturation !== 0 || iconContrast !== 0 || iconBrightnessMin !== 0 || iconBrightnessMax !== 1) {
                 baseDefines.push('COLOR_ADJUSTMENT');
             }
 
-            if (bucket.sdfIcons) {
-                baseDefines.push('RENDER_SDF');
-            }
-
             if (renderWithShadows) {
-                baseDefines.push('RENDER_SHADOWS', 'DEPTH_TEXTURE', 'NORMAL_OFFSET');
+                baseDefines.push('RENDER_SHADOWS', 'NORMAL_OFFSET');
             }
 
             if (renderElevatedRoads && iconPitchWithMap && !painter.terrain && bucket.icon.orientationVertexBuffer) {
                 baseDefines.push('ELEVATED_ROADS');
             }
 
-            const programConfiguration = bucket.icon.programConfigurations.get(layer.id);
-            const program = painter.getOrCreateProgram('symbol', {config: programConfiguration, defines: baseDefines});
+            setUBODefines(baseDefines);
 
-            const texSize: [number, number] = tile.imageAtlasTexture ? tile.imageAtlasTexture.size : [0, 0];
+            const affectedByFog = iconPitchWithMap && !bucketIsGlobeProjection && painter.isTileAffectedByFog(coord);
+            const program = painter.getOrCreateProgram('symbol', {defines: baseDefines, overrideFog: affectedByFog});
+
+            const texSize: [number, number] = (tile.imageAtlasTexture ? tile.imageAtlasTexture.size : [0, 0])!;
             const sizeData = bucket.iconSizeData;
-            const size = evaluateSizeForZoom(sizeData, tr.zoom);
+            const size = bucket.evaluateIconSizeForZoom(tr.zoom);
             const transformed = iconPitchWithMap || !tr.isOrthographic;
 
             const labelPlaneMatrixRendering = symbolProjection.getLabelPlaneMatrixForRendering(tileMatrix, tile.tileID.canonical, iconPitchWithMap, iconRotateWithMap, tr, bucket.getProjection(), s);
 
             const glCoordMatrix = symbolProjection.getGlCoordMatrix(tileMatrix, tile.tileID.canonical, iconPitchWithMap, iconRotateWithMap, tr, bucket.getProjection(), s);
 
-            const uglCoordMatrix = painter.translatePosMatrix(glCoordMatrix, tile, iconTranslate, iconTranslateAnchor, true);
+            // When icon-translate is per-feature (appearances define it), the translate is stored
+            // in the UBO and applied per-vertex in the shader. The matrix must have no translate.
+            const iconTranslateDataDriven = bucket.icon.uboBinder.hasPerFeatureTranslate();
+            const effectiveIconTranslate: [number, number] = iconTranslateDataDriven ? [0, 0] : iconTranslate;
 
-            const matrix = painter.translatePosMatrix(tileMatrix, tile, iconTranslate, iconTranslateAnchor);
+            const uglCoordMatrix = painter.translatePosMatrix(glCoordMatrix, tile, effectiveIconTranslate, iconTranslateAnchor, true);
+
+            const matrix = painter.translatePosMatrix(tileMatrix, tile, effectiveIconTranslate, iconTranslateAnchor);
             const uLabelPlaneMatrix = projectedPosOnLabelSpace ? identityMat4 : labelPlaneMatrixRendering;
             const rotateInShader = iconRotateWithMap && !iconPitchWithMap && !alongLine;
 
-            let globeCameraUp = mercatorCameraUp;
-            if ((isGlobeProjection || tr.mercatorFromTransition) && !iconRotateWithMap) {
-                // Each symbol rotating with the viewport requires per-instance information about
-                // how to align with the viewport. In 2D case rotation is shared between all of the symbols and
-                // hence embedded in the label plane matrix but in globe view this needs to be computed at runtime.
-                // Camera up vector together with surface normals can be used to find the correct orientation for each symbol.
-                globeCameraUp = computeGlobeCameraUp(tr);
-            }
-
-            const cameraUpVector = bucketIsGlobeProjection ? globeCameraUp : mercatorCameraUp;
+            const cameraUpVector = bucketIsGlobeProjection && (isGlobeProjection || tr.mercatorFromTransition) && !iconRotateWithMap ? getGlobeCameraUp() : mercatorCameraUp;
 
             const colorAdjustmentMatrix = layer.getColorAdjustmentMatrix(iconSaturation, iconContrast, iconBrightnessMin, iconBrightnessMax);
             const uniformValues = symbolUniformValues(sizeData.kind, size, rotateInShader, iconPitchWithMap, painter,
-                matrix, uLabelPlaneMatrix, uglCoordMatrix, elevationFromSea, false, texSize, [0, 0], true, coord, globeToMercator, mercatorCenter, invMatrix,
-                cameraUpVector, bucket.getProjection(), groundShadowFactor, orientationNormalScale, colorAdjustmentMatrix, transitionProgress, null);
+                matrix, uLabelPlaneMatrix, uglCoordMatrix, elevationFromSea, false, bucket.sdfIcons, texSize, [0, 0], true, coord, globeToMercator, mercatorCenter, invMatrix,
+                cameraUpVector, bucket.getProjection(), groundShadowFactor, orientationNormalScale, colorAdjustmentMatrix, transitionProgress, bucket.iconScaleFactor);
+            uniformValues['u_projected_pos_on_viewport'] = +(bucketIsGlobeProjection && projectedPosOnLabelSpace);
 
             const atlasTexture = tile.imageAtlasTexture ? tile.imageAtlasTexture : null;
 
             const iconScaled = layer.layout.get('icon-size').constantOr(0) !== 1 || bucket.iconsNeedLinear;
+            const atlasMipmaps = iconPitchWithMap && !bucket.sdfIcons && !!atlasTexture && !!atlasTexture.useMipmap;
             const atlasInterpolation = bucket.sdfIcons || painter.options.rotating || painter.options.zooming || iconScaled || transformed ? gl.LINEAR : gl.NEAREST;
 
             const hasHalo = bucket.sdfIcons && layer.paint.get('icon-halo-width').constantOr(1) !== 0;
@@ -521,10 +542,8 @@ function drawLayerSymbols(
             if (alongLine && bucket.icon) {
                 const getElevation = Elevation.getAtTileOffsetFunc(coord, tr.center.lat, tr.worldSize, bucket.getProjection());
                 const labelPlaneMatrixPlacement = symbolProjection.getLabelPlaneMatrixForPlacement(tileMatrix, tile.tileID.canonical, iconPitchWithMap, iconRotateWithMap, tr, bucket.getProjection(), s);
-                const iconSizeScaleRange = layer.layout.get('icon-size-scale-range');
-                const iconScaleFactor = clamp(painter.scaleFactor, iconSizeScaleRange[0], iconSizeScaleRange[1]);
 
-                symbolProjection.updateLineLabels(bucket, tileMatrix, painter, false, labelPlaneMatrixPlacement, glCoordMatrix, iconPitchWithMap, iconKeepUpright, getElevation, coord, iconScaleFactor);
+                symbolProjection.updateLineLabels(bucket, tileMatrix, painter, false, labelPlaneMatrixPlacement, glCoordMatrix, iconPitchWithMap, iconKeepUpright, getElevation, coord);
             }
 
             return {
@@ -535,12 +554,14 @@ function drawLayerSymbols(
                 atlasTextureIcon: null,
                 atlasInterpolation,
                 atlasInterpolationIcon: null,
+                atlasMipmaps,
                 isSDF: bucket.sdfIcons,
                 hasHalo,
                 depthMode,
                 tile,
                 renderWithShadows,
                 labelPlaneMatrixInv,
+                fogMatrix,
             };
         };
 
@@ -561,22 +582,23 @@ function drawLayerSymbols(
             }
             if (bucketIsGlobeProjection) {
                 baseDefines.push('PROJECTION_GLOBE_VIEW');
-                if (projectedPosOnLabelSpace) {
-                    baseDefines.push('PROJECTED_POS_ON_VIEWPORT');
-                }
             }
             if (bucket.text.zOffsetVertexBuffer && (!renderElevatedRoads || !painter.terrain)) {
                 baseDefines.push('Z_OFFSET');
+            }
+
+            if (bucket.text.fadeVertexBuffer) {
+                baseDefines.push('GLOBAL_PLACEMENT_FADE');
+            } else {
+                baseDefines.push('LEGACY_PLACEMENT_FADE');
             }
 
             if (bucket.iconsInText) {
                 baseDefines.push('RENDER_TEXT_AND_SYMBOL');
             }
 
-            baseDefines.push('RENDER_SDF');
-
             if (renderWithShadows) {
-                baseDefines.push('RENDER_SHADOWS', 'DEPTH_TEXTURE', 'NORMAL_OFFSET');
+                baseDefines.push('RENDER_SHADOWS', 'NORMAL_OFFSET');
             }
 
             if (renderElevatedRoads && textPitchWithMap && !painter.terrain && bucket.text.orientationVertexBuffer) {
@@ -585,34 +607,39 @@ function drawLayerSymbols(
 
             setOcclusionDefines(baseDefines);
 
-            const programConfiguration = bucket.text.programConfigurations.get(layer.id);
-            const program = painter.getOrCreateProgram('symbol', {config: programConfiguration, defines: baseDefines});
+            setUBODefines(baseDefines);
+
+            const affectedByFog = textPitchWithMap && !bucketIsGlobeProjection && painter.isTileAffectedByFog(coord);
+            const program = painter.getOrCreateProgram('symbol', {defines: baseDefines, overrideFog: affectedByFog});
 
             let texSizeIcon: [number, number] = [0, 0];
             let atlasTextureIcon: Texture | null = null;
-            let atlasInterpolationIcon;
+            let atlasInterpolationIcon: WebGL2RenderingContext['NEAREST'] | WebGL2RenderingContext['LINEAR'] | undefined;
 
             const sizeData = bucket.textSizeData;
 
             if (bucket.iconsInText) {
-                texSizeIcon = tile.imageAtlasTexture ? tile.imageAtlasTexture.size : [0, 0];
+                texSizeIcon = (tile.imageAtlasTexture ? tile.imageAtlasTexture.size : [0, 0])!;
                 atlasTextureIcon = tile.imageAtlasTexture ? tile.imageAtlasTexture : null;
                 const transformed = textPitchWithMap || !tr.isOrthographic;
                 const zoomDependentSize = sizeData.kind === 'composite' || sizeData.kind === 'camera';
                 atlasInterpolationIcon = transformed || painter.options.rotating || painter.options.zooming || zoomDependentSize ? gl.LINEAR : gl.NEAREST;
             }
 
-            const texSize: [number, number] = tile.glyphAtlasTexture ? tile.glyphAtlasTexture.size : [0, 0];
-            const textSizeScaleRange = layer.layout.get('text-size-scale-range');
-            const textScaleFactor = clamp(painter.scaleFactor, textSizeScaleRange[0], textSizeScaleRange[1]);
-            const size = evaluateSizeForZoom(sizeData, tr.zoom, textScaleFactor);
+            const texSize: [number, number] = (tile.glyphAtlasTexture ? tile.glyphAtlasTexture.size : [0, 0])!;
+            const size = bucket.evaluateTextSizeForZoom(tr.zoom);
             const labelPlaneMatrixRendering = symbolProjection.getLabelPlaneMatrixForRendering(tileMatrix, tile.tileID.canonical, textPitchWithMap, textRotateWithMap, tr, bucket.getProjection(), s);
             // labelPlaneMatrixInv is used for converting vertex pos to tile coordinates needed for sampling elevation.
             const glCoordMatrix = symbolProjection.getGlCoordMatrix(tileMatrix, tile.tileID.canonical, textPitchWithMap, textRotateWithMap, tr, bucket.getProjection(), s);
 
-            const uglCoordMatrix = painter.translatePosMatrix(glCoordMatrix, tile, textTranslate, textTranslateAnchor, true);
+            // When text-translate is per-feature (appearances define it), the translate is stored
+            // in the UBO and applied per-vertex in the shader. The matrix must have no translate.
+            const textTranslateDataDriven = bucket.text.uboBinder.hasPerFeatureTranslate();
+            const effectiveTextTranslate: [number, number] = textTranslateDataDriven ? [0, 0] : textTranslate;
 
-            const matrix = painter.translatePosMatrix(tileMatrix, tile, textTranslate, textTranslateAnchor);
+            const uglCoordMatrix = painter.translatePosMatrix(glCoordMatrix, tile, effectiveTextTranslate, textTranslateAnchor, true);
+
+            const matrix = painter.translatePosMatrix(tileMatrix, tile, effectiveTextTranslate, textTranslateAnchor);
             const uLabelPlaneMatrix = projectedPosOnLabelSpace ? identityMat4 : labelPlaneMatrixRendering;
 
             // Line label rotation happens in `updateLineLabels`
@@ -620,20 +647,12 @@ function drawLayerSymbols(
             // Unpitched point labels need to have their rotation applied after projection
             const rotateInShader = textRotateWithMap && !textPitchWithMap && !alongLine;
 
-            let globeCameraUp = mercatorCameraUp;
-            if ((isGlobeProjection || tr.mercatorFromTransition) && !textRotateWithMap) {
-                // Each symbol rotating with the viewport requires per-instance information about
-                // how to align with the viewport. In 2D case rotation is shared between all of the symbols and
-                // hence embedded in the label plane matrix but in globe view this needs to be computed at runtime.
-                // Camera up vector together with surface normals can be used to find the correct orientation for each symbol.
-                globeCameraUp = computeGlobeCameraUp(tr);
-            }
-
-            const cameraUpVector = bucketIsGlobeProjection ? globeCameraUp : mercatorCameraUp;
+            const cameraUpVector = bucketIsGlobeProjection && (isGlobeProjection || tr.mercatorFromTransition) && !textRotateWithMap ? getGlobeCameraUp() : mercatorCameraUp;
 
             const uniformValues = symbolUniformValues(sizeData.kind, size, rotateInShader, textPitchWithMap, painter,
-                matrix, uLabelPlaneMatrix, uglCoordMatrix, elevationFromSea, true, texSize, texSizeIcon, true, coord, globeToMercator, mercatorCenter, invMatrix,
-                cameraUpVector, bucket.getProjection(), groundShadowFactor, orientationNormalScale, null, null, textScaleFactor);
+                matrix, uLabelPlaneMatrix, uglCoordMatrix, elevationFromSea, true, true, texSize, texSizeIcon, true, coord, globeToMercator, mercatorCenter, invMatrix,
+                cameraUpVector, bucket.getProjection(), groundShadowFactor, orientationNormalScale, null, null, bucket.textScaleFactor);
+            uniformValues['u_projected_pos_on_viewport'] = +(bucketIsGlobeProjection && projectedPosOnLabelSpace);
 
             const atlasTexture = tile.glyphAtlasTexture ? tile.glyphAtlasTexture : null;
             const atlasInterpolation = gl.LINEAR;
@@ -646,7 +665,7 @@ function drawLayerSymbols(
 
                 const labelPlaneMatrixPlacement = symbolProjection.getLabelPlaneMatrixForPlacement(tileMatrix, tile.tileID.canonical, textPitchWithMap, textRotateWithMap, tr, bucket.getProjection(), s);
 
-                symbolProjection.updateLineLabels(bucket, tileMatrix, painter, true, labelPlaneMatrixPlacement, glCoordMatrix, textPitchWithMap, textKeepUpright, getElevation, coord, textScaleFactor);
+                symbolProjection.updateLineLabels(bucket, tileMatrix, painter, true, labelPlaneMatrixPlacement, glCoordMatrix, textPitchWithMap, textKeepUpright, getElevation, coord);
             }
 
             return {
@@ -656,14 +675,15 @@ function drawLayerSymbols(
                 atlasTexture,
                 atlasTextureIcon,
                 atlasInterpolation,
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                 atlasInterpolationIcon,
+                atlasMipmaps: false,
                 isSDF: true,
                 hasHalo,
                 depthMode,
                 tile,
                 renderWithShadows,
                 labelPlaneMatrixInv,
+                fogMatrix,
             };
         };
 
@@ -684,7 +704,7 @@ function drawLayerSymbols(
             for (const segment of oldIconSegments) {
                 tileRenderState.push({
                     segments: new SegmentVector([segment]),
-                    sortKey: (segment.sortKey),
+                    sortKey: (segment.sortKey)!,
                     state: iconState
                 });
             }
@@ -692,8 +712,8 @@ function drawLayerSymbols(
             for (const segment of oldTextSegments) {
                 tileRenderState.push({
                     segments: new SegmentVector([segment]),
-                    sortKey: (segment.sortKey),
-                    state: textState
+                    sortKey: (segment.sortKey)!,
+                    state: textState!
                 });
             }
         } else {
@@ -709,7 +729,7 @@ function drawLayerSymbols(
                 tileRenderState.push({
                     segments: textOpacity ? bucket.text.segments : new SegmentVector([]),
                     sortKey: 0,
-                    state: textState
+                    state: textState!
                 });
             }
         }
@@ -739,20 +759,20 @@ function drawLayerSymbols(
 
         context.activeTexture.set(gl.TEXTURE0);
         if (state.atlasTexture) {
-            state.atlasTexture.bind(state.atlasInterpolation, gl.CLAMP_TO_EDGE, true);
+            state.atlasTexture.bind(state.atlasInterpolation, gl.CLAMP_TO_EDGE, !state.atlasMipmaps, state.atlasMipmaps);
         }
         if (state.atlasTextureIcon) {
             context.activeTexture.set(gl.TEXTURE1);
             if (state.atlasTextureIcon) {
-                state.atlasTextureIcon.bind(state.atlasInterpolationIcon, gl.CLAMP_TO_EDGE, true);
+                state.atlasTextureIcon.bind(state.atlasInterpolationIcon!, gl.CLAMP_TO_EDGE, true);
             }
         }
 
         if (state.renderWithShadows) {
-            painter.shadowRenderer.setupShadows(state.tile.tileID.toUnwrapped(), state.program, 'vector-tile');
+            painter.shadowRenderer!.setupShadows(state.tile.tileID.toUnwrapped(), state.program, 'vector-tile');
         }
 
-        painter.uploadCommonLightUniforms(painter.context, state.program as unknown as Program<LightsUniformsType>);
+        painter.uploadCommonUniforms(painter.context, state.program, state.fogMatrix ? null : state.tile.tileID.toUnwrapped(), state.fogMatrix);
 
         if (state.hasHalo) {
             const uniformValues = (state.uniformValues);
@@ -777,9 +797,60 @@ function drawSymbolElements(buffers: SymbolBuffers, segments: SegmentVector, lay
     const context = painter.context;
     const gl = context.gl;
     const dynamicBuffers = [buffers.dynamicLayoutVertexBuffer, buffers.opacityVertexBuffer, buffers.iconTransitioningVertexBuffer, buffers.globeExtVertexBuffer, buffers.zOffsetVertexBuffer, buffers.orientationVertexBuffer];
-    program.draw(painter, gl.TRIANGLES, depthMode, stencilMode, colorMode, CullFaceMode.disabled,
-        uniformValues, layer.id, buffers.layoutVertexBuffer,
-        buffers.indexBuffer, segments, layer.paint,
-        painter.transform.zoom, buffers.programConfigurations.get(layer.id), dynamicBuffers,
-        instanceCount);
+
+    if (buffers.featureIdBuffer) {
+        dynamicBuffers.push(buffers.featureIdBuffer);
+    }
+    if (buffers.fadeVertexBuffer) {
+        dynamicBuffers.push(buffers.fadeVertexBuffer);
+    }
+
+    // Set constant paint property uniforms (u_spp_*).
+    // 'layer' is omitted from worker→main serialization (see register() in symbol_property_binder_ubo.ts).
+    // Reassign the current style layer before any evaluation so paint values are up-to-date.
+    buffers.uboBinder.layer = layer;
+    const renderZoom = painter.transform.zoom;
+    const brightness = painter.style.getBrightness ? painter.style.getBrightness() : null;
+    const cv = buffers.uboBinder.getConstantUniformValues(brightness);
+    uniformValues['u_spp_fill_np_color']     = cv.fill_np_color;
+    uniformValues['u_spp_halo_np_color']     = cv.halo_np_color;
+    uniformValues['u_spp_opacity']           = cv.opacity;
+    uniformValues['u_spp_halo_width']        = cv.halo_width;
+    uniformValues['u_spp_halo_blur']         = cv.halo_blur;
+    uniformValues['u_spp_emissive_strength'] = cv.emissive_strength;
+    uniformValues['u_spp_occlusion_opacity'] = cv.occlusion_opacity;
+    uniformValues['u_spp_z_offset']          = cv.z_offset;
+    // Render zoom's offset from the bucket's own floor zoom (the floor captured at bucket
+    // construction, against which every stored [zm, zM] range is relative — see
+    // SymbolPropertyBinderUBO._floorZoom / _computeZoomRange). Using Math.floor(renderZoom)
+    // here instead would desync from that baked floor whenever the two floors differ (e.g. a
+    // tile whose bucket was built at zoom 10 still rendering while the camera is at zoom 9.x),
+    // and at the exact integer-zoom crossing would snap the fraction from ~0 to ~1
+    // (or vice versa) even though nothing about the underlying property changed — visible as
+    // an icon jump when crossing a floor zoom downward.
+    uniformValues['u_spp_zoom_fraction'] = renderZoom - buffers.uboBinder._floorZoom;
+    // Compute translate-anchor rotation for per-feature translate (appearances).
+    // When translate is data-driven (bit 8 of dataDrivenMask), u_coord_matrix has no translate
+    // baked in (set to [0,0] in drawLayerSymbols). The shader applies per-feature translate
+    // from the UBO rotated by this uniform.
+    const isText = buffers.uboBinder.isText;
+    const translateAnchor = isText ?
+        layer.paint.get('text-translate-anchor') :
+        layer.paint.get('icon-translate-anchor');
+    const hasPerFeatureTranslate = buffers.uboBinder.hasPerFeatureTranslate();
+    const rotAngle = hasPerFeatureTranslate && translateAnchor === 'map' ?
+        painter.transform.angle : 0;
+    uniformValues['u_spp_translate_rotation'] = [Math.cos(rotAngle), Math.sin(rotAngle)];
+
+    const {batchIndices, batchSegments} = buffers.getBatchGrouping(segments);
+
+    for (const batchIndex of batchIndices) {
+        const batchSegmentVector = batchSegments.get(batchIndex);
+        buffers.uboBinder.bind(context, program.program, batchIndex);
+        program.draw(painter, gl.TRIANGLES, depthMode, stencilMode, colorMode, CullFaceMode.disabled,
+            uniformValues, layer.id, buffers.layoutVertexBuffer,
+            buffers.indexBuffer, batchSegmentVector!, layer.paint,
+            painter.transform.zoom, null, dynamicBuffers,
+            instanceCount, buffers.uboBinder.getUBO(batchIndex));
+    }
 }

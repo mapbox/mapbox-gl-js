@@ -17,6 +17,9 @@
         [
           "wait"
         ]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: padding debug option in gl-native"}
       ]
     }
   },

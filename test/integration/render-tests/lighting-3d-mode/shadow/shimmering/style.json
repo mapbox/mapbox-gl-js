@@ -4,7 +4,11 @@
     "test": {
       "width": 800,
       "height": 800,
-      "allowed": 0.00005
+      "pixelRatio": 0.5,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 5e-05},
+        {"platform-tag-contains": "native", "threshold": 9.6e-05}
+      ]
     }
   },
   "lights": [

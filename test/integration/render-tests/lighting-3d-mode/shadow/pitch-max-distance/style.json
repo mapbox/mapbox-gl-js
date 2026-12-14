@@ -4,7 +4,10 @@
     "test": {
       "height": 512,
       "width": 512,
-      "allowed": 0.00075
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00075},
+        {"platform-tag-contains": "native-android-gl-mali", "threshold": 0.002}
+      ]
     }
   },
   "lights": [

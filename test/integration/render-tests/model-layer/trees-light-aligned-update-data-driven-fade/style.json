@@ -3,10 +3,12 @@
   "metadata": {
     "test": {
       "height": 512,
-      "allowed": 0.0015,
       "operations": [
         ["setPaintProperty", "tree-layer", "model-rotation", [0.0, 0, 90]],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0015}
       ]
     }
   },
@@ -18,6 +20,7 @@
       ]
     },
     "trees": {
+      "minzoom": 14,
       "type": "geojson",
       "data": "local://data/trees.geojson"
     }

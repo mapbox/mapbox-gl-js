@@ -11,7 +11,7 @@ import type {ConfigOptions, ConfigOptionValue} from '../types/config_options';
 const geometryTypes = ['Unknown', 'Point', 'LineString', 'Polygon'];
 
 class EvaluationContext {
-    globals: GlobalProperties;
+    globals: GlobalProperties | null;
     feature: Feature | null | undefined;
     featureState: FeatureState | null | undefined;
     formattedSection: FormattedSection | null | undefined;
@@ -23,16 +23,11 @@ class EvaluationContext {
     options: ConfigOptions | null | undefined;
     iconImageUseTheme: string | null | undefined;
 
-    _parseColorCache: {
-        [_: string]: Color | null | undefined;
-    };
-
-    constructor(scope?: string | null, options?: ConfigOptions | null, iconImageUseTheme?: string) {
+    constructor(scope?: string | null, options?: ConfigOptions | null, iconImageUseTheme?: string | null) {
         this.globals = null;
         this.feature = null;
         this.featureState = null;
         this.formattedSection = null;
-        this._parseColorCache = {};
         this.availableImages = null;
         this.canonical = null;
         this.featureTileCoord = null;
@@ -47,7 +42,7 @@ class EvaluationContext {
     }
 
     geometryType(): null | string {
-        return this.feature ? typeof this.feature.type === 'number' ? geometryTypes[this.feature.type] : this.feature.type : null;
+        return this.feature ? typeof this.feature.type === 'number' ? geometryTypes[this.feature.type]! : this.feature.type : null;
     }
 
     geometry(): Array<Array<Point>> | null | undefined {
@@ -63,7 +58,7 @@ class EvaluationContext {
     }
 
     measureLight(_: string): number {
-        return this.globals.brightness || 0;
+        return this.globals!.brightness || 0;
     }
 
     distanceFromCenter(): number {
@@ -90,11 +85,7 @@ class EvaluationContext {
     }
 
     parseColor(input: string): Color | undefined {
-        let cached = this._parseColorCache[input];
-        if (!cached) {
-            cached = this._parseColorCache[input] = Color.parse(input);
-        }
-        return cached;
+        return Color.parse(input);
     }
 
     getConfig(id: string): ConfigOptionValue | null | undefined {

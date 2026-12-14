@@ -3,9 +3,11 @@
 import {describe, test, expect} from '../../util/vitest';
 import createStyleLayer from '../../../src/style/create_style_layer';
 import FillStyleLayer from '../../../src/style/style_layer/fill_style_layer';
+import PlacementGroupStyleLayer from '../../../src/style/style_layer/placement_group_style_layer';
 import Color from '../../../src/style-spec/util/color';
 
 import type {SymbolLayerSpecification} from '../../../src';
+import type {LayerSpecification} from '../../../src/style-spec/types';
 
 describe('StyleLayer', () => {
     test('instantiates the correct subclass', () => {
@@ -159,6 +161,32 @@ describe('StyleLayer#setPaintProperty', () => {
     });
 });
 
+describe('StyleLayer#paintVersion', () => {
+    test('changes when a paint property changes', () => {
+        const layer = createStyleLayer({id: 'background', type: 'background'});
+        const version = layer.paintVersion;
+
+        layer.setPaintProperty('background-opacity', 0.5);
+        layer.updateTransitions({transition: {duration: 0}, now: 0});
+
+        expect(layer.paintVersion).not.toEqual(version);
+    });
+
+    test('changes on every recalculation of a transition, including the last one', () => {
+        const layer = createStyleLayer({id: 'background', type: 'background'});
+        layer.setPaintProperty('background-opacity', 0.5);
+        layer.updateTransitions({transition: {duration: 100}, now: 0});
+
+        const versions = [50, 150, 200].map(now => {
+            layer.recalculate({zoom: 0, now});
+            return layer.paintVersion;
+        });
+
+        expect(new Set(versions).size).toEqual(2);
+        expect(versions[2]).toEqual(versions[1]);
+    });
+});
+
 describe('StyleLayer#setLayoutProperty', () => {
     test('sets new property value', () => {
         const layer = createStyleLayer({
@@ -207,20 +235,32 @@ describe('StyleLayer#setLayoutProperty', () => {
         layer.setLayoutProperty('visibility', 'none');
         expect(layer.getLayoutProperty('visibility')).toEqual('none');
     });
+
+    test('updates visibility for clip layer', () => {
+        const layer = createStyleLayer({
+            id: 'clip',
+            type: 'clip',
+            source: 'composite',
+            layout: {
+                visibility: 'none'
+            }
+        });
+
+        expect(layer.getLayoutProperty('visibility')).toEqual('none');
+        expect(layer.isHidden(0)).toBeTruthy();
+    });
 });
 
 describe('StyleLayer#serialize', () => {
     function createSymbolLayer(layer) {
-        return Object.assign({
-            id: 'symbol',
+        return {id: 'symbol',
             type: 'symbol',
             paint: {
                 'text-color': 'blue'
             },
             layout: {
                 'text-transform': 'uppercase'
-            }
-        }, layer);
+            }, ...layer};
     }
 
     test('serializes layers', () => {
@@ -285,8 +325,7 @@ describe('StyleLayer#serialize', () => {
 
 describe('StyleLayer#serialize', () => {
     function createSymbolLayer(layer) {
-        return Object.assign({
-            id: 'symbol',
+        return {id: 'symbol',
             type: 'symbol',
             paint: {
                 'text-color': 'blue'
@@ -309,8 +348,7 @@ describe('StyleLayer#serialize', () => {
                         "icon-size": 1
                     }
                 }
-            ]
-        }, layer);
+            ], ...layer};
     }
 
     test('serializes layers', () => {
@@ -357,8 +395,7 @@ describe('StyleLayer#serialize', () => {
 
 describe('StyleLayer#appearances', () => {
     function createSymbolLayer(layer): SymbolLayerSpecification {
-        return Object.assign({
-            id: 'symbol',
+        return {id: 'symbol',
             type: 'symbol',
             paint: {
                 'text-color': 'blue'
@@ -406,8 +443,7 @@ describe('StyleLayer#appearances', () => {
                         "icon-size": 1
                     }
                 }
-            ]
-        }, layer);
+            ], ...layer};
     }
 
     test('Correctly parses appearances', () => {
@@ -420,7 +456,7 @@ describe('StyleLayer#appearances', () => {
         expect(appearances.length).toEqual(symbolLayer.appearances.length);
         appearances.forEach((a, index) => {
             expect(a.getName(), symbolLayer.appearances[index].name);
-            const properties = a.getUnevaluatedProperties();
+            const properties = a.getUnevaluatedLayoutProperties();
             Object.keys(symbolLayer.appearances[index].properties).forEach(k => {
                 expect(properties._properties.properties[k]).toBeDefined();
             });
@@ -457,11 +493,96 @@ describe('StyleLayer#appearances', () => {
         const appearances = styleLayer.getAppearances();
 
         appearances.forEach((a, index) => {
-            const properties = a.getUnevaluatedProperties();
+            const properties = a.getUnevaluatedLayoutProperties();
             Object.keys(symbolLayer.appearances[index].properties).forEach(k => {
                 expect(properties.getValue(k)).toEqual(symbolLayer.appearances[index].properties[k]);
             });
         });
 
+    });
+});
+
+describe('StyleLayer#globalPlacementPriorities', () => {
+    test('instantiates a source-less placement-group layer', () => {
+        const layer = createStyleLayer({id: 'group', type: 'placement-group'});
+
+        expect(layer instanceof PlacementGroupStyleLayer).toBeTruthy();
+    });
+
+    test('parses placement-priority and placement-group symbol paint properties', () => {
+        const symbolLayer: SymbolLayerSpecification = {
+            id: 'symbol',
+            type: 'symbol',
+            source: 'source',
+            'source-layer': 'source-layer',
+            paint: {
+                'placement-priority': 5,
+                'placement-group': 'group'
+            }
+        };
+
+        const styleLayer = createStyleLayer(symbolLayer);
+        styleLayer.recalculate({zoom: 0, zoomHistory: {}});
+
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        expect(styleLayer.paint.get('placement-priority').value).toEqual({kind: 'constant', value: 5});
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        expect(styleLayer.paint.get('placement-group').value).toEqual({kind: 'constant', value: 'group'});
+    });
+});
+
+describe('StyleLayer#hasRoadElevation', () => {
+    const create = (layer: LayerSpecification) => {
+        const styleLayer = createStyleLayer(layer);
+        styleLayer.recalculate({zoom: 0, zoomHistory: {}});
+        return styleLayer;
+    };
+
+    const line = (reference?: string) => create({
+        id: 'l',
+        type: 'line',
+        source: 's',
+        layout: reference ? {'line-elevation-reference': reference} : {}
+    });
+
+    test('a line referencing hd-road-markup follows HD road elevation', () => {
+        expect(line('hd-road-markup').hasRoadElevation()).toEqual(true);
+    });
+
+    test.each(['ground', 'sea'])('a line referencing %s does not follow HD road elevation', (reference) => {
+        expect(line(reference).hasRoadElevation()).toEqual(false);
+    });
+
+    test.each(['ground', 'sea'])('a line referencing %s is still elevated', (reference) => {
+        expect(line(reference).hasElevation()).toEqual(true);
+    });
+
+    test('a line without an elevation reference does not follow HD road elevation', () => {
+        expect(line().hasRoadElevation()).toEqual(false);
+    });
+
+    test('a symbol using symbol-z-elevate does not follow HD road elevation', () => {
+        const layer = create({id: 's', type: 'symbol', source: 's', layout: {'symbol-z-elevate': true}});
+        expect(layer.hasRoadElevation()).toEqual(false);
+    });
+
+    test('a symbol referencing hd-road-markup follows HD road elevation', () => {
+        const layer = create({id: 's', type: 'symbol', source: 's', layout: {'symbol-elevation-reference': 'hd-road-markup'}});
+        expect(layer.hasRoadElevation()).toEqual(true);
+    });
+
+    test('a fill referencing hd-road-base follows HD road elevation', () => {
+        const layer = create({id: 'f', type: 'fill', source: 's', layout: {'fill-elevation-reference': 'hd-road-base'}});
+        expect(layer.hasRoadElevation()).toEqual(true);
+    });
+
+    test('a fill without an elevation reference does not follow HD road elevation', () => {
+        const layer = create({id: 'f', type: 'fill', source: 's'});
+        expect(layer.hasRoadElevation()).toEqual(false);
+    });
+
+    test('a circle referencing hd-road-markup follows HD road elevation', () => {
+        const layer = create({id: 'c', type: 'circle', source: 's', layout: {'circle-elevation-reference': 'hd-road-markup'}});
+        expect(layer.hasRoadElevation()).toEqual(true);
     });
 });

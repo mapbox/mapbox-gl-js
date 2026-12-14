@@ -1,0 +1,37 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 512,
+      "height": 512,
+      "debug": true,
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-applicable: web-only"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.005}
+      ]
+    }
+  },
+  "center": [-135, 45],
+  "zoom": 4,
+  "pitch": 0,
+  "bearing": 0,
+  "sources": {
+    "pmtiles": {
+      "type": "raster",
+      "url": "local://tiles/satellite-z0-z3.pmtiles",
+      "tileSize": 256
+    }
+  },
+  "layers": [
+    {
+      "id": "satellite",
+      "type": "raster",
+      "source": "pmtiles",
+      "paint": {
+        "raster-fade-duration": 0
+      }
+    }
+  ]
+}

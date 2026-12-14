@@ -26,5 +26,13 @@
       1,
       ["to-string", ["get", "b"]]
     ]
+  },
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4343"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "bug: zoom interval functions with {token} strings are compiled as feature-constant - MAPSNAT-4343"}
+      ]
+    }
   }
 }

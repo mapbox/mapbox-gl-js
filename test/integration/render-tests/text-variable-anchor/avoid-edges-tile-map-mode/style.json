@@ -4,7 +4,12 @@
     "test": {
       "debug": true,
       "mapMode": "tile",
-      "allowed": 0.0005
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "not-applicable: native-only - gl-js does not support tile-mode"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "native", "threshold": 0.004}
+      ]
     }
   },
   "center": [

@@ -4,7 +4,6 @@
     "test": {
       "height": 256,
       "width": 512,
-      "allowed": 0.0025,
       "operations": [
         ["setProjection", "globe"],
         ["setPadding", {
@@ -14,6 +13,14 @@
           "right": 450.0
         }],
         ["wait"]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3865"],
+      "skip-test": [
+        {"platform-tag-contains": "native-android-gl-powervr", "reason": "flaky: on some CI runs the sky is drawn in flat, saturated colors instead of a smooth gradient (checked oct-2026) - MAPSNAT-3865"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0025},
+        {"platform-tag-contains": "metal", "threshold": 0.003}
       ]
     }
   },

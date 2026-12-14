@@ -19,8 +19,11 @@ class ColorReplacements {
         });
 
         for (const [key, value] of Object.entries(params)) {
-            if (variablesMap.has(key)) {
-                replacements.set(variablesMap.get(key).toString(), value);
+            const variable = variablesMap.get(key);
+            if (variable) {
+                replacements.set(variable.toString(), value);
+            } else {
+                console.warn(`Ignoring unknown image variable "${key}"`);
             }
         }
 
@@ -29,46 +32,51 @@ class ColorReplacements {
 }
 
 function getStyleColor(iconColor: Color, opacity: number = 255, colorReplacements: Map<string, Color>) {
-    const alpha = opacity / 255;
-    const serializedColor = iconColor.toString();
-    const color = colorReplacements.has(serializedColor) ? colorReplacements.get(serializedColor).clone() : iconColor.clone();
-
-    color.a *= alpha;
-
-    return color.toString();
-}
-
-function getCanvas(width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
-    if (!offscreenCanvasSupported()) {
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        return canvas;
-    }
-
-    return new OffscreenCanvas(width, height);
+    const color = colorReplacements.get(iconColor.toString()) || iconColor;
+    if (opacity === 255) return color.toString();
+    return new Color(color.r, color.g, color.b, color.a * opacity / 255).toString();
 }
 
 type Context = OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
 
-let canvas: HTMLCanvasElement | OffscreenCanvas | null = null;
-let context: Context;
+// Pool of 2D contexts reused across renderIcon calls, indexed by nesting depth.
+// Rendering is synchronous, so only one context per depth is live at a time.
+const contextPool: Context[] = [];
+let contextDepth = 0;
+
+function acquireContext(width: number, height: number): Context {
+    if (contextDepth >= contextPool.length) {
+        const ctx = offscreenCanvasSupported() ?
+            new OffscreenCanvas(width, height).getContext('2d', {willReadFrequently: true})! :
+            document.createElement('canvas').getContext('2d', {willReadFrequently: true})!;
+        contextPool.push(ctx);
+    }
+    const ctx = contextPool[contextDepth++]!;
+    ctx.canvas.width = width;
+    ctx.canvas.height = height;
+    return ctx;
+}
+
+function releaseContext() {
+    contextDepth--;
+}
+
 /**
  * Renders a uSVG icon to an ImageData object.
  *
  * @param icon uSVG icon.
- * @param transform Transformation matrix.
+ * @param options Rasterization options.
  * @returns ImageData object.
  */
 export function renderIcon(icon: Icon, options: RasterizationOptions): ImageData {
     const colorReplacements = ColorReplacements.calculate(options.params, icon.metadata ? icon.metadata.variables : []);
-    const tree = icon.usvg_tree;
+    const tree = icon.usvg_tree!;
 
     const naturalWidth = tree.width;
     const naturalHeight = tree.height;
 
-    const renderedWidth = Math.max(1, Math.round(naturalWidth * options.sx)); // transform.sx
-    const renderedHeight = Math.max(1, Math.round(naturalHeight * options.sy)); // transform.sy
+    const renderedWidth = Math.max(1, Math.round(naturalWidth * options.sx!)); // transform.sx
+    const renderedHeight = Math.max(1, Math.round(naturalHeight * options.sy!)); // transform.sy
 
     // We need to apply transform to reflect icon size change
     const finalTr = new DOMMatrix([
@@ -77,16 +85,12 @@ export function renderIcon(icon: Icon, options: RasterizationOptions): ImageData
         0, 0
     ]);
 
-    if (canvas === null) {
-        canvas = getCanvas(10, 10);
-        context = canvas.getContext('2d', {willReadFrequently: true}) as Context;
-    }
+    const context = acquireContext(renderedWidth, renderedHeight);
 
-    canvas.width = renderedWidth;
-    canvas.height = renderedHeight;
-
-    renderNodes(context, finalTr, tree, tree as unknown as Group, colorReplacements);
-    return context.getImageData(0, 0, renderedWidth, renderedHeight);
+    renderNodes(context, finalTr, tree, tree, colorReplacements);
+    const imageData = context.getImageData(0, 0, renderedWidth, renderedHeight);
+    releaseContext();
+    return imageData;
 }
 
 function renderNodes(context: Context, transform: DOMMatrix, tree: UsvgTree, parent: Group, colorReplacements: Map<string, Color>) {
@@ -126,8 +130,7 @@ function renderGroup(context: Context, transform: DOMMatrix, tree: UsvgTree, gro
         return;
     }
 
-    const groupCanvas = getCanvas(context.canvas.width, context.canvas.height);
-    const groupContext = groupCanvas.getContext('2d') as Context;
+    const groupContext = acquireContext(context.canvas.width, context.canvas.height);
 
     renderNodes(groupContext, transform, tree, group, colorReplacements);
 
@@ -138,8 +141,9 @@ function renderGroup(context: Context, transform: DOMMatrix, tree: UsvgTree, gro
         applyMask(groupContext, transform, tree, mask, colorReplacements);
     }
 
-    context.globalAlpha = group.opacity / 255;
-    context.drawImage(groupCanvas, 0, 0);
+    context.globalAlpha = group.opacity! / 255;
+    context.drawImage(groupContext.canvas, 0, 0);
+    releaseContext();
 }
 
 function renderPath(context: Context, transform: DOMMatrix, tree: UsvgTree, path: Path, colorReplacements: Map<string, Color>) {
@@ -158,7 +162,7 @@ function fillPath(context: Context, tree: UsvgTree, path: Path, colorReplacement
     const fill = path.fill;
     if (!fill) return;
 
-    const alpha = fill.opacity / 255;
+    const alpha = fill.opacity! / 255;
 
     context.save();
 
@@ -167,11 +171,11 @@ function fillPath(context: Context, tree: UsvgTree, path: Path, colorReplacement
 
     switch (fill.paint) {
     case 'rgb_color': {
-        context.fillStyle = getStyleColor(fill.rgb_color, fill.opacity, colorReplacements);
+        context.fillStyle = getStyleColor(fill.rgb_color!, fill.opacity, colorReplacements);
         break;
     }
     case 'linear_gradient_idx': {
-        const linearGradient = tree.linear_gradients[fill.linear_gradient_idx];
+        const linearGradient = tree.linear_gradients[fill.linear_gradient_idx!]!;
         if (linearGradient.transform) {
             context.setTransform(makeTransform(linearGradient.transform).preMultiplySelf(context.getTransform()));
         }
@@ -179,7 +183,7 @@ function fillPath(context: Context, tree: UsvgTree, path: Path, colorReplacement
         break;
     }
     case 'radial_gradient_idx': {
-        const radialGradient = tree.radial_gradients[fill.radial_gradient_idx];
+        const radialGradient = tree.radial_gradients[fill.radial_gradient_idx!]!;
         if (radialGradient.transform) {
             context.setTransform(makeTransform(radialGradient.transform).preMultiplySelf(context.getTransform()));
         }
@@ -191,7 +195,7 @@ function fillPath(context: Context, tree: UsvgTree, path: Path, colorReplacement
     context.restore();
 }
 
-function getFillRule(path: Path): CanvasFillRule {
+function getFillRule(path: Path): CanvasFillRule | undefined {
     return path.rule === PathRule.PATH_RULE_NON_ZERO ? 'nonzero' :
         path.rule === PathRule.PATH_RULE_EVEN_ODD ? 'evenodd' : undefined;
 }
@@ -200,24 +204,25 @@ function strokePath(context: Context, tree: UsvgTree, path: Path, colorReplaceme
     const stroke = path.stroke;
     if (!stroke) return;
 
-    const path2d = makePath2d(path);
-    context.lineWidth = stroke.width;
-    context.miterLimit = stroke.miterlimit;
+    const hasCap = stroke.linecap === LineCap.LINE_CAP_ROUND || stroke.linecap === LineCap.LINE_CAP_SQUARE;
+    const path2d = buildPath(path, new Path2D(), hasCap ? stroke.width! * 1e-3 : 0);
+    context.lineWidth = stroke.width!;
+    context.miterLimit = stroke.miterlimit!;
     context.setLineDash(stroke.dasharray);
-    context.lineDashOffset = stroke.dashoffset;
+    context.lineDashOffset = stroke.dashoffset!;
 
-    const alpha = stroke.opacity / 255;
+    const alpha = stroke.opacity! / 255;
 
     switch (stroke.paint) {
     case 'rgb_color': {
-        context.strokeStyle = getStyleColor(stroke.rgb_color, stroke.opacity, colorReplacements);
+        context.strokeStyle = getStyleColor(stroke.rgb_color!, stroke.opacity, colorReplacements);
         break;
     }
     case 'linear_gradient_idx':
-        context.strokeStyle = convertLinearGradient(context, tree.linear_gradients[stroke.linear_gradient_idx], alpha, colorReplacements, true);
+        context.strokeStyle = convertLinearGradient(context, tree.linear_gradients[stroke.linear_gradient_idx!]!, alpha, colorReplacements, true);
         break;
     case 'radial_gradient_idx':
-        context.strokeStyle = convertRadialGradient(context, tree.radial_gradients[stroke.radial_gradient_idx], alpha, colorReplacements, true);
+        context.strokeStyle = convertRadialGradient(context, tree.radial_gradients[stroke.radial_gradient_idx!]!, alpha, colorReplacements, true);
     }
 
     switch (stroke.linejoin) {
@@ -248,8 +253,8 @@ function strokePath(context: Context, tree: UsvgTree, path: Path, colorReplaceme
 
 function convertLinearGradient(context: Context, gradient: LinearGradient, alpha: number, colorReplacements: Map<string, Color>, transformGradient: boolean = false): CanvasGradient | string {
     if (gradient.stops.length === 1) {
-        const stop = gradient.stops[0];
-        return getStyleColor(stop.rgb_color, stop.opacity * alpha, colorReplacements);
+        const stop = gradient.stops[0]!;
+        return getStyleColor(stop.rgb_color!, stop.opacity! * alpha, colorReplacements);
     }
 
     const {x1, y1, x2, y2} = gradient;
@@ -264,7 +269,7 @@ function convertLinearGradient(context: Context, gradient: LinearGradient, alpha
 
     const linearGradient = context.createLinearGradient(start.x, start.y, end.x, end.y);
     for (const stop of gradient.stops) {
-        linearGradient.addColorStop(stop.offset, getStyleColor(stop.rgb_color, stop.opacity * alpha, colorReplacements));
+        linearGradient.addColorStop(stop.offset!, getStyleColor(stop.rgb_color!, stop.opacity! * alpha, colorReplacements));
     }
 
     return linearGradient;
@@ -272,28 +277,28 @@ function convertLinearGradient(context: Context, gradient: LinearGradient, alpha
 
 function convertRadialGradient(context: Context, gradient: RadialGradient, alpha: number, colorReplacements: Map<string, Color>, transformGradient: boolean = false): CanvasGradient | string {
     if (gradient.stops.length === 1) {
-        const stop = gradient.stops[0];
-        return getStyleColor(stop.rgb_color, stop.opacity * alpha, colorReplacements);
+        const stop = gradient.stops[0]!;
+        return getStyleColor(stop.rgb_color!, stop.opacity! * alpha, colorReplacements);
     }
 
     const tr = makeTransform(gradient.transform);
     const {fx, fy, fr, cx, cy, r} = gradient;
     let start = new DOMPoint(fx, fy);
     let end = new DOMPoint(cx, cy);
-    let r1 = fr;
-    let r2 = r;
+    let r1 = fr!;
+    let r2 = r!;
 
     if (transformGradient) {
         start = tr.transformPoint(start);
         end = tr.transformPoint(end);
         const uniformScale = (tr.a + tr.d) / 2;
-        r1 = fr * uniformScale;
-        r2 = gradient.r * uniformScale;
+        r1 = fr! * uniformScale;
+        r2 = gradient.r! * uniformScale;
     }
 
     const radialGradient = context.createRadialGradient(start.x, start.y, r1, end.x, end.y, r2);
     for (const stop of gradient.stops) {
-        radialGradient.addColorStop(stop.offset, getStyleColor(stop.rgb_color, stop.opacity * alpha, colorReplacements));
+        radialGradient.addColorStop(stop.offset!, getStyleColor(stop.rgb_color!, stop.opacity! * alpha, colorReplacements));
     }
 
     return radialGradient;
@@ -301,8 +306,7 @@ function convertRadialGradient(context: Context, gradient: RadialGradient, alpha
 
 function renderClipPath(context: Context, transform: DOMMatrix, tree: UsvgTree, clipPath: ClipPath) {
     const tr = clipPath.transform ? makeTransform(clipPath.transform).preMultiplySelf(transform) : transform;
-    const groupCanvas = getCanvas(context.canvas.width, context.canvas.height);
-    const groupContext = groupCanvas.getContext('2d') as Context;
+    const groupContext = acquireContext(context.canvas.width, context.canvas.height);
 
     for (const node of clipPath.children) {
         if (node.group) {
@@ -322,18 +326,19 @@ function renderClipPath(context: Context, transform: DOMMatrix, tree: UsvgTree, 
     }
 
     context.globalCompositeOperation = 'source-over';
-    context.drawImage(groupCanvas, 0, 0);
+    context.drawImage(groupContext.canvas, 0, 0);
+    releaseContext();
 }
 
 function applyClipPath(context: Context, transform: DOMMatrix, tree: UsvgTree, clipPath: ClipPath) {
-    const maskCanvas = getCanvas(context.canvas.width, context.canvas.height);
-    const maskContext = maskCanvas.getContext('2d') as Context;
+    const maskContext = acquireContext(context.canvas.width, context.canvas.height);
 
     renderClipPath(maskContext, transform, tree, clipPath);
 
     // Canvas doesn't support mixed fill rules in a single clip path, so we'll use masking via canvas compositing instead of context.clip
     context.globalCompositeOperation = 'destination-in';
-    context.drawImage(maskCanvas, 0, 0);
+    context.drawImage(maskContext.canvas, 0, 0);
+    releaseContext();
 }
 
 function applyMask(context: Context, transform: DOMMatrix, tree: UsvgTree, mask: Mask, colorReplacements: Map<string, Color>) {
@@ -349,8 +354,7 @@ function applyMask(context: Context, transform: DOMMatrix, tree: UsvgTree, mask:
     const width = context.canvas.width;
     const height = context.canvas.height;
 
-    const maskCanvas = getCanvas(width, height);
-    const maskContext = maskCanvas.getContext('2d') as Context;
+    const maskContext = acquireContext(width, height);
 
     // clip mask to its defined size
     const maskWidth = mask.width;
@@ -359,7 +363,7 @@ function applyMask(context: Context, transform: DOMMatrix, tree: UsvgTree, mask:
     const maskTop = mask.top;
     const clipPath = new Path2D();
     const rect = new Path2D();
-    rect.rect(maskLeft, maskTop, maskWidth, maskHeight);
+    rect.rect(maskLeft!, maskTop!, maskWidth!, maskHeight!);
     clipPath.addPath(rect, transform);
     maskContext.clip(clipPath);
 
@@ -373,10 +377,10 @@ function applyMask(context: Context, transform: DOMMatrix, tree: UsvgTree, mask:
     if (mask.mask_type === MaskType.MASK_TYPE_LUMINANCE) {
         // Set alpha to luminance
         for (let i = 0; i < maskData.length; i += 4) {
-            const r = maskData[i];
-            const g = maskData[i + 1];
-            const b = maskData[i + 2];
-            const a = maskData[i + 3] / 255;
+            const r = maskData[i]!;
+            const g = maskData[i + 1]!;
+            const b = maskData[i + 2]!;
+            const a = maskData[i + 3]! / 255;
             const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
             maskData[i + 3] = luminance * a;
         }
@@ -385,7 +389,8 @@ function applyMask(context: Context, transform: DOMMatrix, tree: UsvgTree, mask:
     maskContext.putImageData(maskImageData, 0, 0);
 
     context.globalCompositeOperation = 'destination-in';
-    context.drawImage(maskCanvas, 0, 0);
+    context.drawImage(maskContext.canvas, 0, 0);
+    releaseContext();
 }
 
 // Transform
@@ -394,57 +399,99 @@ function applyMask(context: Context, transform: DOMMatrix, tree: UsvgTree, mask:
 //  0  0  1
 function makeTransform(transform?: Transform) {
     return transform ?
-        new DOMMatrix([transform.sx, transform.ky, transform.kx, transform.sy, transform.tx, transform.ty]) :
+        new DOMMatrix([transform.sx!, transform.ky!, transform.kx!, transform.sy!, transform.tx!, transform.ty!]) :
         new DOMMatrix();
 }
 
-function buildPath<T extends CanvasPath = Path2D>(path: Path, path2d: T): T {
-    const step = path.step;
+/**
+ * Replays a uSVG path onto a canvas path.
+ *
+ * @param zeroLengthExtent Length of a horizontal segment added to each zero-length subpath.
+ * SVG draws round and square caps on zero-length subpaths, but canvas drops them (each browser differently);
+ * the added segment makes every browser draw the caps. SVG would orient square caps along the nearest
+ * non-zero segment instead, when the path has one.
+ */
+function buildPath<T extends CanvasPath = Path2D>(path: Path, path2d: T, zeroLengthExtent: number = 0): T {
+    const step = path.step!;
 
-    let x = path.diffs[0] * step;
-    let y = path.diffs[1] * step;
+    let x = path.diffs[0]! * step;
+    let y = path.diffs[1]! * step;
     path2d.moveTo(x, y);
+
+    // tracked per subpath, reset at each moveTo and closePath
+    let subpathStartX = x;
+    let subpathStartY = y;
+    let subpathHasSegment = false;
+    let subpathStaysAtStart = true;
+    const extendIfZeroLength = (): boolean => {
+        if (zeroLengthExtent <= 0 || !subpathHasSegment || !subpathStaysAtStart) return false;
+        path2d.lineTo(subpathStartX + zeroLengthExtent, subpathStartY);
+        return true;
+    };
 
     for (let i = 0, j = 2; i < path.commands.length; i++) {
         switch (path.commands[i]) {
         case PathCommand.PATH_COMMAND_MOVE: {
-            x += path.diffs[j++] * step;
-            y += path.diffs[j++] * step;
+            extendIfZeroLength();
+            x += path.diffs[j++]! * step;
+            y += path.diffs[j++]! * step;
             path2d.moveTo(x, y);
+            subpathStartX = x;
+            subpathStartY = y;
+            subpathHasSegment = false;
+            subpathStaysAtStart = true;
             break;
         }
         case PathCommand.PATH_COMMAND_LINE: {
-            x += path.diffs[j++] * step;
-            y += path.diffs[j++] * step;
+            x += path.diffs[j++]! * step;
+            y += path.diffs[j++]! * step;
             path2d.lineTo(x, y);
+            subpathHasSegment = true;
+            subpathStaysAtStart = subpathStaysAtStart && x === subpathStartX && y === subpathStartY;
             break;
         }
         case PathCommand.PATH_COMMAND_QUAD: {
-            const cpx = x + path.diffs[j++] * step;
-            const cpy = y + path.diffs[j++] * step;
-            x = cpx + path.diffs[j++] * step;
-            y = cpy + path.diffs[j++] * step;
+            const cpx = x + path.diffs[j++]! * step;
+            const cpy = y + path.diffs[j++]! * step;
+            x = cpx + path.diffs[j++]! * step;
+            y = cpy + path.diffs[j++]! * step;
             path2d.quadraticCurveTo(cpx, cpy, x, y);
+            subpathHasSegment = true;
+            subpathStaysAtStart = subpathStaysAtStart && cpx === subpathStartX && cpy === subpathStartY && x === subpathStartX && y === subpathStartY;
             break;
         }
         case PathCommand.PATH_COMMAND_CUBIC: {
-            const cp1x = x + path.diffs[j++] * step;
-            const cp1y = y + path.diffs[j++] * step;
-            const cp2x = cp1x + path.diffs[j++] * step;
-            const cp2y = cp1y + path.diffs[j++] * step;
-            x = cp2x + path.diffs[j++] * step;
-            y = cp2y + path.diffs[j++] * step;
+            const cp1x = x + path.diffs[j++]! * step;
+            const cp1y = y + path.diffs[j++]! * step;
+            const cp2x = cp1x + path.diffs[j++]! * step;
+            const cp2y = cp1y + path.diffs[j++]! * step;
+            x = cp2x + path.diffs[j++]! * step;
+            y = cp2y + path.diffs[j++]! * step;
             path2d.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y);
+            subpathHasSegment = true;
+            subpathStaysAtStart = subpathStaysAtStart && cp1x === subpathStartX && cp1y === subpathStartY && cp2x === subpathStartX && cp2y === subpathStartY && x === subpathStartX && y === subpathStartY;
             break;
         }
         case PathCommand.PATH_COMMAND_CLOSE: {
-            path2d.closePath();
+            // `M x y Z` counts as a zero-length subpath too; closing one would make Chrome drop it again,
+            // so it stays open and the next subpath starts back at the start point as closePath() would
+            subpathHasSegment = true;
+            if (extendIfZeroLength()) {
+                path2d.moveTo(subpathStartX, subpathStartY);
+            } else {
+                path2d.closePath();
+            }
+            subpathHasSegment = false;
+            subpathStaysAtStart = true;
             break;
         }
         default:
             assert(false, `Unknown path command "${path.commands[i]}"`);
         }
     }
+
+    // An open last subpath has no following moveTo to trigger this check; a closed one was handled at its close
+    extendIfZeroLength();
 
     return path2d;
 }

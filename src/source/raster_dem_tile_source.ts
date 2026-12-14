@@ -1,21 +1,21 @@
-import {getImage, ResourceType} from '../util/ajax';
-import {getExpiryDataFromHeaders, prevPowerOfTwo} from '../util/util';
-import browser from '../util/browser';
-import offscreenCanvasSupported from '../util/offscreen_canvas_supported';
+import {ResourceType} from '../util/ajax';
+import {parseExpiryData} from '../util/util';
 import {OverscaledTileID} from './tile_id';
+import {parseTileJSONRequest} from './load_tilejson';
+import {processTileJSON} from './tile_provider';
 import RasterTileSource from './raster_tile_source';
 // Import DEMData as a module with side effects to ensure
 // it's registered as a serializable class on the main thread
 import '../data/dem_data';
 
 import type {Evented} from '../util/evented';
-import type DEMData from '../data/dem_data';
 import type Dispatcher from '../util/dispatcher';
 import type Tile from './tile';
 import type {Callback} from '../types/callback';
-import type {TextureImage} from '../render/texture';
+import type {Cancelable} from '../types/cancelable';
 import type {RasterDEMSourceSpecification} from '../style-spec/types';
-import type {WorkerSourceDEMTileRequest} from './worker_source';
+import type {TileJSON} from '../types/tilejson';
+import type {WorkerSourceDEMTileRequest, WorkerSourceDEMTileResult} from './worker_source';
 
 class RasterDEMTileSource extends RasterTileSource<'raster-dem'> {
     encoding: 'mapbox' | 'terrarium';
@@ -24,78 +24,114 @@ class RasterDEMTileSource extends RasterTileSource<'raster-dem'> {
         super(id, options, dispatcher, eventedParent);
         this.type = 'raster-dem';
         this.maxzoom = 22;
-        this._options = Object.assign({type: 'raster-dem'}, options);
+        this._options = {type: 'raster-dem', ...(options as Omit<typeof options, 'type'>)};
         this.encoding = options.encoding || "mapbox";
     }
 
-    override loadTile(tile: Tile, callback: Callback<undefined>) {
+    override loadTileJSONWithProvider(tileProvider: {name: string; url: string}, callback: Callback<TileJSON>): Cancelable {
+        this.provider = tileProvider.name;
+        const controller = new AbortController();
+
+        const load = async () => {
+            const {request, options} = await parseTileJSONRequest(this._options, this.map._requestManager, controller.signal);
+            if (controller.signal.aborted) return;
+
+            const results = await this.dispatcher.send('loadTileProvider', {
+                name: tileProvider.name,
+                url: tileProvider.url,
+                source: this.id,
+                scope: this.scope,
+                type: this.type,
+                options,
+                request,
+            }, {signal: controller.signal});
+
+            if (controller.signal.aborted) return;
+
+            const tileJSON = results ? results.find((r) => r != null) : null;
+            const result = processTileJSON(this._options, tileJSON, this.map._requestManager);
+            if (result instanceof Error) {
+                callback(result);
+            } else {
+                callback(null, result);
+            }
+        };
+
+        load().catch((err: Error) => {
+            if (!controller.signal.aborted) callback(err);
+        });
+
+        return {cancel: () => controller.abort()};
+    }
+
+    override async loadTile(tile: Tile, callback: Callback<undefined>): Promise<void> {
+        if (tile.actor && tile.state !== 'expired') return;
+
         const url = this.map._requestManager.normalizeTileURL(tile.tileID.canonical.url(this.tiles, this.scheme), false, this.tileSize);
 
-        tile.request = getImage(this.map._requestManager.transformRequest(url, ResourceType.Tile), imageLoaded.bind(this));
+        // tile.actor stays synchronous so an abort/reload sees the live actor immediately.
+        tile.actor = this.dispatcher.getActor();
+        const controller = new AbortController();
+        tile.request = controller;
 
-        function imageLoaded(
-            this: RasterDEMTileSource,
-            err?: Error | null,
-            img?: TextureImage | null,
-            responseHeaders?: Headers,
-        ) {
+        try {
+            const request = await this.map._requestManager.transformRequest(url, ResourceType.Tile, controller.signal);
+            if (controller.signal.aborted) return callback(null);
+
+            const params: WorkerSourceDEMTileRequest = {
+                uid: tile.uid,
+                tileID: tile.tileID,
+                source: this.id,
+                type: this.type,
+                scope: this.scope,
+                request,
+                encoding: this.encoding,
+            };
+
+            tile.request = tile.actor.sendCancelable('loadTile', params, {}, done.bind(this) as Callback<unknown>);
+        } catch (err) {
+            if (controller.signal.aborted) return callback(null);
+            tile.state = 'errored';
+            callback(err as Error);
+        }
+
+        function done(this: RasterDEMTileSource, err?: Error | null, result?: WorkerSourceDEMTileResult | null) {
             delete tile.request;
-            if (tile.aborted) {
-                tile.state = 'unloaded';
-                callback(null);
-            } else if (err) {
+
+            if (tile.aborted) return callback(null);
+
+            if (err) {
                 tile.state = 'errored';
-                callback(err);
-            } else if (img) {
-                const expiryData = getExpiryDataFromHeaders(responseHeaders);
-                if (this.map._refreshExpiredTiles) tile.setExpiryData(expiryData);
-                const transfer = ImageBitmap && img instanceof ImageBitmap && offscreenCanvasSupported();
-                // DEMData uses 1px padding. Handle cases with image buffer of 1 and 2 pxs, the rest assume default buffer 0
-                // in order to keep the previous implementation working (no validation against tileSize).
-                const buffer = (img.width - prevPowerOfTwo(img.width)) / 2;
-                // padding is used in getImageData. As DEMData has 1px padding, if DEM tile buffer is 2px, discard outermost pixels.
-                const padding = 1 - buffer;
-                const borderReady = padding < 1;
-                if (!borderReady && !tile.neighboringTiles) {
+                return callback(err);
+            }
+
+            if (result) {
+                if (this.map._refreshExpiredTiles) tile.setExpiryData(parseExpiryData(result.headers));
+
+                if (!result.borderReady && !tile.neighboringTiles) {
                     tile.neighboringTiles = this._getNeighboringTiles(tile.tileID);
                 }
 
-                // @ts-expect-error - TS2345 - Argument of type 'TextureImage' is not assignable to parameter of type 'CanvasImageSource'.
-                const rawImageData = transfer ? img : browser.getImageData(img, padding);
-                const params: WorkerSourceDEMTileRequest = {
-                    uid: tile.uid,
-                    tileID: tile.tileID,
-                    source: this.id,
-                    type: this.type,
-                    scope: this.scope,
-                    rawImageData,
-                    encoding: this.encoding,
-                    padding
-                };
-
-                if (!tile.actor || tile.state === 'expired') {
-                    tile.actor = this.dispatcher.getActor();
-
-                    tile.actor.send('loadTile', params, done.bind(this), undefined, true);
-                }
-            }
-        }
-
-        function done(this: RasterDEMTileSource, err?: Error | null, dem?: DEMData | null) {
-            if (err) {
-                tile.state = 'errored';
-                callback(err);
-            }
-
-            if (dem) {
-                tile.dem = dem;
+                tile.dem = result.dem;
                 tile.dem.onDeserialize();
                 tile.needsHillshadePrepare = true;
                 tile.needsDEMTextureUpload = true;
-                tile.state = 'loaded';
-                callback(null);
             }
+
+            tile.state = 'loaded';
+            callback(null);
         }
+    }
+
+    override abortTile(tile: Tile, callback?: Callback<undefined>) {
+        if (tile.request) {
+            tile.request.abort();
+            delete tile.request;
+        }
+        if (tile.actor) {
+            tile.actor.notify('abortTile', {uid: tile.uid, type: this.type, source: this.id, scope: this.scope});
+        }
+        if (callback) callback();
     }
 
     _getNeighboringTiles(tileID: OverscaledTileID): {[key: number]: {backfilled: boolean}} {

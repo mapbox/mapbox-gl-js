@@ -4,7 +4,7 @@
     "test": {
       "width": 1024,
       "height": 256,
-      "allowed": 0.0012,
+      "pixelRatio": 0.5,
       "operations": [
         ["wait"],
         ["setStyle", {
@@ -50,6 +50,12 @@
         ["wait"],
         ["addCustomLayer", "unwrapped-tile-draped"],
         ["wait"]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-applicable: web-only"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0012}
       ]
     }
   },

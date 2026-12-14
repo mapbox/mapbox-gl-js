@@ -1,8 +1,8 @@
 {
+  "description": "Points over horizon should be no-op",
   "version": 8,
   "metadata": {
     "test": {
-      "description": "Points over horizon should be no-op",
       "height": 256,
       "width": 512,
       "operations": [
@@ -19,6 +19,10 @@
           "duration":0
         }],
         ["wait", 100]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3865"],
+      "skip-test": [
+        {"platform-tag-contains": "native-android-gl-powervr", "reason": "flaky: on some CI runs the sky is drawn in flat, saturated colors instead of a smooth gradient (checked oct-2026) - MAPSNAT-3865"}
       ]
     }
   },

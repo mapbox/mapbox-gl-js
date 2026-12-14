@@ -5,6 +5,7 @@ import {mercatorZfromAltitude} from '../../../src/geo/mercator_coordinate.js';
 import {setupHTML} from '../../util/html_generator.js';
 import {applyOperations} from '../lib/operation-handlers.js';
 import {mapboxgl} from '../lib/mapboxgl.js';
+import {matchImageThresholdRule} from '../lib/utils.js';
 import {renderTestNow} from '../lib/constants.js';
 import {transformRequest} from '../lib/transform-request.js';
 
@@ -26,9 +27,8 @@ fakeCanvasContainer.style.top = '10px';
 fakeCanvasContainer.style.left = '10px';
 document.body.appendChild(fakeCanvasContainer);
 
-setupHTML();
+setupHTML(import.meta.env.VITE_EMBED_PASSED_IMAGES === 'true');
 
-export const {canvas: expectedCanvas, ctx: expectedCtx} = createCanvas();
 export const {canvas: diffCanvas, ctx: diffCtx} = createCanvas();
 export const {canvas: actualCanvas, ctx: actualCtx} = createCanvas();
 
@@ -50,15 +50,25 @@ export function parseStyle(currentFixture) {
     return style;
 }
 
-export function parseOptions(currentFixture, style) {
+export function parseOptions(currentFixture, style, platformTag) {
+    const defaultImageThreshold = 0.00015;
+    const testMetadata = (style.metadata && style.metadata.test) || {};
+    const {match: matchedImageThreshold, validationError: imageThresholdError} = matchImageThresholdRule(testMetadata['image-threshold'], platformTag);
+    if (imageThresholdError) {
+        console.warn(`image-threshold validation error: ${imageThresholdError}`);
+    }
+
     const options = {
         width: 512,
         height: 512,
         pixelRatio: 1,
-        allowed: 0.00015,
+        imageThreshold: matchedImageThreshold ? matchedImageThreshold.value : defaultImageThreshold,
+        imageThresholdRule: matchedImageThreshold ? matchedImageThreshold.rule : undefined,
         'diff-calculation-threshold': 0.1285,
-        ...((style.metadata && style.metadata.test) || {})
+        ...testMetadata
     };
+    delete options['image-threshold']; // handled above; don't let it leak into the options object
+    delete options.tickets; // report-only metadata, not a map option
 
     if (import.meta.env.VITE_SPRITE_FORMAT !== 'null' && !options.spriteFormat) {
         options.spriteFormat = import.meta.env.VITE_SPRITE_FORMAT;
@@ -67,9 +77,7 @@ export function parseOptions(currentFixture, style) {
     }
 
     if (options.spriteFormat === 'icon_set') {
-        if (style.sprite && !style.sprite.endsWith('.pbf')) {
-            style.sprite += '.pbf';
-        }
+        addSpriteIconSetExtension(style);
 
         if (options.operations && options.operations.length) {
             options.operations.forEach(op => {
@@ -80,17 +88,22 @@ export function parseOptions(currentFixture, style) {
                 }
             });
         }
-
-        if (currentFixture.style.imports && currentFixture.style.imports.length) {
-            currentFixture.style.imports.forEach(imp => {
-                if (!imp.data) return;
-                if (imp.data.sprite && !imp.data.sprite.endsWith('.pbf')) {
-                    imp.data.sprite += '.pbf';
-                }
-            });
-        }
     }
     return options;
+}
+
+function addSpriteIconSetExtension(style) {
+    if (style.sprite && !style.sprite.endsWith('.pbf')) {
+        style.sprite += '.pbf';
+    }
+
+    if (style.imports && style.imports.length) {
+        style.imports.forEach(imp => {
+            if (!imp.data) return;
+            addSpriteIconSetExtension(imp.data);
+        });
+    }
+
 }
 
 async function setupLayout(options) {
@@ -106,33 +119,6 @@ async function setupLayout(options) {
     }
 }
 
-export async function getExpectedImages(currentTestName, currentFixture) {
-    // there may be multiple expected images, covering different platforms
-    const expectedPaths: string[] = [];
-    for (const prop in currentFixture) {
-        if (prop.indexOf('expected') > -1) {
-            const path = `/${currentTestName}/${prop}.png`
-                .split('/')
-                // regression tests with # in the name need to be sanitized
-                .map(p => encodeURIComponent(p))
-                .join('/');
-
-            expectedPaths.push(path);
-        }
-    }
-
-    // if we have multiple expected images, we'll compare against each one and pick the one with
-    // the least amount of difference; this is useful for covering features that render differently
-    // depending on platform, i.e. heatmaps use half-float textures for improved rendering where supported
-    const expectedImages = await Promise.all(expectedPaths.map((path) => drawImage(expectedCanvas, expectedCtx, path)));
-
-    if (import.meta.env.VITE_UPDATE === "false" && expectedImages.length === 0) {
-        throw new Error(`No expected*.png files found for "${currentTestName}"; did you mean to run tests with UPDATE=true?`);
-    }
-
-    return expectedImages;
-}
-
 export async function renderMap(style, options, currentTestName) {
     errors = [];
 
@@ -144,27 +130,42 @@ export async function renderMap(style, options, currentTestName) {
         interactive: false,
         attributionControl: false,
         preserveDrawingBuffer: true,
-        spriteFormat: options.spriteFormat,
         scaleFactor: options.scaleFactor || 1,
         fadeDuration: options.fadeDuration || 0,
         localIdeographFontFamily: options.localIdeographFontFamily || false,
+        fontstackCompositing: options.fontstackCompositing,
         projection: options.projection,
         precompilePrograms: false,
         crossSourceCollisions: typeof options.crossSourceCollisions === "undefined" ? true : options.crossSourceCollisions,
         performanceMetricsCollection: false,
         tessellationStep: options.tessellationStep,
         contextCreateOptions: {
-            // Anisotropic filtering is disabled
-            extTextureFilterAnisotropicForceOff: true,
+            // Anisotropic filtering is disabled by default
+            extTextureFilterAnisotropicForceOff: !options.anisotropicTextureFiltering,
             // OES_texture_float_linear is enabled by default
             extTextureFloatLinearForceOff: options.textureFloatLinear === undefined ? false : !options.textureFloatLinear,
             // ordinary instancing is enabled by default, manual is disabled
             forceManualRenderingForInstanceIDShaders: options.forceManualRenderingForInstanceIDShaders,
         },
         worldview: options.worldview,
+        maxZoom: options.maxZoom,
+        placementAlgorithm: options.globalPlacement ? 'global' : options.placementAlgorithm || 'default',
         transformRequest,
-        testMode: true
+        testMode: true,
+        emissiveColorPrecision: options.emissiveColorPrecision
     });
+
+    if (options.spriteFormat && mapRef.current) {
+        mapRef.current._spriteFormat = options.spriteFormat;
+    }
+
+    if (mapRef.current) {
+        // Static mode for the global placement algorithm only:
+        // defer placement until every source has finished loading, so the captured frame
+        // cannot be biased by the order tile responses happened to arrive in.
+        const usesGlobalPlacement = options.globalPlacement || options.placementAlgorithm === 'global';
+        mapRef.current._staticMode = Boolean(usesGlobalPlacement && options.staticMode !== false);
+    }
 
     if (options.forceEmissiveFallback && mapRef.current) {
         mapRef.current.painter._forceEmissiveMode = true;
@@ -197,7 +198,9 @@ export async function renderMap(style, options, currentTestName) {
     if (options.showTerrainWireframe) mapRef.current.showTerrainWireframe = true;
     if (options.showLayers2DWireframe) mapRef.current.showLayers2DWireframe = true;
     if (options.showLayers3DWireframe) mapRef.current.showLayers3DWireframe = true;
+    if (options.showElevationIdDebug) mapRef.current.showElevationIdDebug = true;
     if (options.showPadding) mapRef.current.showPadding = true;
+    if (options.showModelBounds) mapRef.current.showModelBounds = true;
     if (options.collisionDebug) mapRef.current.showCollisionBoxes = true;
     if (options.fadeDuration) mapRef.current._isInitialLoad = false;
 
@@ -212,10 +215,8 @@ export async function renderMap(style, options, currentTestName) {
     // 3. Run the operations on the map
     await applyOperations(mapRef.current, options, currentTestName);
 
-    // 4. Wait until the map is idle and ensure that call stack is empty
-    mapRef.current.repaint = true;
-    // eslint-disable-next-line no-promise-executor-return
-    await new Promise(resolve => requestAnimationFrame(mapRef.current!._requestDomTask.bind(mapRef.current, resolve)));
+    // 4. Request one more frame for one last tail frame to align with GL Native behavior
+    await new Promise(requestAnimationFrame);
 
     return mapRef.current;
 }
@@ -258,29 +259,13 @@ export function getActualImageDataURL(actualImageData, map, {w, h}, options) {
     return map.getCanvas().toDataURL();
 }
 
-export function calculateDiff(actualImageData, expectedImages, {w, h}, threshold) {
-    // 2. draw expected.png into a canvas and extract ImageData
-    let minImageSrc;
-    let minDiffImage;
-    let expectedIndex = -1;
-    let minDiff = Infinity;
-
-    for (let i = 0; i < expectedImages.length; i++) {
-        // 3. set up Uint8ClampedArray to write diff into
-        const diffImage = new Uint8ClampedArray(w * h * 4);
-
-        // 4. Use pixelmatch to compare actual and expected images and write diff
-        // all inputs must be Uint8Array or Uint8ClampedArray
-        const currentDiff = pixelmatch(actualImageData, expectedImages[i].data, diffImage, w, h, {threshold}) / (w * h);
-        if (currentDiff < minDiff) {
-            minDiff = currentDiff;
-            minDiffImage = diffImage;
-            expectedIndex = i;
-            minImageSrc = expectedImages[i].src;
-        }
-    }
-
-    return {minDiff, minDiffImage, expectedIndex, minImageSrc};
+export function calculateDiff(actualImageData, expectedImageData, {w, h}, threshold, diffImage?: Uint8ClampedArray) {
+    // all inputs must be Uint8Array or Uint8ClampedArray; the diff is drawn only if diffImage is passed
+    const options = {
+        threshold,
+        checkerboard: false
+    };
+    return pixelmatch(actualImageData, expectedImageData, diffImage, w, h, options) / (w * h);
 }
 
 export async function getActualImage(style, options, currentTestName) {

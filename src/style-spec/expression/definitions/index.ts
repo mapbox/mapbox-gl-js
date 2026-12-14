@@ -8,6 +8,7 @@ import {
     ErrorType,
     CollatorType,
     array,
+    isValidNativeType,
     toString as typeToString,
 } from '../types';
 import {typeOf, Color, validateRGBA, validateHSLA, toString as valueToString} from '../values';
@@ -20,12 +21,9 @@ import Assertion from './assertion';
 import Coercion from './coercion';
 import At from './at';
 import AtInterpolated from './at_interpolated';
-import In from './in';
-import IndexOf from './index_of';
 import Match from './match';
 import Case from './case';
 import Slice from './slice';
-import Split from './split';
 import Step from './step';
 import Interpolate from './interpolate';
 import Coalesce from './coalesce';
@@ -53,7 +51,10 @@ import type EvaluationContext from '../evaluation_context';
 import type {Varargs} from '../compound_expression';
 import type {Expression, ExpressionRegistry} from '../expression';
 
-const expressions: ExpressionRegistry = {
+type LegacyFilterValue = string | number | boolean;
+
+// Prototype-less so that a lookup of an arbitrary operator name needs no own-property guard.
+const expressions: ExpressionRegistry = Object.assign(Object.create(null) as ExpressionRegistry, {
     // special forms
     '==': Equals,
     '!=': NotEquals,
@@ -70,8 +71,6 @@ const expressions: ExpressionRegistry = {
     'collator': CollatorExpression,
     'format': FormatExpression,
     'image': ImageExpression,
-    'in': In,
-    'index-of': IndexOf,
     'interpolate': Interpolate,
     'interpolate-hcl': Interpolate,
     'interpolate-lab': Interpolate,
@@ -92,41 +91,36 @@ const expressions: ExpressionRegistry = {
     'var': Var,
     'within': Within,
     'distance': Distance,
-    'config': Config,
-    'split': Split
-};
+    'config': Config
+});
 
 function rgba(ctx: EvaluationContext, [r, g, b, a]: Expression[]) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    r = r.evaluate(ctx);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    g = g.evaluate(ctx);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    b = b.evaluate(ctx);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const alpha = a ? a.evaluate(ctx) : 1;
-    const error = validateRGBA(r, g, b, alpha);
+    const red: unknown = r!.evaluate(ctx);
+    const green: unknown = g!.evaluate(ctx);
+    const blue: unknown = b!.evaluate(ctx);
+    const alpha: unknown = a ? a.evaluate(ctx) : 1;
+    const error = validateRGBA(red, green, blue, alpha);
     if (error) throw new RuntimeError(error);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-    return new Color(r as unknown as number / 255, g as unknown as number / 255, b as unknown as number / 255, alpha);
+    return new Color(red as number / 255, green as number / 255, blue as number / 255, alpha as number);
 }
 
 function hsla(ctx: EvaluationContext, [h, s, l, a]: Expression[]) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    h = h.evaluate(ctx);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    s = s.evaluate(ctx);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    l = l.evaluate(ctx);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const alpha = a ? a.evaluate(ctx) : 1;
-    const error = validateHSLA(h, s, l, alpha);
+    const hValue: unknown = h!.evaluate(ctx);
+    const sValue: unknown = s!.evaluate(ctx);
+    const lValue: unknown = l!.evaluate(ctx);
+    const alpha: unknown = a ? a.evaluate(ctx) : 1;
+    const error = validateHSLA(hValue, sValue, lValue, alpha);
     if (error) throw new RuntimeError(error);
-    // eslint-disable-next-line @typescript-eslint/no-base-to-string
-    const colorFunction = `hsla(${h}, ${s}%, ${l}%, ${alpha})`;
-    const color = Color.parse(colorFunction);
-    if (!color) throw new RuntimeError(`Failed to parse HSLA color: ${colorFunction}`);
-    return color;
+    const hue = (hValue as number) % 360 / 360, sat = (sValue as number) / 100, lum = (lValue as number) / 100;
+    const m2 = lum <= 0.5 ? lum * (sat + 1) : lum + sat - lum * sat;
+    const m1 = lum * 2 - m2;
+    return new Color(hueToByte(m1, m2, hue + 1 / 3), hueToByte(m1, m2, hue), hueToByte(m1, m2, hue - 1 / 3), alpha as number);
+}
+
+// csscolorparser's css_hue_to_rgb, rounded to a byte
+function hueToByte(m1: number, m2: number, t: number): number {
+    t = t < 0 ? t + 1 : t > 1 ? t - 1 : t;
+    return Math.round(255 * (t * 6 < 1 ? m1 + (m2 - m1) * t * 6 : t * 2 < 1 ? m2 : t * 3 < 2 ? m1 + (m2 - m1) * (2 / 3 - t) * 6 : m1)) / 255;
 }
 
 function has<T extends object>(key: keyof T, obj: T): boolean {
@@ -138,12 +132,12 @@ function get<T extends object>(key: keyof T, obj: T): T[keyof T] | null {
     return typeof v === 'undefined' ? null : v;
 }
 
-function binarySearch(v: unknown, a: Record<number, unknown>, i: number, j: number): boolean {
+function binarySearch(v: LegacyFilterValue, a: Record<number, LegacyFilterValue>, i: number, j: number): boolean {
     while (i <= j) {
         const m = (i + j) >> 1;
         if (a[m] === v)
             return true;
-        if (a[m] > v)
+        if (a[m]! > v)
             j = m - 1;
         else
             i = m + 1;
@@ -153,6 +147,17 @@ function binarySearch(v: unknown, a: Record<number, unknown>, i: number, j: numb
 
 function varargs(type: Type): Varargs {
     return {type};
+}
+
+// Shared runtime type validation for `in` and `index-of`, whose needle and
+// haystack arguments are parsed as ValueType and checked at evaluation time.
+function assertNeedleHaystack(needle: Value, haystack: Value) {
+    if (!isValidNativeType(needle, ['boolean', 'string', 'number', 'null'])) {
+        throw new RuntimeError(`Expected first argument to be of type boolean, string, number or null, but found ${typeToString(typeOf(needle))} instead.`);
+    }
+    if (!isValidNativeType(haystack, ['string', 'array'])) {
+        throw new RuntimeError(`Expected second argument to be of type array or string, but found ${typeToString(typeOf(haystack))} instead.`);
+    }
 }
 
 function hashString(str: string) {
@@ -173,20 +178,20 @@ CompoundExpression.register(expressions, {
         ErrorType,
         [StringType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [v]) => { throw new RuntimeError(v.evaluate(ctx)); }
+        (ctx, [v]) => { throw new RuntimeError(v!.evaluate(ctx)); }
     ],
     'typeof': [
         StringType,
         [ValueType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [v]) => typeToString(typeOf(v.evaluate(ctx)))
+        (ctx, [v]) => typeToString(typeOf(v!.evaluate(ctx)))
     ],
     'to-rgba': [
         array(NumberType, 4),
         [ColorType],
         (ctx, [v]) => {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            return v.evaluate(ctx).toNonPremultipliedRenderColor(null).toArray();
+            return v!.evaluate(ctx).toNonPremultipliedRenderColor(null).toArray();
         }
     ],
     'to-hsla': [
@@ -194,7 +199,7 @@ CompoundExpression.register(expressions, {
         [ColorType],
         (ctx, [v]) => {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            return v.evaluate(ctx).toNonPremultipliedRenderColor(null).toHslaArray();
+            return v!.evaluate(ctx).toNonPremultipliedRenderColor(null).toHslaArray();
         }
     ],
     'rgb': [
@@ -223,11 +228,11 @@ CompoundExpression.register(expressions, {
             [
                 [StringType],
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                (ctx, [key]) => has(key.evaluate(ctx), ctx.properties())
+                (ctx, [key]) => has(key!.evaluate(ctx), ctx.properties())
             ], [
                 [StringType, ObjectType],
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                (ctx, [key, obj]) => has(key.evaluate(ctx), obj.evaluate(ctx))
+                (ctx, [key, obj]) => has(key!.evaluate(ctx), obj!.evaluate(ctx))
             ]
         ]
     },
@@ -237,11 +242,11 @@ CompoundExpression.register(expressions, {
             [
                 [StringType],
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                (ctx, [key]) => get(key.evaluate(ctx), ctx.properties())
+                (ctx, [key]) => get(key!.evaluate(ctx), ctx.properties())
             ], [
                 [StringType, ObjectType],
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument
-                (ctx, [key, obj]) => get(key.evaluate(ctx), obj.evaluate(ctx))
+                (ctx, [key, obj]) => get(key!.evaluate(ctx), obj!.evaluate(ctx))
             ]
         ]
     },
@@ -249,7 +254,7 @@ CompoundExpression.register(expressions, {
         ValueType,
         [StringType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [key]) => get(key.evaluate(ctx), ctx.featureState || {}) as Value
+        (ctx, [key]) => get(key!.evaluate(ctx), ctx.featureState || {}) as Value
     ],
     'properties': [
         ObjectType,
@@ -264,15 +269,16 @@ CompoundExpression.register(expressions, {
     'worldview': [
         StringType,
         [],
-        (ctx) => ctx.globals.worldview || ""
+        (ctx) => ctx.globals!.worldview || ""
     ],
     'is-active-floor': [
         BooleanType,
         varargs(StringType),
         (ctx, args) => {
-            const hasActiveFloors = ctx.globals.activeFloors && ctx.globals.activeFloors.size > 0;
+            const hasActiveFloors = ctx.globals && ctx.globals.activeFloors && ctx.globals.activeFloors.size > 0;
             if (!hasActiveFloors) { return false; }
-            const floorIds: Set<string> = ctx.globals.activeFloors;
+            if (args.length === 0) { return true; }
+            const floorIds: Set<string> = ctx.globals!.activeFloors!;
             return args.some(arg => {
                 const value = arg.evaluate(ctx) as string;
                 return floorIds.has(value);
@@ -287,12 +293,12 @@ CompoundExpression.register(expressions, {
     'zoom': [
         NumberType,
         [],
-        (ctx) => ctx.globals.zoom
+        (ctx) => ctx.globals!.zoom
     ],
     'pitch': [
         NumberType,
         [],
-        (ctx) => ctx.globals.pitch || 0
+        (ctx) => ctx.globals!.pitch || 0
     ],
     'distance-from-center': [
         NumberType,
@@ -303,37 +309,37 @@ CompoundExpression.register(expressions, {
         NumberType,
         [StringType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [s]) => ctx.measureLight(s.evaluate(ctx))
+        (ctx, [s]) => ctx.measureLight(s!.evaluate(ctx))
     ],
     'heatmap-density': [
         NumberType,
         [],
-        (ctx) => ctx.globals.heatmapDensity || 0
+        (ctx) => ctx.globals!.heatmapDensity || 0
     ],
     'line-progress': [
         NumberType,
         [],
-        (ctx) => ctx.globals.lineProgress || 0
+        (ctx) => ctx.globals!.lineProgress || 0
     ],
     'raster-value': [
         NumberType,
         [],
-        (ctx) => ctx.globals.rasterValue || 0
+        (ctx) => ctx.globals!.rasterValue || 0
     ],
     'raster-particle-speed': [
         NumberType,
         [],
-        (ctx) => ctx.globals.rasterParticleSpeed || 0
+        (ctx) => ctx.globals!.rasterParticleSpeed || 0
     ],
     'sky-radial-progress': [
         NumberType,
         [],
-        (ctx) => ctx.globals.skyRadialProgress || 0
+        (ctx) => ctx.globals!.skyRadialProgress || 0
     ],
     'accumulated': [
         ValueType,
         [],
-        (ctx) => (ctx.globals.accumulated === undefined ? null : ctx.globals.accumulated)
+        (ctx) => (ctx.globals!.accumulated === undefined ? null : ctx.globals!.accumulated)
     ],
     '+': [
         NumberType,
@@ -362,22 +368,22 @@ CompoundExpression.register(expressions, {
         overloads: [
             [
                 [NumberType, NumberType],
-                (ctx, [a, b]) => a.evaluate(ctx) - b.evaluate(ctx)
+                (ctx, [a, b]) => a!.evaluate(ctx) - b!.evaluate(ctx)
             ], [
                 [NumberType],
-                (ctx, [a]) => -a.evaluate(ctx)
+                (ctx, [a]) => -a!.evaluate(ctx)
             ]
         ]
     },
     '/': [
         NumberType,
         [NumberType, NumberType],
-        (ctx, [a, b]) => a.evaluate(ctx) / b.evaluate(ctx)
+        (ctx, [a, b]) => a!.evaluate(ctx) / b!.evaluate(ctx)
     ],
     '%': [
         NumberType,
         [NumberType, NumberType],
-        (ctx, [a, b]) => a.evaluate(ctx) % b.evaluate(ctx)
+        (ctx, [a, b]) => a!.evaluate(ctx) % b!.evaluate(ctx)
     ],
     'ln2': [
         NumberType,
@@ -398,67 +404,67 @@ CompoundExpression.register(expressions, {
         NumberType,
         [NumberType, NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [b, e]) => Math.pow(b.evaluate(ctx), e.evaluate(ctx))
+        (ctx, [b, e]) => Math.pow(b!.evaluate(ctx), e!.evaluate(ctx))
     ],
     'sqrt': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [x]) => Math.sqrt(x.evaluate(ctx))
+        (ctx, [x]) => Math.sqrt(x!.evaluate(ctx))
     ],
     'log10': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.log(n.evaluate(ctx)) / Math.LN10
+        (ctx, [n]) => Math.log(n!.evaluate(ctx)) / Math.LN10
     ],
     'ln': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.log(n.evaluate(ctx))
+        (ctx, [n]) => Math.log(n!.evaluate(ctx))
     ],
     'log2': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.log2(n.evaluate(ctx))
+        (ctx, [n]) => Math.log2(n!.evaluate(ctx))
     ],
     'sin': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.sin(n.evaluate(ctx))
+        (ctx, [n]) => Math.sin(n!.evaluate(ctx))
     ],
     'cos': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.cos(n.evaluate(ctx))
+        (ctx, [n]) => Math.cos(n!.evaluate(ctx))
     ],
     'tan': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.tan(n.evaluate(ctx))
+        (ctx, [n]) => Math.tan(n!.evaluate(ctx))
     ],
     'asin': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.asin(n.evaluate(ctx))
+        (ctx, [n]) => Math.asin(n!.evaluate(ctx))
     ],
     'acos': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.acos(n.evaluate(ctx))
+        (ctx, [n]) => Math.acos(n!.evaluate(ctx))
     ],
     'atan': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.atan(n.evaluate(ctx))
+        (ctx, [n]) => Math.atan(n!.evaluate(ctx))
     ],
     'min': [
         NumberType,
@@ -476,14 +482,14 @@ CompoundExpression.register(expressions, {
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.abs(n.evaluate(ctx))
+        (ctx, [n]) => Math.abs(n!.evaluate(ctx))
     ],
     'round': [
         NumberType,
         [NumberType],
         (ctx, [n]) => {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const v = n.evaluate(ctx);
+            const v = n!.evaluate(ctx);
             // Javascript's Math.round() rounds towards +Infinity for halfway
             // values, even when they're negative. It's more common to round
             // away from 0 (e.g., this is what python and C++ do)
@@ -495,39 +501,39 @@ CompoundExpression.register(expressions, {
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.floor(n.evaluate(ctx))
+        (ctx, [n]) => Math.floor(n!.evaluate(ctx))
     ],
     'ceil': [
         NumberType,
         [NumberType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        (ctx, [n]) => Math.ceil(n.evaluate(ctx))
+        (ctx, [n]) => Math.ceil(n!.evaluate(ctx))
     ],
     'filter-==': [
         BooleanType,
         [StringType, ValueType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        (ctx, [k, v]) => ctx.properties()[(k).value] === (v).value
+        (ctx, [k, v]) => ctx.properties()[(k!).value] === (v!).value
     ],
     'filter-id-==': [
         BooleanType,
         [ValueType],
-        (ctx, [v]) => ctx.id() === (v).value
+        (ctx, [v]) => ctx.id() === (v!).value
     ],
     'filter-type-==': [
         BooleanType,
         [StringType],
-        (ctx, [v]) => ctx.geometryType() === (v).value
+        (ctx, [v]) => ctx.geometryType() === (v!).value
     ],
     'filter-<': [
         BooleanType,
         [StringType, ValueType],
         (ctx, [k, v]) => {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            const a = ctx.properties()[(k).value];
+            const a = ctx.properties()[(k!).value];
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const b = (v).value;
-            return typeof a === typeof b && a < b;
+            const b = (v!).value;
+            return typeof a === typeof b && (a as LegacyFilterValue) < b;
         }
     ],
     'filter-id-<': [
@@ -536,8 +542,8 @@ CompoundExpression.register(expressions, {
         (ctx, [v]) => {
             const a = ctx.id();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const b = (v).value;
-            return typeof a === typeof b && a < b;
+            const b = (v!).value;
+            return typeof a === typeof b && a! < b;
         }
     ],
     'filter->': [
@@ -545,10 +551,10 @@ CompoundExpression.register(expressions, {
         [StringType, ValueType],
         (ctx, [k, v]) => {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            const a = ctx.properties()[(k).value];
+            const a = ctx.properties()[(k!).value];
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const b = (v).value;
-            return typeof a === typeof b && a > b;
+            const b = (v!).value;
+            return typeof a === typeof b && (a as LegacyFilterValue) > b;
         }
     ],
     'filter-id->': [
@@ -557,8 +563,8 @@ CompoundExpression.register(expressions, {
         (ctx, [v]) => {
             const a = ctx.id();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const b = (v).value;
-            return typeof a === typeof b && a > b;
+            const b = (v!).value;
+            return typeof a === typeof b && a! > b;
         }
     ],
     'filter-<=': [
@@ -566,10 +572,10 @@ CompoundExpression.register(expressions, {
         [StringType, ValueType],
         (ctx, [k, v]) => {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            const a = ctx.properties()[(k).value];
+            const a = ctx.properties()[(k!).value];
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const b = (v).value;
-            return typeof a === typeof b && a <= b;
+            const b = (v!).value;
+            return typeof a === typeof b && (a as LegacyFilterValue) <= b;
         }
     ],
     'filter-id-<=': [
@@ -578,8 +584,8 @@ CompoundExpression.register(expressions, {
         (ctx, [v]) => {
             const a = ctx.id();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const b = (v).value;
-            return typeof a === typeof b && a <= b;
+            const b = (v!).value;
+            return typeof a === typeof b && a! <= b;
         }
     ],
     'filter->=': [
@@ -587,10 +593,10 @@ CompoundExpression.register(expressions, {
         [StringType, ValueType],
         (ctx, [k, v]) => {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            const a = ctx.properties()[(k).value];
+            const a = ctx.properties()[(k!).value];
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const b = (v).value;
-            return typeof a === typeof b && a >= b;
+            const b = (v!).value;
+            return typeof a === typeof b && (a as LegacyFilterValue) >= b;
         }
     ],
     'filter-id->=': [
@@ -599,14 +605,14 @@ CompoundExpression.register(expressions, {
         (ctx, [v]) => {
             const a = ctx.id();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const b = (v).value;
-            return typeof a === typeof b && a >= b;
+            const b = (v!).value;
+            return typeof a === typeof b && a! >= b;
         }
     ],
     'filter-has': [
         BooleanType,
         [ValueType],
-        (ctx, [k]) => (k).value in ctx.properties()
+        (ctx, [k]) => (k!).value in ctx.properties()
     ],
     'filter-has-id': [
         BooleanType,
@@ -616,28 +622,28 @@ CompoundExpression.register(expressions, {
     'filter-type-in': [
         BooleanType,
         [array(StringType)],
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        (ctx, [v]) => (v).value.indexOf(ctx.geometryType()) >= 0
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return
+        (ctx, [v]) => (v!).value.includes(ctx.geometryType())
     ],
     'filter-id-in': [
         BooleanType,
         [array(ValueType)],
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        (ctx, [v]) => (v).value.indexOf(ctx.id()) >= 0
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return
+        (ctx, [v]) => (v!).value.includes(ctx.id())
     ],
     'filter-in-small': [
         BooleanType,
         [StringType, array(ValueType)],
         // assumes v is an array literal
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        (ctx, [k, v]) => (v).value.indexOf(ctx.properties()[(k).value]) >= 0
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return
+        (ctx, [k, v]) => (v!).value.includes(ctx.properties()[(k!).value])
     ],
     'filter-in-large': [
         BooleanType,
         [StringType, array(ValueType)],
         // assumes v is a array literal with values sorted in ascending order and of a single type
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument
-        (ctx, [k, v]) => binarySearch(ctx.properties()[(k).value], (v).value, 0, (v).value.length - 1)
+        (ctx, [k, v]) => binarySearch(ctx.properties()[(k!).value] as LegacyFilterValue, (v!).value, 0, (v!).value.length - 1)
     ],
     'all': {
         type: BooleanType,
@@ -645,7 +651,7 @@ CompoundExpression.register(expressions, {
             [
                 [BooleanType, BooleanType],
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-                (ctx, [a, b]) => a.evaluate(ctx) && b.evaluate(ctx)
+                (ctx, [a, b]) => a!.evaluate(ctx) && b!.evaluate(ctx)
             ],
             [
                 varargs(BooleanType),
@@ -665,7 +671,7 @@ CompoundExpression.register(expressions, {
             [
                 [BooleanType, BooleanType],
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-                (ctx, [a, b]) => a.evaluate(ctx) || b.evaluate(ctx)
+                (ctx, [a, b]) => a!.evaluate(ctx) || b!.evaluate(ctx)
             ],
             [
                 varargs(BooleanType),
@@ -682,7 +688,7 @@ CompoundExpression.register(expressions, {
     '!': [
         BooleanType,
         [BooleanType],
-        (ctx, [b]) => !b.evaluate(ctx)
+        (ctx, [b]) => !b!.evaluate(ctx)
     ],
     'is-supported-script': [
         BooleanType,
@@ -692,7 +698,7 @@ CompoundExpression.register(expressions, {
             const isSupportedScript = ctx.globals && ctx.globals.isSupportedScript;
             if (isSupportedScript) {
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                return isSupportedScript(s.evaluate(ctx));
+                return isSupportedScript(s!.evaluate(ctx));
             }
             return true;
         }
@@ -701,13 +707,13 @@ CompoundExpression.register(expressions, {
         StringType,
         [StringType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        (ctx, [s]) => s.evaluate(ctx).toUpperCase()
+        (ctx, [s]) => s!.evaluate(ctx).toUpperCase()
     ],
     'downcase': [
         StringType,
         [StringType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        (ctx, [s]) => s.evaluate(ctx).toLowerCase()
+        (ctx, [s]) => s!.evaluate(ctx).toLowerCase()
     ],
     'concat': [
         StringType,
@@ -715,11 +721,54 @@ CompoundExpression.register(expressions, {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         (ctx, args) => args.map(arg => valueToString(arg.evaluate(ctx))).join('')
     ],
+    'split': [
+        array(StringType),
+        [StringType, StringType],
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return
+        (ctx, [str, delimiter]) => str!.evaluate(ctx).split(delimiter!.evaluate(ctx))
+    ],
+    'in': [
+        BooleanType,
+        [ValueType, ValueType],
+        (ctx, [needleExpr, haystackExpr]) => {
+            const needle = needleExpr!.evaluate(ctx) as Value;
+            const haystack = haystackExpr!.evaluate(ctx) as Value;
+            if (haystack == null) return false;
+            assertNeedleHaystack(needle, haystack);
+            // Type assertions safe due to assertNeedleHaystack checks above
+            return (haystack as string | unknown[]).includes(needle as string);
+        }
+    ],
+    'index-of': {
+        type: NumberType,
+        overloads: [
+            [
+                [ValueType, ValueType],
+                (ctx, [needleExpr, haystackExpr]) => {
+                    const needle = needleExpr!.evaluate(ctx) as Value;
+                    const haystack = haystackExpr!.evaluate(ctx) as Value;
+                    assertNeedleHaystack(needle, haystack);
+                    // Type assertions safe due to assertNeedleHaystack checks above
+                    return (haystack as string | unknown[]).indexOf(needle as string);
+                }
+            ], [
+                [ValueType, ValueType, NumberType],
+                (ctx, [needleExpr, haystackExpr, fromIndexExpr]) => {
+                    const needle = needleExpr!.evaluate(ctx) as Value;
+                    const haystack = haystackExpr!.evaluate(ctx) as Value;
+                    const fromIndex = fromIndexExpr!.evaluate(ctx) as number;
+                    assertNeedleHaystack(needle, haystack);
+                    // Type assertions safe due to assertNeedleHaystack checks above
+                    return (haystack as string | unknown[]).indexOf(needle as string, fromIndex);
+                }
+            ]
+        ]
+    },
     'resolved-locale': [
         StringType,
         [CollatorType],
         // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        (ctx, [collator]) => collator.evaluate(ctx).resolvedLocale()
+        (ctx, [collator]) => collator!.evaluate(ctx).resolvedLocale()
     ],
     'random': [
         NumberType,
@@ -735,7 +784,7 @@ CompoundExpression.register(expressions, {
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-return
                 return min;
             }
-            let seedVal;
+            let seedVal: number;
             if (typeof seed === 'string') {
                 seedVal = hashString(seed);
             } else if (typeof seed === 'number') {
@@ -743,7 +792,6 @@ CompoundExpression.register(expressions, {
             } else {
                 throw new RuntimeError(`Invalid seed input: ${seed}`);
             }
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             const random = mulberry32(seedVal)();
             // eslint-disable-next-line @typescript-eslint/no-unsafe-return
             return min + random * (max - min);

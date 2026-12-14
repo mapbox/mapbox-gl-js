@@ -4,7 +4,7 @@
     "test": {
       "height": 300,
       "width": 512,
-      "allowed": 0.0021
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1494"]
     }
   },
   "center": [-113.21321082448964, 36.04692734782307],

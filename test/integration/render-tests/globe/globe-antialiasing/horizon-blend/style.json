@@ -6,8 +6,12 @@
         "operations": [
           ["setProjection", "globe"],
           ["wait"]
+        ],
+        "image-threshold": [
+          {"platform-tag-contains": "native", "threshold": 0.00035},
+          {"platform-tag-contains": "native-linux-gl", "threshold": 0.00045}
         ]
-        }
+      }
     },
     "zoom": 1.5,
     "sources": {

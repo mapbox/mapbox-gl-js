@@ -4,7 +4,6 @@
     "test": {
       "height": 512,
       "width": 512,
-      "allowed": 0.0009,
       "operations": [
         ["wait"],
         [
@@ -15,6 +14,9 @@
           "Expect reduced vertex count due to precise frustum culling. ~1/4 * 112399"
         ],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0009}
       ]
     }
   },

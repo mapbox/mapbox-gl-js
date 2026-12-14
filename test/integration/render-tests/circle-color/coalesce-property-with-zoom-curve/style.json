@@ -1,0 +1,46 @@
+{
+  "description": "A zoom curve inside coalesce after a feature property is parsed, though the inferred to-color wraps the whole coalesce. The left circle takes its color from the property, the right one from the curve.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 32
+    }
+  },
+  "center": [0, 0],
+  "zoom": 1,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {"color": "green"},
+            "geometry": {"type": "Point", "coordinates": [-5, 0]}
+          },
+          {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [5, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "circle",
+      "type": "circle",
+      "source": "geojson",
+      "paint": {
+        "circle-radius": 8,
+        "circle-color": [
+          "coalesce",
+          ["get", "color"],
+          ["interpolate", ["linear"], ["zoom"], 0, "red", 2, "blue"]
+        ]
+      }
+    }
+  ]
+}

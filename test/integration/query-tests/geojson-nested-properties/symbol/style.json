@@ -1,0 +1,42 @@
+{
+  "description": "queryRenderedFeatures on a symbol layer returns GeoJSON array and object properties as they were in the data, and keeps a string that looks like JSON a string.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64,
+      "queryGeometry": [32, 32]
+    }
+  },
+  "center": [0, 0],
+  "zoom": 0,
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {
+          "list": [1, "a"],
+          "object": {"a": 1},
+          "json": "[1,\"a\"]"
+        },
+        "geometry": {
+          "type": "Point",
+          "coordinates": [0, 0]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "symbol",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "text-field": "x",
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"]
+      }
+    }
+  ]
+}

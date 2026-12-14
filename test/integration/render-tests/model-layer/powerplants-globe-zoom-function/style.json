@@ -2,13 +2,17 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.00094,
+      
       "width": 700,
+      "pixelRatio": 0.5,
       "operations": [
         ["setProjection", "globe"],
         ["wait"],
         ["setZoom", 4],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00094}
       ]
     }
   },

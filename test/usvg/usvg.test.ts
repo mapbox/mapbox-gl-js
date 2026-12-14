@@ -1,25 +1,34 @@
-import Pbf from 'pbf';
-import {server, page} from '@vitest/browser/context';
+import {PbfReader} from 'pbf';
+import {server, page} from 'vitest/browser';
 import pixelmatch from 'pixelmatch';
 import {describe, test, expect, afterEach, afterAll, onTestFailed, onTestFinished} from 'vitest';
-import {readIconSet} from '../../src/data/usvg/usvg_pb_decoder';
+import {readIconSetLazy, decodePendingUsvgTree} from '../../src/data/usvg/usvg_pb_decoder';
 import {renderIcon} from '../../src/data/usvg/usvg_pb_renderer';
 import {allowed, ignores, scales, formatName} from './utils';
-import {readArrayBuffer} from '../util/read_array_buffer';
 // @ts-expect-error - virtual modules are not typed
-import {fixtures} from 'virtual:usvg-fixtures';
+import {fixtures, iconsets} from 'virtual:usvg-fixtures';
 
-async function getIconSet(iconsetPath) {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-    const pbf = new Pbf(await readArrayBuffer(iconsetPath));
-    const iconSet = readIconSet(pbf);
+function base64ToUint8Array(base64: string) {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+}
+
+function getIconSet(suite: string) {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
+    const pbf = new PbfReader(base64ToUint8Array(iconsets[suite]));
+    const iconSet = readIconSetLazy(pbf);
+    for (const icon of iconSet.icons) decodePendingUsvgTree(icon);
     return iconSet;
 }
 
-describe('uSVG', async () => {
-    const diffs = {};
+describe('uSVG', () => {
+    const diffs: Record<string, number> = {};
     const passed = [];
-    const failed = [];
+    const failed: string[] = [];
 
     const defaultAllowedDiff = 0.001;
 
@@ -53,11 +62,8 @@ describe('uSVG', async () => {
         let html = `<h1>uSVG test-suite <span style="color: red;">${failed.length} failed</span> | <span style="color: green;">${passed.length} passed</span><span style="color: orange;"> | ${ignores.length} ignored</span></h1>`;
 
         for (const name of failed) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             const [f1, f2, ...fileName] = name.replace(/_scale_.*$/, '').split('_');
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             const orig = `https://github.com/RazrFalcon/resvg-test-suite/blob/master/tests/${f1}/${f2}/${fileName.join('-')}.svg`;
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             html += `<div><h2><a href="${orig}">${name}</a>: ${diffs[name]}</h2><img src="./${name}.png"></div>`;
         }
         html += `<div><h2>Failed (${failed.length})</h2><pre>${JSON.stringify(failed, null, 2)}</pre></div>`;
@@ -65,8 +71,8 @@ describe('uSVG', async () => {
         await server.commands.writeFile('test/usvg/vitest/index.html', html);
     });
 
-    const testIconSet = async (iconsetPath: string) => {
-        const iconset = await getIconSet(iconsetPath);
+    const testIconSet = (suite: string) => {
+        const iconset = getIconSet(suite);
 
         for (const icon of iconset.icons.sort((a, b) => a.name.localeCompare(b.name))) {
             for (const scale of scales) {
@@ -87,52 +93,47 @@ describe('uSVG', async () => {
                     });
 
                     const actualImageData = renderIcon(icon, {sx: scale, sy: scale, params: {}});
+                    const {width, height, data} = actualImageData;
 
-                    // align canvas sizes with the image size
-                    diffCanvas.width = actualCanvas.width = expectedCanvas.width = actualImageData.width;
-                    diffCanvas.height = actualCanvas.height = expectedCanvas.height = actualImageData.height;
-                    page.viewport(actualImageData.width * 3, actualImageData.height);
-
-                    actualContext.putImageData(actualImageData, 0, 0);
-
-                    // Render expected icon
+                    // Decode the expected PNG fixture to pixels
+                    expectedCanvas.width = width;
+                    expectedCanvas.height = height;
                     const expectedImage = new Image();
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     expectedImage.src = `data:image/png;base64,${fixtures[name]}`;
                     await new Promise((resolve) => {
                         expectedImage.onload = resolve;
                     });
-
-                    expectedContext.drawImage(expectedImage, 0, 0, expectedCanvas.width, expectedCanvas.height);
-                    const expectedImageData = expectedContext.getImageData(0, 0, expectedCanvas.width, expectedCanvas.height);
+                    expectedContext.drawImage(expectedImage, 0, 0, width, height);
+                    const expectedImageData = expectedContext.getImageData(0, 0, width, height);
 
                     // Compare images
-                    diffCanvas.width = actualImageData.width;
-                    diffCanvas.height = actualImageData.height;
-                    const diffImageData = diffContext.createImageData(diffCanvas.width, diffCanvas.height);
-
-                    const threshold = 0.2;
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-                    const diff = pixelmatch(
-                        actualImageData.data,
-                        expectedImageData.data,
-                        diffImageData.data,
-                        actualImageData.width,
-                        actualImageData.height,
-                        {threshold}
-                    ) / (actualImageData.width * actualImageData.height);
-
+                    const diffImageData = diffContext.createImageData(width, height);
+                    const options = {
+                        threshold: 0.2,
+                        checkerboard: false
+                    };
+                    const diff = pixelmatch(data, expectedImageData.data, diffImageData.data, width, height, options) / (width * height);
                     diffs[name] = diff;
-                    diffContext.putImageData(diffImageData, 0, 0);
-                    await page.screenshot({element: document.body, path: `./vitest/${name}.png`});
 
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-                    expect(diff).toBeLessThanOrEqual(allowed[icon.name]?.[scale] ?? defaultAllowedDiff);
+                    const allowedDiff = allowed[icon.name]?.[scale] ?? defaultAllowedDiff;
+
+                    // Only capture a screenshot for failures — it's expensive, and the report only shows failures
+                    if (diff > allowedDiff) {
+                        diffCanvas.width = actualCanvas.width = width;
+                        diffCanvas.height = actualCanvas.height = height;
+                        page.viewport(width * 3, height);
+                        actualContext.putImageData(actualImageData, 0, 0);
+                        diffContext.putImageData(diffImageData, 0, 0);
+                        await page.screenshot({element: document.body, path: `./vitest/${name}.png`});
+                    }
+
+                    expect(diff).toBeLessThanOrEqual(allowedDiff);
                 });
             }
         }
     };
 
-    await testIconSet('test/usvg/test-suite/test-suite.iconset');
-    await testIconSet('test/usvg/mapbox_usvg_pb_test_suite/test-suite.iconset');
+    testIconSet('test-suite');
+    testIconSet('mapbox_usvg_pb_test_suite');
 });

@@ -10,9 +10,10 @@ import symbol from './style_layer/symbol_style_layer';
 import background from './style_layer/background_style_layer';
 import raster from './style_layer/raster_style_layer';
 import rasterParticle from './style_layer/raster_particle_style_layer';
-import CustomStyleLayer from './style_layer/custom_style_layer';
+import {CustomStyleLayer} from './style_layer/custom_style_layer';
 import sky from './style_layer/sky_style_layer';
 import slot from './style_layer/slot_style_layer';
+import placementGroup from './style_layer/placement_group_style_layer';
 import model from '../../3d-style/style/style_layer/model_style_layer';
 
 import type {LUT} from '../util/lut';
@@ -35,6 +36,7 @@ const subclasses: Record<Exclude<TypedStyleLayer['type'], 'custom'>, TypedStyleL
     'raster-particle': rasterParticle,
     sky,
     slot,
+    'placement-group': placementGroup,
     model,
     clip,
 };
@@ -48,6 +50,6 @@ export default function createStyleLayer(
     if (layer.type === 'custom') {
         return new CustomStyleLayer(layer, scope);
     } else {
-        return new subclasses[layer.type](layer, scope, lut, options);
+        return new subclasses[layer.type](layer, scope, lut!, options);
     }
 }

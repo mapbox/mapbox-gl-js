@@ -4,6 +4,8 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<meta name="description" content="`circle-*` paint properties with hover recolouring through `feature-state`, a blur slider and terrain and globe toggles.">
+	<meta name="mapbox:role" content="feature">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <style>
         body { margin: 0; padding: 0; }
@@ -25,14 +27,13 @@
     <label><input type="range" min="-100" max="100" value="0" class="slider" id="blur-slider"> blur: </label><label id="glow">0.0</label><br />
 </div>
 
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
+import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
 import {getAccessToken} from './access_token_generated.js';
-
-mapboxgl.accessToken = getAccessToken();
 
 const r = 255 * 0.65;
 var map = window.map = new mapboxgl.Map({
+    accessToken: getAccessToken(),
     container: 'map',
     devtools: true,
     zoom: 3,
@@ -46,7 +47,6 @@ map.addControl(new mapboxgl.NavigationControl());
 map.addControl(new mapboxgl.GeolocateControl());
 
 map.on('load', function() {
-
     map.addSource('circles', {
         "type": "geojson",
         "data": "/test/integration/data/places.geojson"

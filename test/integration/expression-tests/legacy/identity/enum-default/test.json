@@ -27,5 +27,13 @@
       ["string", ["get", "p"]],
       "a"
     ]
+  },
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4343"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "bug: identity functions on enum properties do not replace invalid values with the default - MAPSNAT-4343"}
+      ]
+    }
   }
 }

@@ -4,7 +4,9 @@
     "test": {
       "height": 300,
       "width": 512,
-      "allowed": 0.00224
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00224}
+      ]
     }
   },
   "center": [-113.29761994671397, 35.96163294933261],
@@ -349,7 +351,8 @@
           500
         ],
         "line-cross-slope": 0,
-        "line-elevation-reference": "sea"
+        "line-elevation-reference": "sea",
+        "line-elevation-ground-scale": 0
       },
       "paint": {
         "line-width": 8,
@@ -369,7 +372,8 @@
           300
         ],
         "line-cross-slope": 1,
-        "line-elevation-reference": "sea"
+        "line-elevation-reference": "sea",
+        "line-elevation-ground-scale": 0
       },
       "paint": {
         "line-width": 8,
@@ -389,7 +393,8 @@
           0
         ],
         "line-cross-slope": 1,
-        "line-elevation-reference": "sea"
+        "line-elevation-reference": "sea",
+        "line-elevation-ground-scale": 0
       },
       "paint": {
         "line-width": 8,
@@ -408,7 +413,8 @@
           400
         ],
         "line-cross-slope": 0,
-        "line-elevation-reference": "sea"
+        "line-elevation-reference": "sea",
+        "line-elevation-ground-scale": 0
       },
       "paint": {
         "line-width": 8,

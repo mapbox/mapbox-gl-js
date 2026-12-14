@@ -39,14 +39,14 @@ export function orientationFromFrame(forward: vec3, up: vec3): quat | null | und
 
     const epsilon = 1e-15;
 
-    if (vec3.length(xyForward as [number, number, number]) >= epsilon) {
+    if (vec3.length(xyForward) >= epsilon) {
         // Roll rotation can be seen as the right vector not being on the xy-plane, ie. right[2] != 0.0.
         // It can be negated by projecting the up vector on top of the forward vector.
-        const xyDir = vec3.normalize([], xyForward as [number, number, number]);
-        vec3.scale(xyUp as [number, number, number], xyDir, vec3.dot(xyUp as [number, number, number], xyDir));
+        const xyDir = vec3.normalize([], xyForward);
+        vec3.scale(xyUp, xyDir, vec3.dot(xyUp, xyDir));
 
-        up[0] = xyUp[0];
-        up[1] = xyUp[1];
+        up[0] = xyUp[0]!;
+        up[1] = xyUp[1]!;
     }
 
     const right = vec3.cross([], up, forward);
@@ -98,7 +98,7 @@ class FreeCameraOptions {
     orientation: quat | null | undefined;
     _position: MercatorCoordinate | null | undefined;
     _elevation: Elevation | null | undefined;
-    _renderWorldCopies: boolean;
+    _renderWorldCopies!: boolean;
 
     constructor(position?: MercatorCoordinate | null, orientation?: quat | null) {
         this.position = position;
@@ -189,7 +189,7 @@ class FreeCameraOptions {
 
 class FreeCamera {
     _transform: mat4;
-    _orientation: quat;
+    _orientation!: quat;
 
     constructor(position?: vec3 | null, orientation?: quat | null) {
         this._transform = mat4.identity([]);
@@ -224,10 +224,7 @@ class FreeCamera {
         }
     }
 
-    getPitchBearing(): {
-        pitch: number;
-        bearing: number;
-        } {
+    getPitchBearing(): {pitch: number; bearing: number} {
         const f = this.forward();
         const r = this.right();
 
@@ -259,12 +256,6 @@ class FreeCamera {
         return [col[0], col[1], col[2]];
     }
 
-    getCameraToWorld(worldSize: number, pixelsPerMeter: number): mat4 {
-        const cameraToWorld = new Float64Array(16);
-        mat4.invert(cameraToWorld, this.getWorldToCamera(worldSize, pixelsPerMeter));
-        return cameraToWorld;
-    }
-
     getCameraToWorldMercator(): mat4 {
         return this._transform;
     }
@@ -278,7 +269,7 @@ class FreeCamera {
         mat4.translate(matrix, matrix, invPosition);
 
         // Adjust scale on z (3rd column 3rd row)
-        matrix[10] *= pixelsPerMeter;
+        matrix[10]! *= pixelsPerMeter;
 
         return matrix;
     }
@@ -303,16 +294,16 @@ class FreeCamera {
         mat4.translate(matrix, matrix, invPosition);
 
         // Pre-multiply y (2nd row)
-        matrix[1] *= -1.0;
-        matrix[5] *= -1.0;
-        matrix[9] *= -1.0;
-        matrix[13] *= -1.0;
+        matrix[1]! *= -1.0;
+        matrix[5]! *= -1.0;
+        matrix[9]! *= -1.0;
+        matrix[13]! *= -1.0;
 
         // Post-multiply z (3rd column)
-        matrix[8] *= pixelsPerMeter;
-        matrix[9] *= pixelsPerMeter;
-        matrix[10] *= pixelsPerMeter;
-        matrix[11] *= pixelsPerMeter;
+        matrix[8]! *= pixelsPerMeter;
+        matrix[9]! *= pixelsPerMeter;
+        matrix[10]! *= pixelsPerMeter;
+        matrix[11]! *= pixelsPerMeter;
 
         return matrix;
     }

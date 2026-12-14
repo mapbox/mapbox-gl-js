@@ -3,7 +3,8 @@
   "metadata": {
     "test": {
       "height": 256,
-      "pixelRatio": 2
+      "pixelRatio": 2,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4283"]
     }
   },
   "sources": {

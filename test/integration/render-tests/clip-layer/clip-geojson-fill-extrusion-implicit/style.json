@@ -1,0 +1,140 @@
+{
+  "description": "A clip layer without clip-layer-layers does not affect fill-extrusions other than buildings: the eraser above covers the east half of the view, yet both GeoJSON extrusions remain.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64
+    }
+  },
+  "zoom": 3,
+  "center": [
+    0,
+    0
+  ],
+  "sources": {
+    "zones": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.5,
+                    -1
+                  ],
+                  [
+                    -0.5,
+                    -1
+                  ],
+                  [
+                    -0.5,
+                    1
+                  ],
+                  [
+                    -2.5,
+                    1
+                  ],
+                  [
+                    -2.5,
+                    -1
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.5,
+                    -1
+                  ],
+                  [
+                    2.5,
+                    -1
+                  ],
+                  [
+                    2.5,
+                    1
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    0.5,
+                    -1
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "eraser": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0,
+              -10
+            ],
+            [
+              10,
+              -10
+            ],
+            [
+              10,
+              10
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              0,
+              -10
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "zones",
+      "type": "fill-extrusion",
+      "source": "zones",
+      "paint": {
+        "fill-extrusion-color": "red",
+        "fill-extrusion-height": 10
+      }
+    },
+    {
+      "id": "eraser",
+      "type": "clip",
+      "source": "eraser"
+    }
+  ]
+}

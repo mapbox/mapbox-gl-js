@@ -4,17 +4,21 @@
 uniform mat4 u_proj_matrix;
 uniform mat4 u_normalize_matrix;
 uniform mat4 u_globe_matrix;
+#ifndef GLOBE_POLES
 uniform mat4 u_merc_matrix;
+#endif
 uniform float u_zoom_transition;
 uniform vec2 u_merc_center;
+#ifndef GLOBE_POLES
 uniform mat3 u_grid_matrix;
+#endif
 uniform float u_skirt_height;
 
 #ifdef GLOBE_POLES
 in vec3 a_globe_pos;
 in vec2 a_uv;
 #else
-in vec2 a_pos; // .xy - grid coords, .z - 1 - skirt, 0 - grid
+in ivec2 a_pos; // .xy - grid coords, .z - 1 - skirt, 0 - grid
 #endif
 
 out vec2 v_pos0;
@@ -24,7 +28,7 @@ void main() {
     vec3 globe_pos = a_globe_pos;
     vec2 uv = a_uv;
 #else
-    // The 3rd row of u_grid_matrix is only used as a spare space to 
+    // The 3rd row of u_grid_matrix is only used as a spare space to
     // pass the following 3 uniforms to avoid explicitly introducing new ones.
     float tiles = u_grid_matrix[0][2];
     float idx = u_grid_matrix[1][2];
@@ -36,7 +40,7 @@ void main() {
 
     float mercatorY = mercatorYfromLat(latLng[0]);
     float uvY = mercatorY * tiles - idy;
-    
+
     float mercatorX = mercatorXfromLng(latLng[1]);
     float uvX = mercatorX * tiles - idx;
 
@@ -45,7 +49,7 @@ void main() {
     vec2 uv = vec2(uvX, uvY);
 #endif
 
-    v_pos0 = uv;
+    v_pos0 = bottom_left_to_native_uv(uv);
     vec2 tile_pos = uv * EXTENT;
 
     // Used for poles and skirts

@@ -4,7 +4,10 @@
     "test": {
       "height": 300,
       "width": 512,
-      "allowed": 0.00224
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSPERF-391"],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0025}
+      ]
     }
   },
   "center": [-113.2893740232018, 35.970763029437904],

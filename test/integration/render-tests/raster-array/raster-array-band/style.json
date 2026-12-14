@@ -13,6 +13,9 @@
           "1708444800"
         ],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "native-android", "threshold": 0.002}
       ]
     }
   },

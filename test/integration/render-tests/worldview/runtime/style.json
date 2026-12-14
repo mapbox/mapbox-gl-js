@@ -1,22 +1,26 @@
 {
-    "version": 8,
-    "metadata": {
-      "test": {
-        "width": 50,
-        "height": 50,
-        "operations": [
-            ["setWorldview", "AD"],
-            ["wait"]
-        ]
-      }
-    },
-    "center": [
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 50,
+      "height": 50,
+      "operations": [
+        ["wait"],
+        ["setWorldview", "AD"],
+        ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "native", "threshold": 0.022}
+      ]
+    }
+  },
+  "center": [
     -113.26903,
     35.9654
   ],
   "zoom": 11,
   "sources": {
-    "geojson": {
+    "test_polygon_source": {
       "type": "geojson",
       "data": {
         "type": "Polygon",
@@ -45,19 +49,39 @@
           ]
         ]
       }
+    },
+    "test_point_source": {
+      "type": "geojson",
+      "data": {
+        "type": "Point",
+        "coordinates": [-113.26903, 35.9654]
+      }
     }
   },
+  "sprite": "local://sprites/park",
   "layers": [
     {
       "id": "fill",
       "type": "fill",
-      "source": "geojson",
+      "source": "test_polygon_source",
       "paint": {
         "fill-color": ["match", ["worldview"], "AD", "#FFFF00", "#FF0000"],
         "fill-opacity": ["match", ["worldview"], "AD", 1, 0.5],
         "fill-outline-color": ["match", ["worldview"], "AD", "#FF0000", "#FFFF00"]
       }
+    },
+    {
+      "id": "symbol",
+      "type": "symbol",
+      "source": "test_point_source",
+      "layout": {
+        "icon-image": ["match",
+          ["worldview"],
+          "AD",
+          ["image", "park", {"params": {"fill": "yellow"}}],
+          ["image", "park", {"params": {"fill": "red"}}]
+        ]
+      }
     }
   ]
 }
-  

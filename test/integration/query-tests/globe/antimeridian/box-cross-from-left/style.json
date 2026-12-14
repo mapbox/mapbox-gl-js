@@ -7,6 +7,10 @@
       "queryGeometry": [
         [70, 20],
         [390, 100]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4307"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "bug: query box that crosses the antimeridian returns no features - MAPSNAT-4307"}
       ]
     }
   },

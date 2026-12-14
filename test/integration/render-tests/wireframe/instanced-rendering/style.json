@@ -2,12 +2,18 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.003,
+      
       "height": 1024,
       "width": 1024,
       "showLayers3DWireframe": true,
       "operations": [
         ["wait"]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: in gl-native"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.003}
       ]
     }
   },

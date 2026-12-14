@@ -5,6 +5,8 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Runs a query test's fixture in the browser and logs what `queryRenderedFeatures` returns.">
+    <meta name="mapbox:role" content="tool">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <style>
         #map {border: 1px solid #ccc;}
@@ -14,11 +16,10 @@
 <body>
     <div id="map"></div>
 
-    <script src="../dist/mapbox-gl-dev.js"></script>
     <script type="module">
+        import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
         import {getAccessToken} from './access_token_generated.js';
 
-        mapboxgl.accessToken = getAccessToken();
         import {applyOperations} from '../test/integration/lib/operation-handlers.js';
         import {transformRequest as baseTransformRequest} from '../test/integration/lib/transform-request.js';
 
@@ -56,6 +57,7 @@
         container.style.height = height + 'px';
 
         const map = window.map = new mapboxgl.Map({
+            accessToken: getAccessToken(),
             container,
             style,
             transformRequest,
@@ -93,6 +95,7 @@
         if (options.showTerrainWireframe) map.showTerrainWireframe = true;
         if (options.showLayers2DWireframe) map.showLayers2DWireframe = true;
         if (options.showLayers3DWireframe) map.showLayers3DWireframe = true;
+        if (options.showElevationIdDebug) map.showElevationIdDebug = true;
         if (options.showPadding) map.showPadding = true;
         if (options.collisionDebug) map.showCollisionBoxes = true;
         if (options.fadeDuration) map._isInitialLoad = false;

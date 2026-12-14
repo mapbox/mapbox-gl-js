@@ -3,17 +3,19 @@
   "metadata": {
     "test": {
       "height": 512,
-      "allowed": 0.00025,
       "operations": [
-        ["addModel", "tree-diffuse", "/models/tree.glb"],
+        ["addModel", "tree-diffuse", "local://models/tree.glb"],
         ["wait"],
-        ["addModel", "tree", "/models/tree-metallic.glb"],
+        ["addModel", "tree", "local://models/tree-metallic.glb"],
         ["wait"],
         ["removeModel", "tree-diffuse"],
-        ["addModel", "tree-diffuse", "/models/tree-no-material.glb"],
+        ["addModel", "tree-diffuse", "local://models/tree-no-material.glb"],
         ["wait"],
         ["setPaintProperty", "tree-layer-combined", "model-opacity", 0.0],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00025}
       ]
     }
   },
@@ -30,6 +32,7 @@
       "data": "local://data/trees.geojson"
     }
   },
+  "transition": {"duration": 0},
   "pitch": 60,
   "bearing": 0,
   "zoom": 15,

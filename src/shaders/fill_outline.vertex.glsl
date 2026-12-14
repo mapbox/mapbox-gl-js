@@ -1,9 +1,10 @@
 #include "_prelude_fog.vertex.glsl"
 #include "_prelude_shadow.vertex.glsl"
 
-in vec2 a_pos;
+in ivec2 a_pos;
 #ifdef ELEVATED_ROADS
 in float a_road_z_offset;
+out highp float v_road_z_offset;
 #endif
 
 #ifdef RENDER_SHADOWS
@@ -17,6 +18,7 @@ out highp float v_depth;
 
 uniform mat4 u_matrix;
 uniform vec2 u_world;
+uniform lowp float u_opacity_multiplier;
 
 out highp vec2 v_pos;
 
@@ -31,14 +33,11 @@ void main() {
 
 #ifdef ELEVATED_ROADS
     z_offset += a_road_z_offset;
+    v_road_z_offset = z_offset;
 #endif
     float hidden = float(opacity == 0.0);
     gl_Position = mix(u_matrix * vec4(a_pos, z_offset, 1), AWAY, hidden);
-#ifdef FLIP_Y
-    v_pos = (vec2(gl_Position.x, -gl_Position.y) / gl_Position.w + 1.0) / 2.0 * u_world;
-#else
-    v_pos = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world;
-#endif
+    v_pos = ndc_xy_to_framebuffer_uv(gl_Position.xy / gl_Position.w) * u_world;
 
 #ifdef RENDER_SHADOWS
     vec3 shd_pos0 = vec3(a_pos, z_offset);
@@ -54,6 +53,6 @@ void main() {
 #endif
 
 #ifdef FOG
-    v_fog_pos = fog_position(a_pos);
+    v_fog_pos = fog_position(vec2(a_pos));
 #endif
 }

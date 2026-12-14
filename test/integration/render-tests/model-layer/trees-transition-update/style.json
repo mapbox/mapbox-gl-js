@@ -4,7 +4,6 @@
     "test": {
       "height": 512,
       "width": 512,
-      "allowed": 0.00025,
       "operations": [
         ["wait"],
         ["setPaintProperty", "tree-layer", "model-scale", [3, 1, 1]],
@@ -12,6 +11,10 @@
         ["setPaintProperty", "tree-layer", "model-color", "red"],
         ["wait", 500],
         ["wait", 500]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00025},
+        {"platform-tag-contains": "swiftshader", "threshold": 0.00026}
       ]
     }
   },

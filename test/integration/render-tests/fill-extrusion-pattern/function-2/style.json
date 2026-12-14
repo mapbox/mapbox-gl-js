@@ -2,8 +2,12 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.0007,
-      "height": 256
+      
+      "height": 256,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0007}
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4283"]
     }
   },
   "sources": {

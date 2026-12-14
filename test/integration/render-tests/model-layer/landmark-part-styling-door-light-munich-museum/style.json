@@ -2,9 +2,10 @@
   "version": 8,
    "metadata": {
     "test": {
-      "allowed": 0.0005,
+      
       "width": 1024,
       "height": 1024,
+      "pixelRatio": 0.5,
       "operations": [
         [
           "setPaintProperty",
@@ -27,6 +28,10 @@
         ],
         ["wait"],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0005},
+        {"platform-tag-contains": "metal", "threshold": 0.00065}
       ]
     }
   },

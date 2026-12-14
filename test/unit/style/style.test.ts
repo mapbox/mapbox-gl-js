@@ -15,23 +15,49 @@ import StyleLayer from '../../../src/style/style_layer';
 import Transform from '../../../src/geo/transform';
 import {Event} from '../../../src/util/evented';
 import styleSpec from '../../../src/style-spec/reference/latest';
-import {
-    setRTLTextPlugin,
-    clearRTLTextPlugin,
-    evented as rtlTextPluginEvented
-} from '../../../src/source/rtl_text_plugin';
 import Tile from '../../../src/source/tile';
 import {OverscaledTileID} from '../../../src/source/tile_id';
 import {ImageId} from '../../../src/style-spec/expression/types/image_id';
-import {StubMap} from './utils';
+import {StubMap, newStubStyle} from './utils';
 import {makeFQID} from '../../../src/util/fqid';
+import {RGBAImage} from '../../../src/util/image';
+import {ImageVariant} from '../../../src/style-spec/expression/types/image_variant';
+import {AtlasContentDescriptor} from '../../../src/render/atlas_content_descriptor';
+import ImageAtlas from '../../../src/render/image_atlas';
+import browser from '../../../src/util/browser';
+import {PbfReader} from 'pbf';
+import {VectorTile} from '@mapbox/vector-tile';
+import {CollisionBoxArray} from '../../../src/data/array_types';
+import {performSymbolLayout, postRasterizationSymbolLayout} from '../../../src/symbol/symbol_layout';
+import FeatureIndex from '../../../src/data/feature_index';
+import SymbolBucket from '../../../src/data/bucket/symbol_bucket';
+import {createSymbolBucket} from '../../util/create_symbol_layer';
+import {getProjection} from '../../../src/geo/projection/index';
+import {TilePlacementRelationsIndex} from '../../../src/placement/tile_placement_relations_index';
+import vectorStub from '../../fixtures/mbsv5-6-18-23.vector.pbf?arraybuffer';
+import glyphData from '../../fixtures/fontstack-glyphs.json';
+
+import type {StyleImageMap} from '../../../src/style/style_image';
+import type {StringifiedImageVariant} from '../../../src/style-spec/expression/types/image_variant';
+
+// Real point feature + glyph fixtures reused from symbol_bucket.test.ts, so
+// Style#_updatePlacement's global-placement path can be driven with a real
+// SymbolBucket instead of an empty one.
+/*eslint new-cap: 0*/
+// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+const symbolPlacementVectorTile = new VectorTile(new PbfReader(vectorStub));
+const symbolPlacementFeature = symbolPlacementVectorTile.layers.place_label.feature(10);
+const symbolPlacementStacks = {'Test': glyphData};
+const symbolPlacementGlyphPositions = {'Test': {}};
+for (const id in glyphData.glyphs) {
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
+    symbolPlacementGlyphPositions['Test'][id] = glyphData.glyphs[id].rect;
+}
 
 function createStyleJSON(properties) {
-    return Object.assign({
-        "version": 8,
+    return {"version": 8,
         "sources": {},
-        "layers": []
-    }, properties);
+        "layers": [], ...properties};
 }
 
 function createSource() {
@@ -53,58 +79,6 @@ function createGeoJSONSource() {
         }
     };
 }
-
-describe('Style', () => {
-    test('registers plugin state change listener', () => {
-        clearRTLTextPlugin();
-        mockFetch({
-            '.*': () => new Response(null)
-        });
-        vi.spyOn(Style, 'registerForPluginStateChange');
-        const style = new Style(new StubMap());
-        vi.spyOn(style.dispatcher, 'broadcast').mockImplementation(() => {});
-        expect(Style.registerForPluginStateChange).toHaveBeenCalledTimes(1);
-
-        setRTLTextPlugin("/plugin.js",);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        expect(style.dispatcher.broadcast.mock.calls[0][0]).toEqual("syncRTLPluginState");
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        expect(style.dispatcher.broadcast.mock.calls[0][1]).toEqual({
-            pluginStatus: 'deferred',
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            pluginURL: expect.stringContaining("/plugin.js")
-        });
-        // window.clearFakeWorkerPresence();
-    });
-
-    /**
-     * @note Currently we cannot mock workers
-     * @see https://github.com/vitest-dev/vitest/issues/4033
-     * @todo Test with @vitest/web-worker
-     */
-    test.skip('loads plugin immediately if already registered', async () => {
-        clearRTLTextPlugin();
-        mockFetch({
-            '/plugin.js': () => new Response("doesn't matter")
-        });
-        window.URL.createObjectURL = () => 'blob:';
-
-        await new Promise(resolve => {
-            let firstError = true;
-            setRTLTextPlugin("/plugin.js", (error) => {
-                // Getting this error message shows the bogus URL was succesfully passed to the worker
-                // We'll get the error from all workers, only pay attention to the first one
-                if (firstError) {
-                    expect(error.message).toEqual('RTL Text Plugin failed to import scripts from /plugin.js');
-                    firstError = false;
-                    resolve();
-                }
-            });
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-            new Style(createStyleJSON());
-        });
-    });
-});
 
 describe('Style#loadURL', () => {
     test('fires "dataloading"', () => {
@@ -296,11 +270,11 @@ describe('Style#loadJSON', () => {
         const err = event.error;
         expect(err).toBeTruthy();
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        expect(err.toString().indexOf('-source-layer-') !== -1).toBeTruthy();
+        expect(err.toString().includes('-source-layer-')).toBeTruthy();
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        expect(err.toString().indexOf('-source-id-') !== -1).toBeTruthy();
+        expect(err.toString().includes('-source-id-')).toBeTruthy();
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        expect(err.toString().indexOf('-layer-id-') !== -1).toBeTruthy();
+        expect(err.toString().includes('-layer-id-')).toBeTruthy();
     });
 
     test('sets up layer event forwarding', async () => {
@@ -329,6 +303,94 @@ describe('Style#loadJSON', () => {
     });
 });
 
+// `_layers`, `_otherSourceCaches`, `_symbolSourceCaches`, and
+// `_fillExtrusionSourceCaches` are indexed by raw IDs from untrusted style
+// JSON. If they were initialized with `{}`, an ID of "__proto__" would invoke
+// the prototype setter rather than creating an own property, corrupting the
+// registry and breaking `for...in` iteration across the render pipeline.
+// These tests guard the `Object.create(null)` hardening against regression.
+describe('Style prototype-pollution hardening', () => {
+    test('layer id "__proto__" via loadJSON does not corrupt the registry', async () => {
+        const style = new Style(new StubMap());
+
+        style.loadJSON({
+            version: 8,
+            sources: {},
+            layers: [{id: '__proto__', type: 'background'}]
+        });
+
+        await waitFor(style, "style.load");
+
+        expect(Object.getPrototypeOf(style._layers)).toBeNull();
+        expect(Object.hasOwn(style._layers, '__proto__')).toBe(true);
+        expect(style.getLayer('__proto__')).toBeTruthy();
+        expect(Object.keys(style._layers)).toEqual(['__proto__']);
+    });
+
+    test('source id "__proto__" via loadJSON does not corrupt source-cache registries', async () => {
+        const style = new Style(new StubMap());
+
+        // JSON.parse models the realistic attack vector: hostile JSON over the
+        // network. An object-literal `{"__proto__": ...}` in JS source sets
+        // the prototype rather than creating an own property, so it cannot
+        // reach `addSource()` with id "__proto__". Validation runs (default)
+        // so this exercises the full path including validate_object.
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        const hostileStyle = JSON.parse('{"version":8,"sources":{"__proto__":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[]}');
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(hostileStyle);
+
+        await waitFor(style, "style.load");
+
+        expect(Object.getPrototypeOf(style._otherSourceCaches)).toBeNull();
+        expect(Object.getPrototypeOf(style._symbolSourceCaches)).toBeNull();
+        expect(Object.getPrototypeOf(style._fillExtrusionSourceCaches)).toBeNull();
+        expect(Object.hasOwn(style._otherSourceCaches, '__proto__')).toBe(true);
+        expect(Object.hasOwn(style._symbolSourceCaches, '__proto__')).toBe(true);
+    });
+
+    test('addLayer with id "__proto__" does not corrupt the registry', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON());
+        await waitFor(style, "style.load");
+
+        style.addLayer({id: '__proto__', type: 'background'});
+
+        expect(Object.getPrototypeOf(style._layers)).toBeNull();
+        expect(style.getLayer('__proto__')).toBeTruthy();
+    });
+
+    test('addSource with id "__proto__" does not corrupt source-cache registries', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON());
+        await waitFor(style, "style.load");
+
+        style.addSource('__proto__', createGeoJSONSource());
+
+        expect(Object.getPrototypeOf(style._otherSourceCaches)).toBeNull();
+        expect(Object.getPrototypeOf(style._symbolSourceCaches)).toBeNull();
+        expect(Object.hasOwn(style._otherSourceCaches, '__proto__')).toBe(true);
+        expect(Object.hasOwn(style._symbolSourceCaches, '__proto__')).toBe(true);
+    });
+
+    test('merged source-cache registries stay null-prototype after mergeSources', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        const hostileStyle = JSON.parse('{"version":8,"sources":{"__proto__":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[]}');
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(hostileStyle);
+        await waitFor(style, "style.load");
+
+        style.mergeSources();
+
+        expect(Object.getPrototypeOf(style._mergedOtherSourceCaches)).toBeNull();
+        expect(Object.getPrototypeOf(style._mergedSymbolSourceCaches)).toBeNull();
+        expect(Object.getPrototypeOf(style._mergedFillExtrusionSourceCaches)).toBeNull();
+    });
+});
+
 describe('Style#_remove', () => {
     test('clears tiles', async () => {
         const style = new Style(new StubMap());
@@ -344,18 +406,6 @@ describe('Style#_remove', () => {
         expect(sourceCache.clearTiles).toHaveBeenCalledTimes(1);
     });
 
-    test('deregisters plugin listener', async () => {
-        const style = new Style(new StubMap());
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        style.loadJSON(createStyleJSON());
-        vi.spyOn(style.dispatcher, 'broadcast');
-
-        await waitFor(style, "style.load");
-        style._remove();
-
-        rtlTextPluginEvented.fire(new Event('pluginStateChange'));
-        expect(style.dispatcher.broadcast).not.toHaveBeenCalledWith('syncRTLPluginState');
-    });
 });
 
 test('Style#update', () => {
@@ -411,6 +461,7 @@ describe('Style#setState', () => {
             'setPaintProperty',
             'setLayoutProperty',
             'setLayerProperty',
+            'getLayerProperty',
             'setFilter',
             'addSource',
             'removeSource',
@@ -540,6 +591,23 @@ describe('Style#addSource', () => {
         expect(() => style.addSource('source-id', source)).toThrowError(/type/i);
     });
 
+    test.each(['toString', 'constructor', 'hasOwnProperty', 'valueOf', '__proto__'])('throw a clean error on unknown source type "%s"', async (type) => {
+        // "toString"/"constructor"/etc resolve through the prototype chain in the
+        // sourceTypes registry, and `builtIns` in Style#addSource
+        // only schema-validates a handful of known types, so anything else -
+        // including these prototype member names - reaches `new sourceTypes[type](...)`
+        // unchecked. That must not throw "sourceTypes.toString is not a constructor".
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON());
+        await waitFor(style, "style.load");
+
+        const source = createSource();
+        source.type = type;
+
+        expect(() => style.addSource('source-id', source)).toThrowError(/unknown source type/i);
+    });
+
     test('fires "data" event', async () => {
         const style = new Style(new StubMap());
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -649,6 +717,20 @@ describe('Style#removeSource', () => {
         vi.spyOn(sourceCache, 'clearTiles');
         style.removeSource('source-id');
         expect(sourceCache.clearTiles).toHaveBeenCalledTimes(1);
+    });
+
+    test('tells the workers to discard the source', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON({
+            sources: {'source-id': createGeoJSONSource()}
+        }));
+
+        await waitFor(style, "style.load");
+        vi.spyOn(style.dispatcher, 'broadcast');
+        style.removeSource('source-id');
+
+        expect(style.dispatcher.broadcast).toHaveBeenCalledWith('removeSource', {type: 'geojson', source: 'source-id', scope: ''});
     });
 
     test('throws on non-existence', async () => {
@@ -798,11 +880,11 @@ describe('Style#addLayer', () => {
 
         expect(err).toBeTruthy();
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        expect(err.toString().indexOf('-source-layer-') !== -1).toBeTruthy();
+        expect(err.toString().includes('-source-layer-')).toBeTruthy();
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        expect(err.toString().indexOf('-source-id-') !== -1).toBeTruthy();
+        expect(err.toString().includes('-source-id-')).toBeTruthy();
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        expect(err.toString().indexOf('-layer-id-') !== -1).toBeTruthy();
+        expect(err.toString().includes('-layer-id-')).toBeTruthy();
     });
 
     test('emits error on invalid layer', async () => {
@@ -1258,6 +1340,39 @@ describe('Style#moveLayer', () => {
         style.moveLayer('b', 'b');
         expect(style._order).toEqual(['a', 'b', 'c']);
     });
+
+    test('Throws a warning when layers have different slots', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON({
+            layers: [
+                {id: 'a', type: 'background', slot: 'main'},
+                {id: 'b', type: 'background', slot: 'aux'}
+            ]
+        }));
+
+        await waitFor(style, "style.load");
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        style.moveLayer('b', 'a');
+        expect(warnSpy).toHaveBeenCalledOnce();
+        expect(warnSpy).toHaveBeenCalledWith('Layer with id "a" has a different slot. Layers can only be rearranged within the same slot.');
+        expect(style._order).toEqual(['a', 'b']);
+    });
+
+    test('Does not throw warning when layer has not a slot', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON({
+            layers: [
+                {id: 'a', type: 'background', slot: 'main'},
+                {id: 'b', type: 'background'}
+            ]
+        }));
+
+        await waitFor(style, "style.load");
+        style.moveLayer('b', 'a');
+        expect(style._order).toEqual(['b', 'a']);
+    });
 });
 
 describe('Style#setPaintProperty', () => {
@@ -1307,7 +1422,6 @@ describe('Style#setPaintProperty', () => {
                         style.setPaintProperty('circle', 'circle-color', {type: 'identity', property: 'foo'});
                     }
 
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     if (begun && e.sourceDataType === 'content') {
                         // setData() worker-side work is complete; simulate an
                         // animation frame a few ms later, so that this test can
@@ -1592,7 +1706,6 @@ describe('Style#setLayerProperty', () => {
                         style.setLayerProperty('circle', 'circle-color', {type: 'identity', property: 'foo'});
                     }
 
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                     if (begun && e.sourceDataType === 'content') {
                         // setData() worker-side work is complete; simulate an
                         // animation frame a few ms later, so that this test can
@@ -1671,6 +1784,221 @@ describe('Style#setLayerProperty', () => {
 
         style.update({});
         expect(style._changes.isDirty()).toBeFalsy();
+    });
+
+    test('minzoom', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {},
+            "layers": [
+                {"id": "background", "type": "background"}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        style.setLayerProperty('background', 'minzoom', 5);
+        expect(style._layers['background'].minzoom).toBe(5);
+        expect(style._changes.isDirty()).toBeTruthy();
+    });
+
+    test('maxzoom', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {},
+            "layers": [
+                {"id": "background", "type": "background"}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        style.setLayerProperty('background', 'maxzoom', 12);
+        expect(style._layers['background'].maxzoom).toBe(12);
+        expect(style._changes.isDirty()).toBeTruthy();
+    });
+
+    test('filter', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [
+                {"id": "line", "type": "line", "source": "geojson"}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        const filter = ['==', ['get', 'type'], 'road'];
+        style.setLayerProperty('line', 'filter', filter);
+        expect(style.getFilter('line')).toEqual(filter);
+        expect(style.getFilter('line')).not.toBe(filter);
+        expect(style._changes.isDirty()).toBeTruthy();
+    });
+
+    test('slot', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {},
+            "layers": [
+                {"id": "background", "type": "background"}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        style.setLayerProperty('background', 'slot', 'middle');
+        expect(style._layers['background'].slot).toBe('middle');
+    });
+
+});
+
+describe('Style#getLayerProperty', () => {
+    test('returns undefined for unknown layer', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {},
+            "layers": []
+        });
+
+        await waitFor(style, 'style.load');
+        expect(style.getLayerProperty('nonexistent', 'minzoom')).toBeUndefined();
+    });
+
+    test('returns minzoom and maxzoom', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {},
+            "layers": [
+                {"id": "background", "type": "background", "minzoom": 3, "maxzoom": 12}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        expect(style.getLayerProperty('background', 'minzoom')).toBe(3);
+        expect(style.getLayerProperty('background', 'maxzoom')).toBe(12);
+    });
+
+    test('returns filter', async () => {
+        const filter = ['==', ['get', 'type'], 'road'];
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [
+                {"id": "line", "type": "line", "source": "geojson", filter}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        expect(style.getLayerProperty('line', 'filter')).toEqual(filter);
+    });
+
+    test('returns slot', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "vt": {"type": "vector", "tiles": ["http://example.com/{z}/{x}/{y}.pbf"]}
+            },
+            "layers": [
+                {"id": "line", "type": "line", "source": "vt", "source-layer": "roads", "slot": "middle"}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        expect(style.getLayerProperty('line', 'slot')).toBe('middle');
+    });
+
+    test('returns appearances round-tripped through serialize', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {},
+            "layers": [
+                {"id": "background", "type": "background"}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        const appearances = [
+            {
+                "condition": ["==", ["feature-state", "availability"], "partial"],
+                "properties": {
+                    "icon-image": ["image", "charging-station", {"params": {"fill": "orange"}}],
+                    "icon-size": 1.1
+                }
+            }
+        ];
+        style.setLayerProperty('background', 'appearances', appearances);
+        expect(style.getLayerProperty('background', 'appearances')).toEqual(appearances);
+    });
+
+    test('returns undefined for unset root properties', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [
+                {"id": "line", "type": "line", "source": "geojson"}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        expect(style.getLayerProperty('line', 'minzoom')).toBeUndefined();
+        expect(style.getLayerProperty('line', 'maxzoom')).toBeUndefined();
+        expect(style.getLayerProperty('line', 'filter')).toBeUndefined();
+        expect(style.getLayerProperty('line', 'slot')).toBeUndefined();
+    });
+
+    test('delegates to getPaintProperty for paint properties', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {},
+            "layers": [
+                {"id": "background", "type": "background", "paint": {"background-color": "red"}}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        expect(style.getLayerProperty('background', 'background-color')).toEqual('red');
+    });
+
+    test('delegates to getLayoutProperty for layout properties', async () => {
+        const style = new Style(new StubMap());
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [
+                {"id": "line", "type": "line", "source": "geojson", "layout": {"line-cap": "round"}}
+            ]
+        });
+
+        await waitFor(style, 'style.load');
+        expect(style.getLayerProperty('line', 'line-cap')).toBe('round');
     });
 });
 
@@ -1959,16 +2287,12 @@ test('Style#hasLayer, Style#has*Layers()', () => {
         expect(style.hasLayer('non_existing_fill_id')).toBeFalsy();
         expect(style.hasLayer('non_existing_line_id')).toBeFalsy();
 
-        expect(style.hasSymbolLayers()).toBeTruthy();
         expect(style.has3DLayers()).toBeFalsy();
-        expect(style.hasCircleLayers()).toBeFalsy();
 
         style.addLayer({id: 'first', source: 'geojson', type: 'fill-extrusion'});
         style.removeLayer('symbol_id');
 
-        expect(style.hasSymbolLayers()).toBeFalsy();
         expect(style.has3DLayers()).toBeTruthy();
-        expect(style.hasCircleLayers()).toBeFalsy();
     });
 });
 
@@ -2004,7 +2328,7 @@ test('Style defers expensive methods', async () => {
     style.update({});
 
     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-    expect(style.fire.mock.calls[0][0].type).toEqual('data');
+    expect(style.fire.mock.calls[0][0].type).toEqual('neworder');
 
     // called per source
     expect(style.reloadSource).toHaveBeenCalledTimes(2);
@@ -2107,56 +2431,6 @@ describe('Style#query*Features', () => {
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
                 style.queryRenderedFeatures([0, 0], {}, transform);
             }).not.toThrowError();
-        });
-    });
-});
-
-describe('Style#addSourceType', () => {
-    const _types = {'existing'() {}};
-
-    beforeEach(() => {
-        vi.spyOn(Style, 'getSourceType').mockImplementation(name => _types[name]);
-        vi.spyOn(Style, 'setSourceType').mockImplementation((name, create) => {
-            _types[name] = create;
-        });
-    });
-
-    test('adds factory function', () => {
-        const style = new Style(new StubMap());
-        const SourceType = function () {};
-
-        // expect no call to load worker source
-        style.dispatcher.broadcast = function (type) {
-            if (type === 'loadWorkerSource') {
-                expect.unreachable();
-            }
-        };
-
-        style.addSourceType('foo', SourceType, () => {
-            expect(_types['foo']).toEqual(SourceType);
-        });
-    });
-
-    test('triggers workers to load worker source code', () => {
-        const style = new Style(new StubMap());
-        const SourceType = function () {};
-        SourceType.workerSourceURL = 'worker-source.js';
-
-        style.dispatcher.broadcast = function (type, params) {
-            if (type === 'loadWorkerSource') {
-                expect(_types['bar']).toEqual(SourceType);
-                expect(params.name).toEqual('bar');
-                expect(params.url).toEqual('worker-source.js');
-            }
-        };
-
-        style.addSourceType('bar', SourceType, (err) => { expect(err).toBeFalsy(); });
-    });
-
-    test('refuses to add new type over existing name', () => {
-        const style = new Style(new StubMap());
-        style.addSourceType('existing', () => {}, (err) => {
-            expect(err).toBeTruthy();
         });
     });
 });
@@ -2513,6 +2787,75 @@ describe('Style#setColorTheme', () => {
     });
 });
 
+describe('Style#_remove while a color theme LUT is loading', () => {
+    // 1×1 PNG: a valid LUT, since its width equals its height squared
+    const lutData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+
+    // Removes the style once the LUT image exists, and collects what throws until the image settles
+    async function removeStyleWhileLutLoads(style: Style, loadLut: () => void): Promise<unknown[]> {
+        const lutImageCreated = new Promise<HTMLImageElement>((resolve) => {
+            vi.stubGlobal('Image', class extends Image {
+                constructor() {
+                    super();
+                    resolve(this);
+                }
+            });
+        });
+        loadLut();
+        const lutImage = await lutImageCreated;
+        style._remove();
+
+        const errors: unknown[] = [];
+        const onError = (e: ErrorEvent) => {
+            errors.push(e.error);
+            e.preventDefault();
+        };
+        const onRejection = (e: PromiseRejectionEvent) => {
+            errors.push(e.reason);
+            e.preventDefault();
+        };
+        window.addEventListener('error', onError);
+        window.addEventListener('unhandledrejection', onRejection);
+        // Listeners run in registration order, so this one runs after the style's onload / onerror
+        await new Promise((resolve) => {
+            lutImage.addEventListener('load', resolve);
+            lutImage.addEventListener('error', resolve);
+        });
+        // A rejection is reported in a later task
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+        window.removeEventListener('error', onError);
+        window.removeEventListener('unhandledrejection', onRejection);
+        return errors;
+    }
+
+    test('loading a style', async () => {
+        const style = new Style(new StubMap());
+        const errors = await removeStyleWhileLutLoads(style, () => {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            style.loadJSON(createStyleJSON({'color-theme': {data: lutData}}));
+        });
+        expect(errors).toEqual([]);
+    });
+
+    test('loading a style with an invalid LUT', async () => {
+        const style = new Style(new StubMap());
+        const errors = await removeStyleWhileLutLoads(style, () => {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+            style.loadJSON(createStyleJSON({'color-theme': {data: 'invalid'}}));
+        });
+        expect(errors).toEqual([]);
+    });
+
+    test('Style#setColorTheme', async () => {
+        const style = new Style(new StubMap());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON());
+        await waitFor(style, 'style.load');
+        const errors = await removeStyleWhileLutLoads(style, () => style.setColorTheme({data: lutData}));
+        expect(errors).toEqual([]);
+    });
+});
+
 test('Style#addImage', async () => {
     const style = new Style(new StubMap());
     // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -2590,6 +2933,67 @@ test('Style#addImages', async () => {
     );
 });
 
+test('Style#addImages broadcasts spriteLoaded when the sprite is empty', async () => {
+    const style = new Style(new StubMap());
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+    style.loadJSON(createStyleJSON());
+    await waitFor(style, 'style.load');
+
+    vi.spyOn(style.dispatcher, 'broadcast');
+
+    // An empty sprite resolves with no images. The worker still needs the
+    // 'spriteLoaded' broadcast or it defers tile parsing forever.
+    style.addImages(new Map(), true);
+
+    expect(style.dispatcher.broadcast).toHaveBeenCalledWith(
+        'spriteLoaded',
+        {scope: ''}
+    );
+});
+
+test('Style#addImages does not broadcast spriteLoaded for an empty image set unrelated to a sprite', async () => {
+    const style = new Style(new StubMap());
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+    style.loadJSON(createStyleJSON());
+    await waitFor(style, 'style.load');
+
+    vi.spyOn(style.dispatcher, 'broadcast');
+
+    style.addImages(new Map());
+
+    expect(style.dispatcher.broadcast).not.toHaveBeenCalledWith(
+        'spriteLoaded',
+        {scope: ''}
+    );
+});
+
+test('Style#_loadSprite broadcasts spriteLoaded when the sprite fails to load', async () => {
+    mockFetch({
+        'sprite.*json': () => Promise.resolve(new Response(null, {status: 404, statusText: 'Not Found'})),
+        'sprite.*png': () => Promise.resolve(new Response(null, {status: 404, statusText: 'Not Found'}))
+    });
+
+    const style = new Style(new StubMap());
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+    style.loadJSON(createStyleJSON());
+    await waitFor(style, 'style.load');
+
+    vi.spyOn(style.dispatcher, 'broadcast');
+    const errorSpy = vi.fn();
+    style.on('error', errorSpy);
+
+    style._loadSprite('http://example.com/sprite');
+    await waitFor(style, 'data');
+
+    // A failed sprite request must still notify the worker so it stops
+    // deferring tile parsing.
+    expect(style.dispatcher.broadcast).toHaveBeenCalledWith(
+        'spriteLoaded',
+        {scope: ''}
+    );
+    expect(errorSpy).toHaveBeenCalled();
+});
+
 test('Style#updateImage', async () => {
     const style = new Style(new StubMap());
     // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -2660,6 +3064,49 @@ test('Style#removeImage', async () => {
     );
 });
 
+test('Style#checkAtlasCache does not leak atlas content across style scopes', async () => {
+    const map = new StubMap();
+
+    const privateStyle = new Style(map, {scope: 'private'});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+    privateStyle.loadJSON(createStyleJSON());
+    await waitFor(privateStyle, 'style.load');
+
+    const publicStyle = new Style(map, {scope: 'public', imageManager: privateStyle.imageManager});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+    publicStyle.loadJSON(createStyleJSON());
+    await waitFor(publicStyle, 'style.load');
+
+    const imageId = ImageId.from('shared-icon');
+    const redPixels = new Uint8Array([255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]);
+    const bluePixels = new Uint8Array([0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255]);
+
+    privateStyle.addImage(imageId, {data: new RGBAImage({width: 2, height: 2}, redPixels), pixelRatio: 1, version: 1, sdf: false, usvg: false});
+    publicStyle.addImage(imageId, {data: new RGBAImage({width: 2, height: 2}, bluePixels), pixelRatio: 1, version: 1, sdf: false, usvg: false});
+
+    const variantId = new ImageVariant('shared-icon').toString();
+    const privateIcons: StyleImageMap<StringifiedImageVariant> = new Map([[variantId, privateStyle.imageManager.getImage(imageId, 'private')]]);
+    const publicIcons: StyleImageMap<StringifiedImageVariant> = new Map([[variantId, publicStyle.imageManager.getImage(imageId, 'public')]]);
+    const noPatterns: StyleImageMap<StringifiedImageVariant> = new Map();
+
+    const privateVersions = privateStyle.imageManager.imageVersions.get('private');
+    const publicVersions = publicStyle.imageManager.imageVersions.get('public');
+
+    const privateDescriptor = new AtlasContentDescriptor(privateIcons, noPatterns, privateVersions, null, 'private');
+    const publicDescriptor = new AtlasContentDescriptor(publicIcons, noPatterns, publicVersions, null, 'public');
+
+    // The descriptor hash includes the scope, so the two unrelated per-scope
+    // images no longer collide despite having identical id/version/scale.
+    expect(privateDescriptor.hash).not.toEqual(publicDescriptor.hash);
+
+    // Simulate the private scope's tile being processed first, caching its atlas.
+    const privateAtlas = new ImageAtlas(privateIcons, noPatterns, null, privateVersions, 'private');
+    privateStyle.imageManager.imageAtlasCache.getOrCache(privateAtlas);
+
+    const result = await publicStyle.checkAtlasCache(undefined, {descriptor: publicDescriptor, scope: 'public'});
+    expect(result).toBeNull();
+});
+
 test('Style#_updateTilesForChangedImages', async () => {
     const style = new Style(new StubMap());
 
@@ -2678,24 +3125,19 @@ test('Style#_updateTilesForChangedImages', async () => {
     const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
 
     const tile = new Tile(tileID);
-    sourceCache._tiles[tileID.key] = tile;
+    sourceCache._tiles.set(tileID.key, tile);
     vi.spyOn(tile, 'setDependencies');
 
-    await new Promise((resolve) => {
-        expect(tile.hasDependency(['icons'], [imageIdStr])).toEqual(false);
+    expect(tile.hasDependency(['icons'], [imageIdStr])).toEqual(false);
 
-        style.getImages(0, {images: [imageId], source: 'geojson', scope: '', tileID, type: 'icons'}, (err, result) => {
-            expect(err).toBeFalsy();
-            expect(result.size).toEqual(0);
-            resolve();
-        });
-    });
+    const result = await style.getImages(0, {icons: [imageId], patterns: [], source: 'geojson', scope: '', tileID});
+    expect(result.images.size).toEqual(0);
 
     expect(style._updateTilesForChangedImages).toHaveBeenCalledTimes(1);
-    expect(sourceCache.setDependencies).toHaveBeenCalledTimes(1);
+    expect(sourceCache.setDependencies).toHaveBeenCalledTimes(2);
     expect(sourceCache.setDependencies).toHaveBeenCalledWith(tileID.key, 'icons', [imageIdStr]);
 
-    expect(tile.setDependencies).toHaveBeenCalledTimes(1);
+    expect(tile.setDependencies).toHaveBeenCalledTimes(2);
     expect(tile.setDependencies).toHaveBeenCalledWith('icons', [imageIdStr]);
     expect(tile.hasDependency(['icons'], [imageIdStr])).toEqual(true);
 
@@ -2796,4 +3238,542 @@ test('Occlusion ordering & draped layers', async () => {
         makeFQID('symbol-occlusion-2'),
         makeFQID('symbol-occlusion-3'),
     ]);
+});
+
+describe('Style#_updatePlacement', () => {
+    test('does not re-trigger placement on repaint with fadeDuration: 0 when nothing changed', async () => {
+        const map = new StubMap();
+        // Mock painter with scaleFactor (required by _updatePlacement)
+        // @ts-expect-error - painter is not part of StubMap but required for _updatePlacement
+        map.painter = {scaleFactor: 1};
+
+        // Mock replacement source with updateTime (required by _updatePlacement)
+        const replacementSource = {updateTime: 0};
+
+        const style = new Style(map);
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [{
+                "id": "symbol",
+                "type": "symbol",
+                "source": "geojson"
+            }]
+        });
+
+        await waitFor(style, 'style.load');
+
+        const tr = map.transform;
+        tr.resize(512, 512);
+
+        // Compile the style layers before calling _updatePlacement
+        style.update({zoom: tr.zoom, fadeDuration: 0});
+
+        // First call to _updatePlacement - initializes placement
+        style._updatePlacement(tr, false, 0, false, replacementSource);
+
+        // Placement should be done after first call with fadeDuration: 0
+        expect(style.pauseablePlacement.isDone()).toBeTruthy();
+
+        // Spy on placement methods AFTER initial placement
+        const startNewPlacementSpy = vi.spyOn(style.pauseablePlacement, 'startNewPlacement');
+        const continuePlacementSpy = vi.spyOn(style.pauseablePlacement, 'continuePlacement');
+
+        // Second call to _updatePlacement - should NOT trigger new placement
+        style._updatePlacement(tr, false, 0, false, replacementSource);
+
+        // Assert placement methods were NOT called
+        expect(startNewPlacementSpy).not.toHaveBeenCalled();
+        expect(continuePlacementSpy).not.toHaveBeenCalled();
+
+        // Third call to _updatePlacement - verify consistent behavior
+        style._updatePlacement(tr, false, 0, false, replacementSource);
+
+        // Assert placement methods STILL were not called (verifies it's not a one-time skip)
+        expect(startNewPlacementSpy).not.toHaveBeenCalled();
+        expect(continuePlacementSpy).not.toHaveBeenCalled();
+    });
+
+    test('skips the legacy pipeline entirely when placementAlgorithm is \'global\'', async () => {
+        const map = new StubMap();
+        // @ts-expect-error - painter is not part of StubMap but required for _updatePlacement
+        map.painter = {scaleFactor: 1};
+        const replacementSource = {updateTime: 0};
+
+        const style = new Style(map);
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [{
+                "id": "symbol",
+                "type": "symbol",
+                "source": "geojson"
+            }]
+        });
+
+        await waitFor(style, 'style.load');
+
+        const tr = map.transform;
+        tr.resize(512, 512);
+
+        style.update({zoom: tr.zoom, fadeDuration: 0});
+
+        const addLayerSpy = vi.spyOn(style.crossTileSymbolIndex, 'addLayer');
+        const placeSymbolsSpy = vi.spyOn(style.getLayer('symbol'), 'placeSymbols');
+
+        const result = style._updatePlacement(tr, false, 0, false, replacementSource, 'global');
+
+        // The legacy CrossTileSymbolIndex/Placement pipeline never runs...
+        expect(addLayerSpy).not.toHaveBeenCalled();
+        // ...yet a valid (empty) placement is still produced, so the render path's
+        // unconditional reads of style.placement don't crash.
+        expect(style.pauseablePlacement.isDone()).toBeTruthy();
+        expect(style.placement).toBeTruthy();
+        expect(result).toBeFalsy();
+
+        expect(style.globalPlacement).toBeTruthy();
+        expect(placeSymbolsSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('reports needing another frame while a global-placement fade is still animating', async () => {
+        const map = new StubMap();
+        // @ts-expect-error - painter is not part of StubMap but required for _updatePlacement
+        map.painter = {scaleFactor: 1};
+        const replacementSource = {updateTime: 0};
+
+        const style = new Style(map);
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [{
+                "id": "symbol",
+                "type": "symbol",
+                "source": "geojson"
+            }]
+        });
+
+        await waitFor(style, 'style.load');
+
+        const tr = map.transform;
+        tr.resize(512, 512);
+
+        const FADE_DURATION = 300;
+        style.update({zoom: tr.zoom, fadeDuration: FADE_DURATION});
+
+        try {
+            // Warm up the legacy pauseablePlacement/placement pair (with no real symbol tiles yet)
+            // well before FADE_DURATION, so its own commit-time bookkeeping (lastPlacementChangeTime)
+            // settles at t=0 instead of overlapping the fade window we're about to test -- otherwise
+            // Placement#hasTransitions would report a transition for unrelated reasons and mask the bug.
+            browser.setNow(0);
+            style._updatePlacement(tr, false, FADE_DURATION, false, replacementSource, 'global');
+
+            // Build a real, non-colliding symbol and wire it onto a real Tile registered under the
+            // "symbol" layer's fqid, exactly as SymbolStyleLayer#placeSymbols looks it up.
+            const projection = getProjection({name: 'mercator'});
+            const collisionBoxArray = new CollisionBoxArray();
+            const bucket = createSymbolBucket('symbol', 'Test', 'abcde', collisionBoxArray, {globalPlacement: true});
+            bucket.populate([{feature: symbolPlacementFeature}], {iconDependencies: {}, glyphDependencies: {}});
+            const bucketData = performSymbolLayout(bucket, symbolPlacementStacks, symbolPlacementGlyphPositions, null, null, null, null, null, projection);
+            postRasterizationSymbolLayout(bucket, bucketData, null, null, null, null, projection, null, null, {});
+            bucket.bucketInstanceId = SymbolBucket.maxBucketInstanceId++;
+
+            const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
+            const tile = new Tile(tileID, 512, 0, {transform: {projection}});
+            tile.latestFeatureIndex = new FeatureIndex(tileID);
+            tile.collisionBoxArray = collisionBoxArray;
+            tile.buckets = {[style.getLayer('symbol').fqid]: bucket};
+
+            vi.spyOn(style, 'getLayerSourceCache').mockReturnValue({
+                getRenderableIds: () => [0],
+                getTileByID: () => tile,
+                _state: {getState: () => ({})},
+                placementRelations: new TilePlacementRelationsIndex()
+            });
+
+            // t=1000: the symbol has no colliding neighbor, so it places and starts a
+            // FADE_DURATION-long fade-in, referenced to this timestamp.
+            browser.setNow(1000);
+            style._updatePlacement(tr, false, FADE_DURATION, false, replacementSource, 'global');
+            expect(bucket.text.fade.running[0]).toEqual(1);
+
+            // t=1150: the camera has stopped (nothing else changed -- same transform, same
+            // replacementSource, no new symbol buckets), but the fade is only half done.
+            browser.setNow(1150);
+            const stillAnimating = style._updatePlacement(tr, false, FADE_DURATION, false, replacementSource, 'global');
+
+            expect(bucket.text.fade.running[0]).toEqual(1); // fade is genuinely still in flight
+            // Map._update() treats this as "nothing to do" and stops scheduling frames, freezing
+            // u_now (and therefore the shader's fade math) mid-animation.
+            expect(stillAnimating).toBe(true);
+        } finally {
+            browser.restoreNow();
+        }
+    });
+
+    test('returns true when symbol layer is added after load due to symbolBucketsChanged', async () => {
+        const map = new StubMap();
+        // @ts-expect-error - painter is not part of StubMap but required for _updatePlacement
+        map.painter = {scaleFactor: 1};
+        const replacementSource = {updateTime: 0};
+
+        const style = new Style(map);
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": []
+        });
+
+        await waitFor(style, 'style.load');
+
+        const tr = map.transform;
+        tr.resize(512, 512);
+
+        style.update({zoom: tr.zoom, fadeDuration: 0});
+        style._updatePlacement(tr, false, 0, false, replacementSource);
+
+        expect(style.pauseablePlacement.isDone()).toBeTruthy();
+
+        style.addLayer({
+            "id": "symbol",
+            "type": "symbol",
+            "source": "geojson"
+        });
+
+        style.update({zoom: tr.zoom, fadeDuration: 0});
+
+        // Spy on crossTileSymbolIndex.addLayer to return true (simulating new symbol buckets)
+        // This happens in real scenarios when tiles have symbol features
+        vi.spyOn(style.crossTileSymbolIndex, 'addLayer').mockReturnValue(true);
+
+        const result = style._updatePlacement(tr, false, 0, false, replacementSource);
+
+        expect(result).toBeTruthy();
+    });
+
+    test('returns true when transformChanged', async () => {
+        const map = new StubMap();
+        // @ts-expect-error - painter is not part of StubMap but required for _updatePlacement
+        map.painter = {scaleFactor: 1};
+        const replacementSource = {updateTime: 0};
+
+        const style = new Style(map);
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [{
+                "id": "symbol",
+                "type": "symbol",
+                "source": "geojson"
+            }]
+        });
+
+        await waitFor(style, 'style.load');
+
+        const tr = map.transform;
+        tr.resize(512, 512);
+
+        style.update({zoom: tr.zoom, fadeDuration: 0});
+        style._updatePlacement(tr, false, 0, false, replacementSource);
+
+        expect(style.pauseablePlacement.isDone()).toBeTruthy();
+
+        // Change transform to trigger transformChanged
+        tr.zoom = 5;
+
+        // Use fadeDuration > 0 so that setStale() is called when placement is
+        // considered stale due to transform change (line 4210-4211 in style.ts)
+        const result = style._updatePlacement(tr, false, 300, false, replacementSource);
+
+        expect(result).toBeTruthy();
+    });
+
+    test('returns true when replacementSourceChanged', async () => {
+        const map = new StubMap();
+        // @ts-expect-error - painter is not part of StubMap but required for _updatePlacement
+        map.painter = {scaleFactor: 1};
+
+        const style = new Style(map);
+        style.loadJSON({
+            "version": 8,
+            "sources": {
+                "geojson": {
+                    "type": "geojson",
+                    "data": {"type": "FeatureCollection", "features": []}
+                }
+            },
+            "layers": [{
+                "id": "symbol",
+                "type": "symbol",
+                "source": "geojson"
+            }]
+        });
+
+        await waitFor(style, 'style.load');
+
+        const tr = map.transform;
+        tr.resize(512, 512);
+
+        style.update({zoom: tr.zoom, fadeDuration: 0});
+        style._updatePlacement(tr, false, 0, false, {updateTime: 0});
+
+        expect(style.pauseablePlacement.isDone()).toBeTruthy();
+
+        // Change replacementSource updateTime to trigger replacementSourceChanged
+        const result = style._updatePlacement(tr, false, 300, false, {updateTime: 1});
+
+        expect(result).toBeTruthy();
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Style FRC init-time wiring
+//
+// Two integration points that aren't covered by the pure-function tests in
+// frc_coverage.test.ts:
+//   1. When a style loads with an hd_road_coverage layer, Style must create a
+//      dedicated SourceCache (renderSourceType: HdRoadCoverage) and stash an
+//      HdCoverageState on `_hdCoverage`. This is the moment the conflation
+//      pipeline turns on.
+//   2. When setConfigProperty changes `sdCoverageFadeRange` at runtime, the
+//      next call to style.updateFrcCoverageFadeRange() must pick up the new
+//      value and push it onto the painter. This is the contract the runtime
+//      toggle depends on.
+// ---------------------------------------------------------------------------
+
+describe('Style HD coverage source-cache wiring', () => {
+    const HD_COVERAGE_LAYER = 'hd_road_coverage';
+
+    // In test env HD is statically loaded, so _updateHdCoverageSourceCache always
+    // constructs an empty HdCoverageState on first call. The real signal that a
+    // coverage cache was created is `coverageSourceCaches[<source>]` being populated.
+
+    function loadStyleWithLayer(layer) {
+        const {style} = newStubStyle();
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON({
+            sources: {
+                'hd-roads': {
+                    type: 'vector',
+                    tiles: ['http://example.com/{z}/{x}/{y}.mvt']
+                }
+            },
+            layers: [layer]
+        }));
+        return style;
+    }
+
+    test('Style with no hd_road_coverage layer leaves coverageSourceCaches empty', async () => {
+        const style = loadStyleWithLayer({
+            id: 'just-a-fill',
+            type: 'fill',
+            source: 'hd-roads',
+            'source-layer': 'building'
+        });
+        await waitFor(style, 'style.load');
+        // State may exist (always-create), but no coverage caches inside.
+        const coverageKeys = Object.keys(style._sourceCaches).filter(k => k.startsWith('hd-road-coverage:'));
+        expect(coverageKeys.length).toBe(0);
+        if (style._hdCoverage) {
+            expect(Object.keys(style._hdCoverage.coverageSourceCaches).length).toBe(0);
+        }
+    });
+
+    test('Adding a fill layer with source-layer hd_road_coverage creates the state and cache', async () => {
+        const style = loadStyleWithLayer({
+            id: 'hd-coverage-helper',
+            type: 'fill',
+            source: 'hd-roads',
+            'source-layer': HD_COVERAGE_LAYER,
+            paint: {'fill-color': 'red', 'fill-opacity': 0}
+        });
+        await waitFor(style, 'style.load');
+        // Wait for HD Module to be loaded
+        await vi.waitUntil(() => style._hdCoverage !== null, {timeout: 2000});
+
+        expect(style._hdCoverage).not.toBeNull();
+        // The dedicated cache key is `hd-road-coverage:<sourceId>`.
+        const cacheKey = `hd-road-coverage:hd-roads`;
+        expect(style._sourceCaches[cacheKey]).toBeDefined();
+        // SourceCache has _renderSourceType === HdRoadCoverage (=3 per tile.ts).
+        expect(style._sourceCaches[cacheKey]._renderSourceType).toBe(3);
+        // State has a back-reference under coverageSourceCaches[sourceId].
+        expect(style._hdCoverage.coverageSourceCaches['hd-roads']).toBe(style._sourceCaches[cacheKey]);
+    });
+
+    test('Idempotent — second fill layer with same source/source-layer does not double up the cache', async () => {
+        const {style} = newStubStyle();
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON({
+            sources: {
+                'hd-roads': {type: 'vector', tiles: ['http://example.com/{z}/{x}/{y}.mvt']}
+            },
+            layers: [{
+                id: 'cov-a', type: 'fill', source: 'hd-roads', 'source-layer': HD_COVERAGE_LAYER
+            }, {
+                id: 'cov-b', type: 'fill', source: 'hd-roads', 'source-layer': HD_COVERAGE_LAYER
+            }]
+        }));
+        await waitFor(style, 'style.load');
+
+        const cacheKey = `hd-road-coverage:hd-roads`;
+        // Wait for HD module to be loaded
+        await vi.waitUntil(() => style._sourceCaches[cacheKey] !== undefined, {timeout: 2000});
+        expect(style._sourceCaches[cacheKey]).toBeDefined();
+        // Only one coverage cache total for this source.
+        const coverageKeys = Object.keys(style._sourceCaches).filter(k => k.startsWith('hd-road-coverage:'));
+        expect(coverageKeys.length).toBe(1);
+    });
+
+    test('Non-fill layer with the same source-layer does NOT create a coverage cache', async () => {
+        const style = loadStyleWithLayer({
+            id: 'cov-line',
+            type: 'line',
+            source: 'hd-roads',
+            'source-layer': HD_COVERAGE_LAYER
+        });
+        await waitFor(style, 'style.load');
+
+        const coverageKeys = Object.keys(style._sourceCaches).filter(k => k.startsWith('hd-road-coverage:'));
+        expect(coverageKeys.length).toBe(0);
+    });
+
+    test('Fill layer pointing at a NON-vector source does NOT create a coverage cache', async () => {
+        const {style} = newStubStyle();
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON({
+            sources: {
+                'gj': {type: 'geojson', data: {type: 'FeatureCollection', features: []}}
+            },
+            layers: [{
+                id: 'cov', type: 'fill', source: 'gj', 'source-layer': HD_COVERAGE_LAYER
+            }]
+        }));
+        await waitFor(style, 'style.load');
+
+        const coverageKeys = Object.keys(style._sourceCaches).filter(k => k.startsWith('hd-road-coverage:'));
+        expect(coverageKeys.length).toBe(0);
+    });
+});
+
+describe('Style FRC config update propagation', () => {
+    // Style.updateFrcCoverageFadeRange is the bridge between style.options
+    // (where setConfigProperty writes) and painter.frcCoverageFadeRange
+    // (where vector_tile_source reads). These tests verify that bridge:
+    //   - Default schema [0,0] → painter stays null.
+    //   - Setting the option to a valid range → painter picks it up.
+    //   - Resetting to [0,0] → painter goes back to null.
+    //   - Without a painter on the map, calling is a safe no-op.
+
+    function loadStyleWithSchema(opts = {}) {
+        const {style} = newStubStyle();
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+        style.loadJSON(createStyleJSON({
+            // fragment:false keeps schema on the root style, otherwise Style wraps
+            // it as an internal "basemap" import and setConfigProperty('') wouldn't apply.
+            fragment: false,
+            schema: {
+                sdCoverageFadeRange: {
+                    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+                    default: opts.defaultRange || [0, 0],
+                    type: 'number',
+                    array: true,
+                    minValue: 0,
+                    maxValue: 24
+                },
+                sdCoverageSourceLayers: {
+                    default: ['road', 'structure'],
+                    type: 'string',
+                    array: true
+                }
+            }
+        }));
+        return style;
+    }
+
+    function attachStubPainter(style) {
+        const painter = {frcCoverageFadeRange: null, frcCoverageSourceLayers: []};
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        style.map.painter = painter;
+        return painter;
+    }
+
+    test('Default schema [0,0] → painter.frcCoverageFadeRange stays null', async () => {
+        const style = loadStyleWithSchema();
+        await waitFor(style, 'style.load');
+        const painter = attachStubPainter(style);
+
+        style.updateFrcCoverageFadeRange();
+        expect(painter.frcCoverageFadeRange).toBeNull();
+    });
+
+    test('setConfigProperty([14,15]) → next updateFrcCoverageFadeRange pushes [14,15] onto painter', async () => {
+        const style = loadStyleWithSchema();
+        await waitFor(style, 'style.load');
+        const painter = attachStubPainter(style);
+
+        style.setConfigProperty('', 'sdCoverageFadeRange', [14, 15]);
+        style.updateFrcCoverageFadeRange();
+        expect(painter.frcCoverageFadeRange).toEqual([14, 15]);
+    });
+
+    test('Resetting config back to [0,0] → painter.frcCoverageFadeRange goes back to null', async () => {
+        const style = loadStyleWithSchema();
+        await waitFor(style, 'style.load');
+        const painter = attachStubPainter(style);
+
+        style.setConfigProperty('', 'sdCoverageFadeRange', [14, 15]);
+        style.updateFrcCoverageFadeRange();
+        expect(painter.frcCoverageFadeRange).toEqual([14, 15]);
+
+        style.setConfigProperty('', 'sdCoverageFadeRange', [0, 0]);
+        style.updateFrcCoverageFadeRange();
+        expect(painter.frcCoverageFadeRange).toBeNull();
+    });
+
+    test('Changing sdCoverageSourceLayers updates painter.frcCoverageSourceLayers', async () => {
+        const style = loadStyleWithSchema();
+        await waitFor(style, 'style.load');
+        const painter = attachStubPainter(style);
+
+        // Source layers only get pushed when fadeRange is active.
+        style.setConfigProperty('', 'sdCoverageFadeRange', [14, 15]);
+        style.setConfigProperty('', 'sdCoverageSourceLayers', ['(sd-traffic)traffic']);
+        style.updateFrcCoverageFadeRange();
+        expect(painter.frcCoverageSourceLayers).toEqual(['(sd-traffic)traffic']);
+    });
+
+    test('updateFrcCoverageFadeRange is a safe no-op when map.painter is undefined', async () => {
+        const style = loadStyleWithSchema({defaultRange: [14, 15]});
+        await waitFor(style, 'style.load');
+        // Deliberately do NOT attach a painter.
+        expect(style.map.painter).toBeUndefined();
+        // Must not throw.
+        expect(() => style.updateFrcCoverageFadeRange()).not.toThrow();
+    });
 });

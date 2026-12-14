@@ -5,7 +5,10 @@
       "pixelRatio": 2,
       "width": 360,
       "height": 120,
-      "allowed": 0.00955
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00955},
+        {"platform-tag-contains": "native-android", "threshold": 0.032}
+      ]
     }
   },
   "center": [

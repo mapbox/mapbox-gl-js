@@ -2,7 +2,7 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.00085,
+      
       "height": 1024,
       "width": 1024,
       "operations": [
@@ -12,6 +12,9 @@
           "exaggeration": 1.0
         }],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00085}
       ]
     }
   },

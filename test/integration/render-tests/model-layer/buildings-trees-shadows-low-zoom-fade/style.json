@@ -2,9 +2,12 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.00085,
+      
       "height": 512,
-      "width": 512
+      "width": 512,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00085}
+      ]
     }
   },
   "fog": {
@@ -125,7 +128,7 @@
             "green"]
         ],
         "model-color-mix-intensity": 0.2,
-        "model-cutoff-fade-range": 0.2
+        "model-cutoff-fade-range": 0.5
       }
     },
     {

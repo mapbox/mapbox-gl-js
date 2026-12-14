@@ -18,6 +18,10 @@
           200,
           700
         ]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-892"],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "not-implemented: symbol queries above the horizon in gl-js - GLJS-892"}
       ]
     }
   },

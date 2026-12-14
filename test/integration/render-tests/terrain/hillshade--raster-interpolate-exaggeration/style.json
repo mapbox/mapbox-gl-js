@@ -4,7 +4,9 @@
     "test": {
       "height": 256,
       "width": 256,
-      "allowed": 0.0005
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0005}
+      ]
     }
   },
   "center": [-113.26903, 35.9954],

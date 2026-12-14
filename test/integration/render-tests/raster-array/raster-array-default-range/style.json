@@ -6,7 +6,11 @@
       "height": 256,
       "operations": [
         ["wait"]
-      ]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "native-android", "threshold": 0.0004}
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4297"]
     }
   },
   "center": [

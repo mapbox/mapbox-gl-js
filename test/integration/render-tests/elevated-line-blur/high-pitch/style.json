@@ -2,9 +2,12 @@
   "version": 8,
   "metadata": {
     "test": {
+      "image-threshold": [
+        {"platform-tag-contains": "native-linux", "threshold": 0.0008}
+      ],
       "width": 112,
       "height": 64,
-      "allowed": 0.00075
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1494"]
     }
   },
   "sources": {

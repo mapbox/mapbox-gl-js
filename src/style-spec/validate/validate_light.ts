@@ -1,6 +1,7 @@
 import ValidationError from '../error/validation_error';
 import {getType, isObject} from '../util/get_type';
 import validate from './validate';
+import {TRANSITION_KEY_RE, USE_THEME_KEY_RE} from '../util/properties';
 
 import type {StyleReference} from '../reference/latest';
 import type {StyleSpecification} from '../types';
@@ -29,11 +30,11 @@ export default function validateLight(options: LightValidatorOptions): Validatio
 
     let errors: ValidationError[] = [];
     for (const key in light) {
-        const transitionMatch = key.match(/^(.*)-transition$/);
-        const useThemeMatch = key.match(/^(.*)-use-theme$/);
+        const transitionMatch = key.match(TRANSITION_KEY_RE);
+        const useThemeMatch = key.match(USE_THEME_KEY_RE);
 
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        if (useThemeMatch && lightSpec[useThemeMatch[1]]) {
+        if (useThemeMatch && lightSpec[useThemeMatch[1]!]) {
             errors = errors.concat(validate({
                 key,
                 value: light[key],
@@ -42,7 +43,7 @@ export default function validateLight(options: LightValidatorOptions): Validatio
                 styleSpec
             }));
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        } else if (transitionMatch && lightSpec[transitionMatch[1]] && lightSpec[transitionMatch[1]].transition) {
+        } else if (transitionMatch && lightSpec[transitionMatch[1]!] && lightSpec[transitionMatch[1]!]!.transition) {
             errors = errors.concat(validate({
                 key,
                 value: light[key],

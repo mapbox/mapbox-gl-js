@@ -4,7 +4,6 @@
     "test": {
       "debug": true,
       "height": 256,
-      "allowed": 0.02975,
       "operations": [
         [
           "addCustomSource",
@@ -24,6 +23,9 @@
           }
         ],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.02975}
       ]
     }
   },

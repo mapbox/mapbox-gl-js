@@ -1,0 +1,61 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 32,
+      "height": 64,
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2134"],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "bug: with icon-text-fit and vertical text, gl-js draws the layout icon when the icon-image of the active appearance does not exist - GLJS-2134"}
+      ]
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+    "type": "FeatureCollection",
+    "features": [{
+        "type": "Feature",
+        "properties": {
+            "anchor": "center"
+        },
+        "geometry": {
+            "type": "Point", 
+            "coordinates": [ 0, 0 ]
+        }
+    }]
+      }
+    }
+  },
+  "sprite": "local://sprites/stretch",
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "text-field": "ホテル",
+        "text-font": [
+          "literal",
+          [
+            "NotoCJK"
+          ]
+        ],
+        "text-writing-mode": ["vertical"],
+        "icon-text-fit": "both",
+        "icon-image": "nine-part-content"
+      },
+      "appearances": [
+        {
+          "name": "test",
+          "condition": true,
+          "properties": {
+            "icon-image": "non-existent"
+          }
+        }
+      ]
+    }
+  ]
+}

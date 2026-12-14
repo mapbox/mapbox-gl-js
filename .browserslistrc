@@ -1,7 +1,26 @@
->0.2%,
-not dead,
-not op_mini all,
-not chrome < 56,
-not safari < 15,
-not android < 56,
-not ios < 15
+# Mapbox GL JS - Supported Browsers
+# ==================================
+# Static list based on required features:
+#   - WebGL 2
+#   - Worker type:'module'
+#   - Promise.allSettled
+#   - Object.hasOwn
+#   - Array.at
+#   - async/await
+#   - AbortSignal.throwIfAborted()
+#
+#   Browser        | Limiting Feature          | Min
+#   ---------------|---------------------------|----
+#   Chrome         | AbortSignal.throwIfAborted() | 100
+#   Safari         | Array.at                  | 15.4
+#   Firefox        | Object.hasOwn             | 115
+#   Edge           | AbortSignal.throwIfAborted() | 100
+#   Chrome Android | AbortSignal.throwIfAborted() | 100
+#   iOS Safari     | Array.at                  | 15.4
+
+chrome >= 100
+safari >= 15.4
+firefox >= 115
+edge >= 100
+and_chr >= 100
+ios_saf >= 15.4

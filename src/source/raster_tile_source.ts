@@ -1,15 +1,18 @@
-import {getExpiryDataFromHeaders, pick} from '../util/util';
+import {parseExpiryData, pick} from '../util/util';
 import {getImage, ResourceType} from '../util/ajax';
 import {Event, ErrorEvent, Evented} from '../util/evented';
-import loadTileJSON from './load_tilejson';
+import loadTileJSON, {parseTileJSONRequest} from './load_tilejson';
 import {postTurnstileEvent} from '../util/mapbox';
 import TileBounds from './tile_bounds';
 import browser from '../util/browser';
 import {cacheEntryPossiblyAdded} from '../util/tile_request_cache';
 import {makeFQID} from '../util/fqid';
 import Texture from '../render/texture';
+import {resolveTileProvider, loadTileProvider, processTileJSON} from './tile_provider';
 
-import type {ISource, SourceEvents, SourceRasterLayer} from './source';
+import type {TileProvider} from './tile_provider';
+import type {ISource, SourceEvents} from './source';
+import type {SourceRasterLayer, TileJSON} from '../types/tilejson';
 import type {OverscaledTileID} from './tile_id';
 import type {Map} from '../ui/map';
 import type Dispatcher from '../util/dispatcher';
@@ -19,7 +22,7 @@ import type {Cancelable} from '../types/cancelable';
 import type {
     RasterSourceSpecification,
     RasterDEMSourceSpecification,
-    RasterArraySourceSpecification
+    RasterArraySourceSpecification,
 } from '../style-spec/types';
 
 /**
@@ -45,11 +48,12 @@ import type {
  */
 class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements ISource<T> {
     type: T;
+    provider?: string;
     id: string;
-    scope: string;
+    scope!: string;
     minzoom: number;
     maxzoom: number;
-    url: string;
+    url!: string;
     scheme: string;
     attribution: string | undefined;
     // eslint-disable-next-line camelcase
@@ -67,12 +71,13 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
     roundZoom: boolean | undefined;
     reparseOverscaled: boolean | undefined;
     dispatcher: Dispatcher;
-    map: Map;
-    tiles: Array<string>;
+    map!: Map;
+    tiles!: Array<string>;
 
     _loaded: boolean;
-    _options: RasterSourceSpecification | RasterDEMSourceSpecification | RasterArraySourceSpecification;
+    _options: (RasterSourceSpecification | RasterDEMSourceSpecification | RasterArraySourceSpecification) & {provider?: string | false};
     _tileJSONRequest: Cancelable | null | undefined;
+    _tileProvider?: TileProvider<ArrayBuffer | ImageBitmap>;
 
     prepare: undefined;
     afterUpdate: undefined;
@@ -92,7 +97,7 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
         this.tileSize = 512;
         this._loaded = false;
 
-        this._options = Object.assign({type: 'raster'}, options);
+        this._options = {type: 'raster', ...(options as Omit<typeof options, 'type'>)};
         Object.assign(this, pick(options, ['url', 'scheme', 'tileSize']));
     }
 
@@ -100,7 +105,8 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
         this._loaded = false;
         this.fire(new Event('dataloading', {dataType: 'source'}));
         const worldview = this.map.getWorldview();
-        this._tileJSONRequest = loadTileJSON(this._options, this.map._requestManager, null, worldview, (err, tileJSON) => {
+
+        const done = (err?: Error | null, tileJSON?: TileJSON | null) => {
             this._tileJSONRequest = null;
             this._loaded = true;
             if (err) {
@@ -113,7 +119,7 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
                     this.rasterLayerIds = this.rasterLayers.map(layer => layer.id);
                 }
 
-                this.tileBounds = TileBounds.fromTileJSON(tileJSON);
+                this.tileBounds = new TileBounds(tileJSON);
                 postTurnstileEvent(tileJSON.tiles);
 
                 // `content` is included here to prevent a race condition where `Style#updateSources` is called
@@ -124,7 +130,67 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
             }
 
             if (callback) callback(err);
+        };
+
+        this.provider = typeof this._options.provider === 'string' ? this._options.provider : undefined;
+        this._tileProvider = undefined;
+        const tileProvider = resolveTileProvider(this._options);
+
+        if (tileProvider instanceof Error) {
+            this._loaded = true;
+            this.fire(new ErrorEvent(tileProvider));
+            if (callback) callback();
+            return;
+        }
+
+        if (this.provider && !tileProvider) {
+            this._loaded = true;
+            this.fire(new ErrorEvent(new Error(`TileProvider "${this.provider}" is not registered`)));
+            if (callback) callback();
+            return;
+        }
+
+        if (tileProvider) {
+            this._tileJSONRequest = this.loadTileJSONWithProvider(tileProvider, done);
+            return;
+        }
+
+        this._tileJSONRequest = loadTileJSON(this._options, this.map._requestManager, null, worldview, done);
+    }
+
+    loadTileJSONWithProvider(tileProvider: {name: string; url: string}, callback: Callback<TileJSON>): Cancelable {
+        this.provider = tileProvider.name;
+        const controller = new AbortController();
+
+        const load = async () => {
+            const {request, options} = await parseTileJSONRequest(this._options, this.map._requestManager, controller.signal);
+            if (controller.signal.aborted) return;
+
+            const ProviderClass = await loadTileProvider(tileProvider.name, tileProvider.url);
+            if (controller.signal.aborted) return;
+
+            const provider = new ProviderClass(options);
+            let tileJSON: Partial<TileJSON> | null = null;
+            if (provider.load && request) {
+                tileJSON = await provider.load({request});
+                if (controller.signal.aborted) return;
+            }
+            this._tileProvider = provider;
+
+            const result = processTileJSON(this._options, tileJSON, this.map._requestManager);
+            if (result instanceof Error) {
+                callback(result);
+            } else {
+                callback(null, result);
+            }
+        };
+
+        load().catch((err) => {
+            if (controller.signal.aborted) return;
+            callback(new Error(`Could not load tile provider ${tileProvider.name}`, {cause: err}));
         });
+
+        return {cancel: () => controller.abort()};
     }
 
     loaded(): boolean {
@@ -145,7 +211,7 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
     reload() {
         this.cancelTileJSONRequest();
         const fqid = makeFQID(this.id, this.scope);
-        this.load(() => this.map.style.clearSource(fqid));
+        this.load(() => this.map.style!.clearSource(fqid));
     }
 
     /**
@@ -192,49 +258,156 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
         return this;
     }
 
+    /**
+     * Sets the source `minzoom` property and re-renders the map.
+     *
+     * @param {number} minzoom The minimum zoom level for which the source has tiles.
+     * @returns {RasterTileSource} Returns itself to allow for method chaining.
+     * @example
+     * map.addSource('source-id', {
+     *     type: 'raster',
+     *     url: 'mapbox://mapbox.satellite'
+     * });
+     *
+     * // Show no tiles from this source below zoom level 4.
+     * map.getSource('source-id').setMinzoom(4);
+     */
+    setMinzoom(minzoom: number): this {
+        this._options.minzoom = minzoom;
+        this.reload();
+
+        return this;
+    }
+
+    /**
+     * Sets the source `maxzoom` property and re-renders the map.
+     *
+     * @param {number} maxzoom The maximum zoom level for which the source has tiles. Above this zoom level, the map overscales the tiles from this level.
+     * @returns {RasterTileSource} Returns itself to allow for method chaining.
+     * @example
+     * map.addSource('source-id', {
+     *     type: 'raster',
+     *     url: 'mapbox://mapbox.satellite'
+     * });
+     *
+     * // Overscale the tiles of zoom level 10 at higher zoom levels.
+     * map.getSource('source-id').setMaxzoom(10);
+     */
+    setMaxzoom(maxzoom: number): this {
+        this._options.maxzoom = maxzoom;
+        this.reload();
+
+        return this;
+    }
+
     onRemove(_: Map) {
         this.cancelTileJSONRequest();
     }
 
     serialize(): RasterSourceSpecification | RasterDEMSourceSpecification | RasterArraySourceSpecification {
-        return Object.assign({}, this._options);
+        return {...this._options};
     }
 
     hasTile(tileID: OverscaledTileID): boolean {
         return !this.tileBounds || this.tileBounds.contains(tileID.canonical);
     }
 
-    loadTile(tile: Tile, callback: Callback<undefined>) {
+    // eslint-disable-next-line @typescript-eslint/no-misused-promises
+    async loadTile(tile: Tile, callback: Callback<undefined>): Promise<void> {
         const use2x = browser.devicePixelRatio >= 2;
         const url = this.map._requestManager.normalizeTileURL(tile.tileID.canonical.url(this.tiles, this.scheme), use2x, this.tileSize);
-        tile.request = getImage(this.map._requestManager.transformRequest(url, ResourceType.Tile), (error, data, responseHeaders) => {
-            delete tile.request;
+        const controller = new AbortController();
+        tile.request = controller;
 
-            if (tile.aborted) {
-                tile.state = 'unloaded';
+        if (this._tileProvider) {
+            // eslint-disable-next-line @typescript-eslint/no-floating-promises
+            this.loadTileWithProvider(tile, this._tileProvider, url, controller, callback);
+        } else {
+            try {
+                const request = await this.map._requestManager.transformRequest(url, ResourceType.Tile, controller.signal);
+                if (controller.signal.aborted) {
+                    delete tile.request;
+                    return callback(null);
+                }
+
+                const {data, headers} = await getImage(request, controller.signal);
+                delete tile.request;
+
+                // A cancelled request rejects AbortError and lands in the catch, so only tile.aborted
+                // can reach here.
+                if (tile.aborted) return callback(null);
+
+                const expiryData = parseExpiryData(headers);
+                if (this.map._refreshExpiredTiles) tile.setExpiryData(expiryData);
+                tile.setTexture(data, this.map.painter);
+                tile.state = 'loaded';
+
+                cacheEntryPossiblyAdded(this.dispatcher);
+                callback(null);
+            } catch (err) {
+                delete tile.request;
+
+                if (controller.signal.aborted) return callback(null);
+
+                tile.state = 'errored';
+                callback(err as Error);
+            }
+        }
+    }
+
+    async loadTileWithProvider(tile: Tile, provider: TileProvider<ArrayBuffer | ImageBitmap>, url: string, controller: AbortController, callback: Callback<undefined>) {
+        const {z, x, y} = tile.tileID.canonical;
+        try {
+            const request = await this.map._requestManager.transformRequest(url, ResourceType.Tile, controller.signal);
+            if (controller.signal.aborted) return callback(null);
+
+            const response = await provider.loadTile({z, x, y}, {request, signal: controller.signal});
+
+            if (controller.signal.aborted) return callback(null);
+
+            if (response == null) {
+                const err: Error & {status?: number} = new Error('Tile not found');
+                err.status = 404;
+                tile.state = 'errored';
+                return callback(err);
+            }
+
+            if (response.data == null) {
+                tile.state = 'loaded';
                 return callback(null);
             }
 
-            if (error) {
-                tile.state = 'errored';
-                return callback(error);
-            }
+            const imageBitmap = response.data instanceof ImageBitmap ?
+                response.data :
+                await createImageBitmap(new Blob([response.data]));
 
-            if (!data) return callback(null);
+            if (controller.signal.aborted) return callback(null);
 
-            const expiryData = getExpiryDataFromHeaders(responseHeaders);
-            if (this.map._refreshExpiredTiles) tile.setExpiryData(expiryData);
-            tile.setTexture(data, this.map.painter);
+            tile.setTexture(imageBitmap, this.map.painter);
             tile.state = 'loaded';
 
-            cacheEntryPossiblyAdded(this.dispatcher);
+            if (this.map._refreshExpiredTiles) {
+                tile.setExpiryData({
+                    cacheControl: response.cacheControl,
+                    expires: response.expires,
+                });
+            }
+
+            // Tiles provider bypasses mapbox-tiles CacheStorage because
+            // it's not yet integrated with the cache management.
             callback(null);
-        });
+        } catch (err) {
+            if (controller.signal.aborted) return callback(null);
+            tile.state = 'errored';
+            callback(new Error(`Could not load tile from ${url}`, {cause: err}));
+        } finally {
+            delete tile.request;
+        }
     }
 
     abortTile(tile: Tile, callback?: Callback<undefined>) {
         if (tile.request) {
-            tile.request.cancel();
+            tile.request.abort();
             delete tile.request;
         }
         if (callback) callback();
@@ -242,7 +415,7 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
 
     unloadTile(tile: Tile, callback?: Callback<undefined>) {
         // Cache the tile texture to avoid re-allocating Textures if they'll just be reloaded
-        if (tile.texture && tile.texture instanceof Texture) {
+        if ((tile.texture && tile.texture instanceof Texture) || tile.demTexture) {
             // Clean everything else up owned by the tile, but preserve the texture.
             // Destroy first to prevent racing with the texture cache being popped.
             tile.destroy(false);
@@ -250,6 +423,9 @@ class RasterTileSource<T = 'raster'> extends Evented<SourceEvents> implements IS
             // Save the texture to the cache
             if (tile.texture && tile.texture instanceof Texture) {
                 this.map.painter.saveTileTexture(tile.texture);
+            }
+            if (tile.demTexture) {
+                this.map.painter.saveTileTexture(tile.demTexture);
             }
         } else {
             tile.destroy();

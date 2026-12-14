@@ -2,9 +2,14 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.00051,
+      
       "width": 512,
-      "height": 512
+      "height": 512,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00051},
+        {"platform-tag-contains": "native-android-gl-mali", "threshold": 0.0025},
+        {"platform-tag-contains": "swiftshader", "threshold": 0.00065}
+      ]
     }
   },
   "lights": [

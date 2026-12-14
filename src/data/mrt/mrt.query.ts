@@ -40,18 +40,16 @@ export function getPointXY([x, y]: [number, number], bandView: TBandViewRGBA, {s
         return null;
     }
 
-    let output: unknown[] = [];
+    let output: ArrayLike<number> & {[index: number]: number} = [];
     if (scaled) {
         output = [];
     } else {
-        const Ctor = bandView.data.constructor;
-        // @ts-expect-error This expression is not constructable.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
+        const Ctor = bandView.data.constructor as new (size: number) => typeof bandView.data;
         output = new Ctor(dimension);
     }
 
     for (let i = 0; i < dimension; i++) {
-        const rawValue = data[dimension * pointIndex + i];
+        const rawValue = data[dimension * pointIndex + i]!;
         const scaledValue = rawValue * scale + offset;
         // round to 12 decimal digits https://mapbox.atlassian.net/browse/RASTER-2768
         output[i] = Math.round(1e12 * scaledValue) / 1e12;

@@ -14,7 +14,7 @@ const REGEX_PATTERNS = {
     API_KEY: /pk\..*?"/g,
     LOCAL_JS_SCRIPT: /<script src="(.*)mapbox-gl(.*)\.js"><\/script>/g,
     LOCAL_CSS_LINK: /<link rel="stylesheet"(.*)mapbox-gl\.css"(.*)\/>/g,
-    LOCAL_ESM_SCRIPT: /import mapbox from '\.\.\/dist\/esm-dev\/mapbox-gl\.js';/g
+    LOCAL_ESM_SCRIPT: /from '\.\.\/dist\/esm-dev\/mapbox-gl\.js'/g
 };
 
 /**
@@ -59,7 +59,8 @@ const pages = [
     },
     {
         "key": "mapbox-gl-rtl-text",
-        "title": "Add support for right-to-left scripts"
+        "title": "Add support for right-to-left scripts",
+        "url": "./debug/rtl-text.html"
     },
     {
         "key": "heatmap-layer",
@@ -94,16 +95,6 @@ const pages = [
         "url": "./debug/extrusion-query.html"
     },
     {
-        "key": "projections",
-        "title": "Projections",
-        "url": "./debug/projections.html"
-    },
-    {
-        "key": "featurestate",
-        "title": "Feature state",
-        "url": "./debug/featurestate.html"
-    },
-    {
         "key": "markers",
         "title": "Markers",
         "url": "./debug/markers.html"
@@ -112,11 +103,6 @@ const pages = [
         "key": "video",
         "title": "Video",
         "url": "./debug/video.html"
-    },
-    {
-        "key": "globe-with-video",
-        "title": "Globe with Video",
-        "url": "./debug/globe-with-video.html"
     },
     {
         "key": "interactions",
@@ -134,9 +120,9 @@ const pages = [
         "url": "./debug/raster-array.html"
     },
     {
-        "key": "esm",
-        "title": "ESM Bundle",
-        "url": "./debug/esm.html"
+        "key": "umd",
+        "title": "UMD Bundle",
+        "url": "./debug/umd.html"
     }
 ];
 
@@ -144,12 +130,14 @@ const versions = {
     'latest': {}
 };
 
-for (const [version, metadata] of Object.entries(mapboxglVersions)) {
-    versions[version] = metadata;
-}
-
 // Wait for DOMContentLoaded
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+    const mapboxglVersions = await fetch('https://api.mapbox.com/mapbox-gl-js/versions.json').then(res => res.json());
+
+    for (const [version, metadata] of Object.entries(mapboxglVersions)) {
+        versions[version] = metadata;
+    }
+
     const titleItem = document.querySelector('#title');
     const titleElement = document.querySelector('#title-text');
     const titleDropdown = document.querySelector('#title .dropdown');
@@ -209,7 +197,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return doc
             .replace(REGEX_PATTERNS.LOCAL_JS_SCRIPT, `<script src="${jsUrl}"></script>`)
             .replace(REGEX_PATTERNS.LOCAL_CSS_LINK, `<link rel="stylesheet" href="${cssUrl}" />`)
-            .replace(REGEX_PATTERNS.LOCAL_ESM_SCRIPT, `import mapbox from './dist/esm-min/mapbox-gl.js';`);
+            .replace(REGEX_PATTERNS.LOCAL_ESM_SCRIPT, `from './dist/esm/mapbox-gl.js'`);
     }
 
     /**

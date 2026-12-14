@@ -175,6 +175,43 @@ test('TouchZoomRotateHandler starts zoom immediately when rotation disabled', ()
     map.remove();
 });
 
+test('TouchZoomRotateHandler does not fire tap-drag zoom when disableTapDragZoom() called', () => {
+    const map = createMap();
+    const target = map.getCanvas();
+    map.touchZoomRotate.disableTapDragZoom();
+
+    const zoom = vi.fn();
+    map.on('zoom', zoom);
+
+    // first tap
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.touchstart(target, {touches: [constructTouch(target, {target, identifier: 1, clientX: 0, clientY: 0})]});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.touchend(target, {touches: [], changedTouches: [constructTouch(target, {target, identifier: 1, clientX: 0, clientY: 0})]});
+    map._renderTaskQueue.run();
+
+    // second tap, holding and dragging vertically — would normally trigger tap-drag zoom
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.touchstart(target, {touches: [constructTouch(target, {target, identifier: 2, clientX: 0, clientY: 0})]});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.touchmove(target, {touches: [constructTouch(target, {target, identifier: 2, clientX: 0, clientY: 100})]});
+    map._renderTaskQueue.run();
+
+    expect(zoom).not.toHaveBeenCalled();
+    expect(map.touchZoomRotate.isEnabled()).toBeTruthy();
+
+    map.remove();
+});
+
+test('TouchZoomRotateHandler enableTapDragZoom restores the gesture after disableTapDragZoom', () => {
+    const map = createMap();
+    map.touchZoomRotate.disableTapDragZoom();
+    expect(map.handlers._handlersById.tapDragZoom.isEnabled()).toBeFalsy();
+    map.touchZoomRotate.enableTapDragZoom();
+    expect(map.handlers._handlersById.tapDragZoom.isEnabled()).toBeTruthy();
+    map.remove();
+});
+
 test('TouchZoomRotateHandler adds css class used for disabling default touch behavior in some browsers', () => {
     const map = createMap();
 
@@ -301,6 +338,52 @@ test('TouchZoomRotateHandler does not zoom when touching an element not on the m
     map._renderTaskQueue.run();
     expect(zoom).not.toHaveBeenCalled();
     expect(zoomend).not.toHaveBeenCalled();
+
+    map.remove();
+});
+
+test('TouchZoomRotateHandler isRotationEnabled reflects disableRotation/enableRotation', () => {
+    const map = createMap();
+    expect(map.touchZoomRotate.isRotationEnabled()).toEqual(true);
+
+    map.touchZoomRotate.disableRotation();
+    expect(map.touchZoomRotate.isRotationEnabled()).toEqual(false);
+
+    map.touchZoomRotate.enableRotation();
+    expect(map.touchZoomRotate.isRotationEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('TouchZoomRotateHandler isEnabled reflects rotation and tap-drag-zoom independently of the base zoom state', () => {
+    const map = createMap();
+    expect(map.touchZoomRotate.isEnabled()).toEqual(true);
+
+    map.touchZoomRotate.disable();
+    expect(map.touchZoomRotate.isEnabled()).toEqual(false);
+
+    // rotation alone still enabled -> overall still enabled
+    map.touchZoomRotate.enable();
+    map.touchZoomRotate.disableRotation();
+    expect(map.touchZoomRotate.isEnabled()).toEqual(true);
+
+    // tap-drag-zoom alone disabled, rotation still enabled -> overall still enabled
+    map.touchZoomRotate.enableRotation();
+    map.touchZoomRotate.disableTapDragZoom();
+    expect(map.touchZoomRotate.isEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('TouchZoomRotateHandler isTapDragZoomEnabled reflects disableTapDragZoom/enableTapDragZoom', () => {
+    const map = createMap();
+    expect(map.touchZoomRotate.isTapDragZoomEnabled()).toEqual(true);
+
+    map.touchZoomRotate.disableTapDragZoom();
+    expect(map.touchZoomRotate.isTapDragZoomEnabled()).toEqual(false);
+
+    map.touchZoomRotate.enableTapDragZoom();
+    expect(map.touchZoomRotate.isTapDragZoomEnabled()).toEqual(true);
 
     map.remove();
 });

@@ -1,12 +1,12 @@
 /**
  * We need to keep TypeScript definitions of the `mrt.esm.js` in a separate file
- * because `dts-bundle-generator` does not support referencing types from JavaScript files.
+ * because the `.d.ts` bundler does not support referencing types from JavaScript files.
  *
  * To generate the TypeScript definitions, run:
  * npx tsc --allowJs --declaration --emitDeclarationOnly --outDir . --removeComments mrt.esm.js
  */
 
-import type Pbf from 'pbf';
+import type {PbfReader} from 'pbf';
 import type {LRUCache} from '../../util/lru';
 import type {
     TArrayLike,
@@ -24,7 +24,7 @@ import type {
 export type {TBandViewRGBA};
 
 export namespace MapboxRasterTile {
-    function setPbf(_Pbf: typeof Pbf): void;
+    function setPbf(_Pbf: typeof PbfReader): void;
     function performDecoding(buf: ArrayBufferLike, decodingBatch: TProcessingBatch): Promise<TDecodingResult[]>;
 }
 
@@ -35,7 +35,7 @@ export class MRTDecodingBatch {
     _onComplete: (err: Error, results: TDecodingResult[]) => void;
     _finalized: boolean;
     cancel(): void;
-    complete(err: Error, result: TDecodingResult[]): void;
+    complete(err?: Error | null, result?: TDecodingResult[] | null): void;
 }
 
 export class MRTError extends Error {

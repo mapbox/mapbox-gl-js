@@ -4,7 +4,6 @@
     "test": {
       "width": 1000,
       "height": 512,
-      "allowed": 0.08,
       "showTerrainWireframe": true,
       "interactive": false,
       "operations": [
@@ -16,6 +15,10 @@
         ["wait", 1500],
         ["setZoom", 5.13 ],
         ["wait", 1500]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-1642"],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.08}
       ]
     }
   },

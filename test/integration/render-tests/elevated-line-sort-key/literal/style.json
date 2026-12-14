@@ -3,7 +3,8 @@
   "metadata": {
     "test": {
       "height": 32,
-      "width": 32
+      "width": 32,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1494"]
     }
   },
   "center": [0, 0],

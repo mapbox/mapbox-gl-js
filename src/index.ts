@@ -1,6 +1,5 @@
-import {PerformanceUtils} from './util/performance';
-import assert from 'assert';
-import {supported} from '@mapbox/mapbox-gl-supported';
+import assert from './style-spec/util/assert';
+import {isSupported as supported} from '@mapbox/mapbox-gl-supported';
 import {version} from '../package.json';
 import {Map} from './ui/map';
 import NavigationControl from './ui/control/navigation_control';
@@ -16,20 +15,24 @@ import LngLat, {LngLatBounds} from './geo/lng_lat';
 import Point from '@mapbox/point-geometry';
 import MercatorCoordinate from './geo/mercator_coordinate';
 import {Evented} from './util/evented';
-import config from './util/config';
-import {Debug} from './util/debug';
-import {isSafari} from './util/util';
-import {setRTLTextPlugin, getRTLTextPluginStatus} from './source/rtl_text_plugin';
-import WorkerPool from './util/worker_pool';
+import config, {setAccessToken, setBaseApiUrl, setMaxParallelImageRequests, getDracoUrl, setDracoUrl, getMeshoptUrl, setMeshoptUrl, getBuildingGenUrl, setBuildingGenUrl} from './util/config';
+import {addTileProvider} from './source/tile_provider';
+import {getWorkerCount, setWorkerCount} from './util/worker_pool';
 import WorkerClass from './util/worker_class';
 import {prewarm, clearPrewarmedResources} from './util/worker_pool_factory';
 import {clearTileCache} from './util/tile_request_cache';
-import {WorkerPerformanceUtils} from './util/worker_performance_utils';
 import {FreeCameraOptions} from './ui/free_camera';
-import {getDracoUrl, setDracoUrl, setMeshoptUrl, getMeshoptUrl} from '../3d-style/util/loaders';
 import browser from './util/browser';
+import {isMapboxHTTPCDNURL} from './util/mapbox_url';
+import {setSdkInfo, setBundleDistribution} from './util/mapbox';
 
 import type {Class} from './types/class';
+
+// Detect whether this UMD/CSP bundle was served from the Mapbox CDN (telemetry only).
+// Classic scripts expose their URL via `document.currentScript`; the `typeof document`
+// guard keeps the bundle importable in Node/SSR.
+const currentScript = typeof document !== 'undefined' ? document.currentScript as HTMLScriptElement | null : null;
+setBundleDistribution(currentScript && currentScript.src && isMapboxHTTPCDNURL(currentScript.src) ? 'cdn' : 'other');
 
 // Explicit type re-exports
 export type * from './ui/events';
@@ -38,20 +41,22 @@ export type * from './source/source_types';
 export type * from './types/deprecated-aliases';
 
 export type {PointLike} from './types/point-like';
-export type {PluginStatus} from './source/rtl_text_plugin';
 
 export type {Event, ErrorEvent} from './util/evented';
 export type {GeoJSONFeature, TargetFeature} from './util/vectortile_to_geojson';
 export type {InteractionEvent} from './ui/interactions';
 export type {PaddingOptions} from './geo/edge_insets';
-export type {RequestParameters} from './util/ajax';
-export type {RequestTransformFunction, ResourceType} from './util/mapbox';
+export type {RequestParameters, RequestTransformFunction, ResourceType} from './util/ajax';
+export type {PerformanceStatisticsOptions, PerformanceStatistics} from './util/performance_statistics';
 export type {LngLatLike, LngLatBoundsLike} from './geo/lng_lat';
 
 export type {FeatureSelector} from './style/style';
 export type {StyleImageInterface} from './style/style_image';
-export type {CustomLayerInterface} from './style/style_layer/custom_style_layer';
+export type {CustomLayerInterface, CustomLayerRenderParameters} from './style/style_layer/custom_style_layer';
 export type {CustomSourceInterface} from './source/custom_source';
+export type {CanvasSourceSpecification} from './source/canvas_source';
+export type {TileProvider, TileDataResponse} from './source/tile_provider';
+export type {TileJSON} from './types/tilejson';
 
 export type {Anchor} from './ui/anchor';
 export type {PopupOptions} from './ui/popup';
@@ -61,8 +66,10 @@ export type {GeolocateControlOptions} from './ui/control/geolocate_control';
 export type {NavigationControlOptions} from './ui/control/navigation_control';
 export type {FullscreenControlOptions} from './ui/control/fullscreen_control';
 export type {AttributionControlOptions} from './ui/control/attribution_control';
-export type {MapOptions, IControl, ControlPosition} from './ui/map';
+export type {MapOptions, IControl, ControlPosition, ControlOffset, AddControlOptions} from './ui/map';
+export type {FontstackCompositing} from './style/glyph_loader';
 export type {AnimationOptions, CameraOptions, EasingOptions} from './ui/camera';
+export type {AnimationFrameProvider} from './ui/animation_frame_provider';
 
 export type {
     Map,
@@ -82,8 +89,8 @@ export type {
 const exported = {
     version,
     supported,
-    setRTLTextPlugin,
-    getRTLTextPluginStatus,
+    setSdkInfo,
+    addTileProvider,
     Map,
     NavigationControl,
     GeolocateControl,
@@ -151,8 +158,8 @@ const exported = {
         return config.ACCESS_TOKEN;
     },
 
-    set accessToken(token: string) {
-        config.ACCESS_TOKEN = token;
+    set accessToken(token: string | null | undefined) {
+        setAccessToken(token!);
     },
 
     /**
@@ -167,8 +174,8 @@ const exported = {
         return config.API_URL;
     },
 
-    set baseApiUrl(url: string) {
-        config.API_URL = url;
+    set baseApiUrl(url: string | null | undefined) {
+        setBaseApiUrl(url!);
     },
 
     /**
@@ -182,11 +189,11 @@ const exported = {
      * mapboxgl.workerCount = 4;
      */
     get workerCount(): number {
-        return WorkerPool.workerCount;
+        return getWorkerCount();
     },
 
     set workerCount(count: number) {
-        WorkerPool.workerCount = count;
+        setWorkerCount(count);
     },
 
     /**
@@ -203,7 +210,7 @@ const exported = {
     },
 
     set maxParallelImageRequests(numRequests: number) {
-        config.MAX_PARALLEL_IMAGE_REQUESTS = numRequests;
+        setMaxParallelImageRequests(numRequests);
     },
 
     /**
@@ -266,19 +273,11 @@ const exported = {
      * mapboxgl.workerClass = MapboxGLWorker;
      */
     get workerClass(): Class<Worker> {
-        return WorkerClass.workerClass;
+        return WorkerClass.workerClass!;
     },
 
     set workerClass(klass: Class<Worker>) {
         WorkerClass.workerClass = klass;
-    },
-
-    get workerParams(): WorkerOptions {
-        return WorkerClass.workerParams;
-    },
-
-    set workerParams(params: WorkerOptions) {
-        WorkerClass.workerParams = params;
     },
 
     /**
@@ -306,12 +305,37 @@ const exported = {
         setDracoUrl(url);
     },
 
+    /**
+     * Gets and sets the URL for the Meshopt decoder WASM module.
+     * By default, this is loaded from the Mapbox API CDN relative to
+     * [`baseApiUrl`](https://docs.mapbox.com/mapbox-gl-js/api/properties/#baseapiurl).
+     * The SIMD-optimized variant is automatically selected when supported.
+     *
+     * @var {string} meshoptUrl
+     * @returns {string} The current Meshopt WASM URL.
+     */
     get meshoptUrl(): string {
         return getMeshoptUrl();
     },
 
     set meshoptUrl(url: string) {
         setMeshoptUrl(url);
+    },
+
+    /**
+     * Gets and sets the URL for the building generation WASM module (building_gen.wasm).
+     * By default, this is loaded from the Mapbox API CDN relative to
+     * [`baseApiUrl`](https://docs.mapbox.com/mapbox-gl-js/api/properties/#baseapiurl).
+     *
+     * @var {string} buildingGenUrl
+     * @returns {string} The current building generation WASM URL.
+     */
+    get buildingGenUrl(): string {
+        return getBuildingGenUrl();
+    },
+
+    set buildingGenUrl(url: string) {
+        setBuildingGenUrl(url);
     },
 
     /**
@@ -326,9 +350,6 @@ const exported = {
      */
     restoreNow: browser.restoreNow
 };
-
-//This gets automatically stripped out in production builds.
-Debug.extend(exported, {isSafari, getPerformanceMetrics: PerformanceUtils.getPerformanceMetrics, getPerformanceMetricsAsync: WorkerPerformanceUtils.getPerformanceMetricsAsync});
 
 /**
  * Gets the version of Mapbox GL JS in use as specified in `package.json`,
@@ -355,30 +376,6 @@ Debug.extend(exported, {isSafari, getPerformanceMetrics: PerformanceUtils.getPer
  *     alert('Your browser does not support Mapbox GL');
  * }
  * @see [Example: Check for browser support](https://www.mapbox.com/mapbox-gl-js/example/check-for-support/)
- */
-
-/**
- * Sets the map's [RTL text plugin](https://www.mapbox.com/mapbox-gl-js/plugins/#mapbox-gl-rtl-text).
- * Necessary for supporting the Arabic and Hebrew languages, which are written right-to-left. Mapbox Studio loads this plugin by default.
- *
- * @function setRTLTextPlugin
- * @param {string} pluginURL URL pointing to the Mapbox RTL text plugin source.
- * @param {Function} callback Called with an error argument if there is an error, or no arguments if the plugin loads successfully.
- * @param {boolean} lazy If set to `true`, MapboxGL will defer loading the plugin until right-to-left text is encountered, and
- * right-to-left text will be rendered only after the plugin finishes loading.
- * @example
- * mapboxgl.setRTLTextPlugin('https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-rtl-text/v0.2.0/mapbox-gl-rtl-text.js');
- * @see [Example: Add support for right-to-left scripts](https://www.mapbox.com/mapbox-gl-js/example/mapbox-gl-rtl-text/)
- */
-
-/**
- * Gets the map's [RTL text plugin](https://www.mapbox.com/mapbox-gl-js/plugins/#mapbox-gl-rtl-text) status.
- * The status can be `unavailable` (not requested or removed), `loading`, `loaded`, or `error`.
- * If the status is `loaded` and the plugin is requested again, an error will be thrown.
- *
- * @function getRTLTextPluginStatus
- * @example
- * const pluginStatus = mapboxgl.getRTLTextPluginStatus();
  */
 
 export default exported;

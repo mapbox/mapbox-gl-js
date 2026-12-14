@@ -2,9 +2,14 @@
   "version": 8,
    "metadata": {
     "test": {
-      "allowed": 0.0012,
+      
       "width": 1024,
-      "height": 1024
+      "height": 1024,
+      "pixelRatio": 0.5,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0012},
+        {"platform-tag-contains": "native-android-gl-mali", "threshold": 0.0025}
+      ]
     }
   },
   "lights": [

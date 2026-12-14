@@ -1,7 +1,6 @@
 {
   "extends": "stylelint-config-standard",
   "rules": {
-    "declaration-block-single-line-max-declarations": 3,
     "selector-class-pattern": "mapboxgl-[a-z-]+",
     "at-rule-no-unknown": [true, {
       "ignoreAtRules": ["svg-load"]
@@ -13,7 +12,7 @@
       "ignoreSelectors": [":-webkit-full-screen"]
     }],
     "property-no-vendor-prefix": [true, {
-      "ignoreProperties": ["user-select"]
+      "ignoreProperties": ["/^-webkit-user-select$/", "/^-webkit-tap-highlight-color$/"]
     }]
   }
 }

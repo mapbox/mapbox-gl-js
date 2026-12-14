@@ -1,17 +1,17 @@
-import {CircleLayoutArray, CircleGlobeExtArray, CircleExtLayoutArray} from '../array_types';
-import {circleAttributes, circleAttributesExt, circleGlobeAttributesExt} from './circle_attributes';
+import {CircleLayoutArray, CircleGlobeExtArray} from '../array_types';
+import {circleAttributes, circleGlobeAttributesExt} from './circle_attributes';
 import SegmentVector from '../segment';
 import {ProgramConfigurationSet} from '../program_configuration';
 import {TriangleIndexArray} from '../index_array_type';
-import loadGeometry from '../load_geometry';
+import {loadRenderGeometry} from '../load_geometry';
 import toEvaluationFeature from '../evaluation_feature';
 import EXTENT from '../../style-spec/data/extent';
 import {register} from '../../util/web_worker_transfer';
 import EvaluationParameters from '../../style/evaluation_parameters';
-import Point from '@mapbox/point-geometry';
-import {ElevationFeatures, type ElevationFeature} from '../../../3d-style/elevation/elevation_feature';
-import assert from 'assert';
 
+import type Point from '@mapbox/point-geometry';
+import type {ElevationFeature} from '../../../3d-style/elevation/elevation_feature';
+import type {CircleHDExtension} from '../../../3d-style/data/bucket/circle_hd_extension';
 import type {CanonicalTileID, UnwrappedTileID} from '../../source/tile_id';
 import type {
     Bucket,
@@ -50,30 +50,32 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
     overscaling: number;
     layerIds: Array<string>;
     layers: Array<Layer>;
-    stateDependentLayers: Array<CircleStyleLayer>;
+    stateDependentLayers!: Array<CircleStyleLayer>;
     stateDependentLayerIds: Array<string>;
 
     layoutVertexArray: CircleLayoutArray;
-    layoutVertexBuffer: VertexBuffer;
-    elevatedLayoutVertexArray: CircleExtLayoutArray | undefined;
-    elevatedLayoutVertexBuffer: VertexBuffer | undefined;
+    layoutVertexBuffer!: VertexBuffer;
     globeExtVertexArray: CircleGlobeExtArray | null | undefined;
     globeExtVertexBuffer: VertexBuffer | null | undefined;
 
     indexArray: TriangleIndexArray;
-    indexBuffer: IndexBuffer;
+    indexBuffer!: IndexBuffer;
 
     hasPattern: boolean;
     programConfigurations: ProgramConfigurationSet<Layer>;
     segments: SegmentVector;
-    uploaded: boolean;
+    uploaded!: boolean;
     projection: ProjectionSpecification;
-
-    elevationMode: 'none' | 'hd-road-markup';
-    hasElevation: boolean;
 
     worldview: string | undefined;
     hasAppearances: boolean | null;
+
+    // Optional HD augmentation, populated by maybeAttachCircleHDExt
+    // (3d-style/data/bucket/circle_hd_extension.ts) when the layer declares
+    // `circle-elevation-reference: 'hd-road-markup'`. Owns the elevated vertex array
+    // and buffer; CircleBucket delegates per-feature / per-vertex elevation writes
+    // to it during addFeature.
+    hdExt: CircleHDExtension | undefined;
 
     constructor(options: BucketParameters<Layer>) {
         this.zoom = options.zoom;
@@ -90,12 +92,6 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
         this.programConfigurations = new ProgramConfigurationSet(options.layers, {zoom: options.zoom, lut: options.lut});
         this.stateDependentLayerIds = this.layers.filter((l) => l.isStateDependent()).map((l) => l.id);
 
-        this.elevationMode = (this.layers[0] as CircleStyleLayer).layout.get('circle-elevation-reference');
-        this.hasElevation = false;
-        if (this.elevationMode !== 'none') {
-            this.elevatedLayoutVertexArray = new CircleExtLayoutArray();
-        }
-
         this.worldview = options.worldview;
         this.hasAppearances = null;
     }
@@ -104,10 +100,14 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
     }
 
     updateAppearances(_canonical?: CanonicalTileID, _featureState?: FeatureStates, _availableImages?: Array<ImageId>, _globalProperties?: GlobalProperties) {
+        return {
+            hasLayoutChanges: false,
+            hasUboChanges: false
+        };
     }
 
     populate(features: Array<IndexedFeature>, options: PopulateParameters, canonical: CanonicalTileID, tileTransform: TileTransform) {
-        const styleLayer = this.layers[0];
+        const styleLayer = this.layers[0]!;
         const bucketFeatures = [];
         let circleSortKey = null;
 
@@ -116,16 +116,15 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
             circleSortKey = styleLayer.layout.get('circle-sort-key');
         }
 
+        const globalProperties = new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors});
         for (const {feature, id, index, sourceLayerIndex} of features) {
-            const needGeometry = this.layers[0]._featureFilter.needGeometry;
+            const needGeometry = this.layers[0]!._featureFilter.needGeometry;
             const evaluationFeature = toEvaluationFeature(feature, needGeometry);
 
-            if (!this.layers[0]._featureFilter.filter(new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors}), evaluationFeature, canonical))
+            if (!this.layers[0]!._featureFilter.filter(globalProperties, evaluationFeature, canonical))
                 continue;
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             const sortKey = circleSortKey ?
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
                 circleSortKey.evaluate(evaluationFeature, {}, canonical) :
                 undefined;
 
@@ -135,9 +134,8 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
                 type: feature.type,
                 sourceLayerIndex,
                 index,
-                geometry: needGeometry ? evaluationFeature.geometry : loadGeometry(feature, canonical, tileTransform),
+                geometry: loadRenderGeometry(feature, evaluationFeature, needGeometry, canonical, tileTransform),
                 patterns: {},
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
                 sortKey
             };
 
@@ -148,8 +146,7 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
         if (circleSortKey) {
             bucketFeatures.sort((a, b) => {
                 // a.sortKey is always a number when in use
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-                return (a.sortKey as number) - (b.sortKey as number);
+                return a.sortKey! - b.sortKey!;
             });
         }
 
@@ -162,24 +159,21 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
         }
 
         for (const bucketFeature of bucketFeatures) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             const {geometry, index, sourceLayerIndex} = bucketFeature;
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            const feature = features[index].feature;
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             this.addFeature(bucketFeature, geometry, index, options.availableImages, canonical, globeProjection, options.brightness, options.elevationFeatures);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-            options.featureIndex.insert(feature, geometry, index, sourceLayerIndex, this.index);
+            options.featureIndex.insert(geometry, index, sourceLayerIndex, this.index);
         }
 
-        if (!this.hasElevation) {
-            this.elevatedLayoutVertexArray = undefined;
-        }
+        if (this.hdExt) this.hdExt.finalize();
     }
 
     update(states: FeatureStates, vtLayer: VectorTileLayer, availableImages: ImageId[], imagePositions: SpritePositions, layers: ReadonlyArray<TypedStyleLayer>, isBrightnessChanged: boolean, brightness?: number | null) {
         this.programConfigurations.updatePaintArrays(states, vtLayer, layers, availableImages, imagePositions, isBrightnessChanged, brightness, this.worldview);
+    }
+
+    updateExpressions(layers: ReadonlyArray<TypedStyleLayer>) {
+        this.programConfigurations.updateExpressions(layers);
     }
 
     isEmpty(): boolean {
@@ -199,10 +193,7 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
                 this.globeExtVertexBuffer = context.createVertexBuffer(this.globeExtVertexArray, circleGlobeAttributesExt.members);
             }
 
-            if (this.elevatedLayoutVertexArray) {
-                assert(this.layoutVertexArray.length === this.elevatedLayoutVertexArray.length);
-                this.elevatedLayoutVertexBuffer = context.createVertexBuffer(this.elevatedLayoutVertexArray, circleAttributesExt.members);
-            }
+            if (this.hdExt) this.hdExt.upload(context);
         }
         this.programConfigurations.upload(context);
         this.uploaded = true;
@@ -217,16 +208,11 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
         if (this.globeExtVertexBuffer) {
             this.globeExtVertexBuffer.destroy();
         }
-        if (this.elevatedLayoutVertexBuffer) {
-            this.elevatedLayoutVertexBuffer.destroy();
-        }
+        if (this.hdExt) this.hdExt.destroy();
     }
 
     addFeature(feature: BucketFeature, geometry: Array<Array<Point>>, index: number, availableImages: ImageId[], canonical: CanonicalTileID, projection?: Projection | null, brightness?: number | null, elevationFeatures?: ElevationFeature[]) {
-        let tiledElevation: ElevationFeature | undefined;
-        if (this.elevationMode !== 'none') {
-            tiledElevation = ElevationFeatures.getElevationFeature(feature, elevationFeatures);
-        }
+        if (this.hdExt) this.hdExt.beginFeature(feature, elevationFeatures, canonical);
 
         for (const ring of geometry) {
             for (const point of ring) {
@@ -262,13 +248,7 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
                 this.addCircleVertex(x, y, 1, 1);
                 this.addCircleVertex(x, y, -1, 1);
 
-                if (this.elevationMode !== 'none') {
-                    const z = tiledElevation ? tiledElevation.pointElevation(new Point(x, y)) : 0.0;
-                    this.hasElevation = this.hasElevation || z !== 0.0;
-                    for (let i = 0; i < 4; i++) {
-                        this.elevatedLayoutVertexArray.emplaceBack(z);
-                    }
-                }
+                if (this.hdExt) this.hdExt.writeVertexQuad(x, y);
 
                 this.indexArray.emplaceBack(index, index + 1, index + 2);
                 this.indexArray.emplaceBack(index, index + 2, index + 3);
@@ -293,7 +273,7 @@ class CircleBucket<Layer extends CircleStyleLayer | HeatmapStyleLayer = CircleSt
         z: number;
     }, normal: vec3) {
         const encode = 1 << 14;
-        this.globeExtVertexArray.emplaceBack(
+        this.globeExtVertexArray!.emplaceBack(
             pos.x, pos.y, pos.z,
             normal[0] * encode, normal[1] * encode, normal[2] * encode);
     }

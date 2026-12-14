@@ -1,4 +1,4 @@
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import {wrap, degToRad, radToDeg} from '../util/util';
 import {GLOBE_RADIUS} from '../geo/projection/globe_constants';
 
@@ -233,8 +233,8 @@ export default LngLat;
  * const llb = new mapboxgl.LngLatBounds(sw, ne);
  */
 export class LngLatBounds {
-    _ne: LngLat;
-    _sw: LngLat;
+    _ne!: LngLat;
+    _sw!: LngLat;
 
     constructor(sw?: [number, number, number, number] | [LngLatLike, LngLatLike] | LngLatLike, ne?: LngLatLike) {
         if (!sw) {
@@ -244,7 +244,7 @@ export class LngLatBounds {
         } else if (Array.isArray(sw) && sw.length === 4) {
             this.setSouthWest([sw[0], sw[1]]).setNorthEast([sw[2], sw[3]]);
         } else {
-            this.setSouthWest(sw[0] as LngLatLike).setNorthEast(sw[1] as LngLatLike);
+            this.setSouthWest((sw as [LngLatLike, LngLatLike])[0]).setNorthEast((sw as [LngLatLike, LngLatLike])[1]);
         }
     }
 
@@ -315,7 +315,7 @@ export class LngLatBounds {
                 const lngLatObj = (obj as LngLatLike);
                 return this.extend(LngLat.convert(lngLatObj));
             }
-        } else if (typeof obj === 'object' && obj !== null && obj.hasOwnProperty("lat") && (obj.hasOwnProperty("lon") || obj.hasOwnProperty("lng"))) {
+        } else if (typeof obj === 'object' && obj !== null && Object.hasOwn(obj, "lat") && (Object.hasOwn(obj, "lon") || Object.hasOwn(obj, "lng"))) {
             return this.extend(LngLat.convert(obj));
         } else {
             return this;
@@ -509,7 +509,8 @@ export class LngLatBounds {
      * const llb = mapboxgl.LngLatBounds.convert(arr);
      * console.log(llb);   // = LngLatBounds {_sw: LngLat {lng: -73.9876, lat: 40.7661}, _ne: LngLat {lng: -73.9397, lat: 40.8002}}
      */
-    static convert(input: LngLatBoundsLike): LngLatBounds {
+    static convert(input: LngLatBoundsLike): LngLatBounds;
+    static convert(input: LngLatBoundsLike | null | undefined): LngLatBounds | undefined {
         if (!input) return;
         if (input instanceof LngLatBounds) return input;
         return new LngLatBounds(input);

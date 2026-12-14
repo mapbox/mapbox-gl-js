@@ -1,4 +1,4 @@
-import assert from 'assert';
+import assert from '../../style-spec/util/assert';
 import pixelsToTileUnits from '../../source/pixels_to_tile_units';
 
 import type {
@@ -42,7 +42,7 @@ function patternUniformValues(painter: Painter, tile: Tile, patternTransition: n
 
     return {
         'u_image': 0,
-        'u_texsize': tile.imageAtlasTexture ? tile.imageAtlasTexture.size : [0, 0],
+        'u_texsize': (tile.imageAtlasTexture ? tile.imageAtlasTexture.size : [0, 0])!,
         'u_tile_units_to_pixels': 1 / pixelsToTileUnits(tile, 1, painter.transform.tileZoom),
         // split the pixel coord into two pairs of 16 bit numbers. The glsl spec only guarantees 16 bits of precision.
         'u_pixel_coord_upper': [pixelX >> 16, pixelY >> 16],

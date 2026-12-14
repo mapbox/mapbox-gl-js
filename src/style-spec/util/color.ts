@@ -1,7 +1,13 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
+/// <reference path="../types/csscolorparser.d.ts" />
 import {parseCSSColor} from 'csscolorparser';
-import {number as lerp} from './interpolate';
+import {lerp} from './lerp';
 
 import type {LUT} from '../types/lut';
+
+// Color strings are parsed repeatedly during style load and evaluation; since Color
+// is immutable, parsed instances can be safely shared and cached by input string.
+const colorCache: Map<string, Color> = new Map();
 
 /**
  * An RGBA color value. Create instances from color strings using the static
@@ -15,10 +21,10 @@ import type {LUT} from '../types/lut';
  * @private
  */
 class Color {
-    r: number;
-    g: number;
-    b: number;
-    a: number;
+    readonly r: number;
+    readonly g: number;
+    readonly b: number;
+    readonly a: number;
 
     constructor(r: number, g: number, b: number, a: number = 1) {
         this.r = r;
@@ -50,17 +56,24 @@ class Color {
             return undefined;
         }
 
+        const cached = colorCache.get(input);
+        if (cached) {
+            return cached;
+        }
+
         const rgba = parseCSSColor(input);
         if (!rgba) {
             return undefined;
         }
 
-        return new Color(
+        const color = new Color(
             rgba[0] / 255,
             rgba[1] / 255,
             rgba[2] / 255,
             rgba[3]
         );
+        colorCache.set(input, color);
+        return color;
     }
 
     /**
@@ -74,12 +87,7 @@ class Color {
      * translucentGreen.toString(); // = "rgba(26,207,26,0.73)"
      */
     toString(): string {
-        const [r, g, b, a] = [
-            this.r,
-            this.g,
-            this.b,
-            this.a
-        ];
+        const {r, g, b, a} = this;
         return `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a})`;
     }
 
@@ -129,6 +137,11 @@ export abstract class RenderColor {
                 b = b * (N - 1);
             }
 
+            // Clamp to valid range [0, N-1] to prevent out-of-bounds access
+            r = Math.max(0, Math.min(N - 1, r));
+            g = Math.max(0, Math.min(N - 1, g));
+            b = Math.max(0, Math.min(N - 1, b));
+
             // Determine boundary values for the cube the color is in.
             const r0 = Math.floor(r);
             const g0 = Math.floor(g);
@@ -151,32 +164,30 @@ export abstract class RenderColor {
             const i5 = (r1 + g0 * N2 + b1 * N) * 4;
             const i6 = (r1 + g1 * N2 + b0 * N) * 4;
             const i7 = (r1 + g1 * N2 + b1 * N) * 4;
-            if (i0 < 0 || i7 >= data.length) {
-                throw new Error("out of range");
-            }
 
+            // r/g/b are clamped to [0, N-1] above, so every index below is within bounds.
             // Trilinear interpolation.
             this.r = lerp(
                 lerp(
-                    lerp(data[i0], data[i1], bw),
-                    lerp(data[i2], data[i3], bw), gw),
+                    lerp(data[i0]!, data[i1]!, bw),
+                    lerp(data[i2]!, data[i3]!, bw), gw),
                 lerp(
-                    lerp(data[i4], data[i5], bw),
-                    lerp(data[i6], data[i7], bw), gw), rw) / 255 * (this.premultiplied ? a : 1);
+                    lerp(data[i4]!, data[i5]!, bw),
+                    lerp(data[i6]!, data[i7]!, bw), gw), rw) / 255 * (this.premultiplied ? a : 1);
             this.g = lerp(
                 lerp(
-                    lerp(data[i0 + 1], data[i1 + 1], bw),
-                    lerp(data[i2 + 1], data[i3 + 1], bw), gw),
+                    lerp(data[i0 + 1]!, data[i1 + 1]!, bw),
+                    lerp(data[i2 + 1]!, data[i3 + 1]!, bw), gw),
                 lerp(
-                    lerp(data[i4 + 1], data[i5 + 1], bw),
-                    lerp(data[i6 + 1], data[i7 + 1], bw), gw), rw) / 255 * (this.premultiplied ? a : 1);
+                    lerp(data[i4 + 1]!, data[i5 + 1]!, bw),
+                    lerp(data[i6 + 1]!, data[i7 + 1]!, bw), gw), rw) / 255 * (this.premultiplied ? a : 1);
             this.b = lerp(
                 lerp(
-                    lerp(data[i0 + 2], data[i1 + 2], bw),
-                    lerp(data[i2 + 2], data[i3 + 2], bw), gw),
+                    lerp(data[i0 + 2]!, data[i1 + 2]!, bw),
+                    lerp(data[i2 + 2]!, data[i3 + 2]!, bw), gw),
                 lerp(
-                    lerp(data[i4 + 2], data[i5 + 2], bw),
-                    lerp(data[i6 + 2], data[i7 + 2], bw), gw), rw) / 255 * (this.premultiplied ? a : 1);
+                    lerp(data[i4 + 2]!, data[i5 + 2]!, bw),
+                    lerp(data[i6 + 2]!, data[i7 + 2]!, bw), gw), rw) / 255 * (this.premultiplied ? a : 1);
             this.a = a;
         }
     }

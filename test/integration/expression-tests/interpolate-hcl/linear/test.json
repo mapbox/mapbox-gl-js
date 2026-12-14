@@ -36,5 +36,13 @@
       11,
       ["to-color", ["get", "color"]]
     ]
+  },
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-646"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: interpolate-hcl and interpolate-lab - MAPSNAT-646"}
+      ]
+    }
   }
 }

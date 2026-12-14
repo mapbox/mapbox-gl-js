@@ -1,7 +1,8 @@
 import {warnOnce, parseCacheControl} from './util';
 import {stripQueryParameters, setQueryParameters} from './url';
 
-import type Dispatcher from './dispatcher';
+// Structural stand-in for Dispatcher: importing it would put this module in an import cycle.
+type CacheLimitNotifier = {getActor: () => {notify: (type: 'enforceCacheSizeLimit', limit: number) => void}};
 
 const CACHE_NAME = 'mapbox-tiles';
 let cacheLimit = 500; // 50MB / (100KB/tile) ~= 500 tiles
@@ -47,25 +48,6 @@ export function cacheClose() {
     sharedCache = undefined;
 }
 
-let responseConstructorSupportsReadableStream;
-function prepareBody(response: Response, callback: (body?: Blob | ReadableStream | null) => void) {
-    if (responseConstructorSupportsReadableStream === undefined) {
-        try {
-            new Response(new ReadableStream());
-            responseConstructorSupportsReadableStream = true;
-        } catch (e) {
-            // Edge
-            responseConstructorSupportsReadableStream = false;
-        }
-    }
-
-    if (responseConstructorSupportsReadableStream) {
-        callback(response.body);
-    } else {
-        response.blob().then(callback).catch((e: Error) => warnOnce(e.message));
-    }
-}
-
 // https://fetch.spec.whatwg.org/#null-body-status
 function isNullBodyStatus(status: Response["status"]): boolean {
     if (status === 200 || status === 404) {
@@ -75,26 +57,24 @@ function isNullBodyStatus(status: Response["status"]): boolean {
     return [101, 103, 204, 205, 304].includes(status);
 }
 
-export function cachePut(request: Request, response: Response, requestTime: number) {
+export async function cachePut(request: Request, response: Response, requestTime: number): Promise<void> {
     cacheOpen();
     if (sharedCache == null) return;
 
-    const cacheControl = parseCacheControl(response.headers.get('Cache-Control') || '');
+    const cacheControl = parseCacheControl(response.headers.get('cache-control') || '');
     if (cacheControl['no-store']) return;
 
     const options: ResponseOptions = {
         status: response.status,
         statusText: response.statusText,
-        headers: new Headers()
+        headers: new Headers(response.headers)
     };
-
-    response.headers.forEach((v, k) => options.headers.set(k, v));
 
     if (cacheControl['max-age']) {
         options.headers.set('Expires', new Date(requestTime + cacheControl['max-age'] * 1000).toUTCString());
     }
 
-    const expires = options.headers.get('Expires');
+    const expires = options.headers.get('expires');
     if (!expires) return;
 
     const timeUntilExpiry = new Date(expires).getTime() - requestTime;
@@ -111,55 +91,52 @@ export function cachePut(request: Request, response: Response, requestTime: numb
         strippedURL = setQueryParameters(strippedURL, {range});
     }
 
-    prepareBody(response, body => {
-        const clonedResponse = new Response(isNullBodyStatus(response.status) ? null : body, options);
+    const clonedResponse = new Response(isNullBodyStatus(response.status) ? null : response.body, options);
 
-        cacheOpen();
-        if (sharedCache == null) return;
-        sharedCache
-            .then(cache => cache.put(strippedURL, clonedResponse))
-            .catch((e: Error) => warnOnce(e.message));
-    });
+    cacheOpen();
+    if (sharedCache == null) return;
+    try {
+        const cache = await sharedCache;
+        await cache.put(strippedURL, clonedResponse);
+    } catch (e) {
+        warnOnce((e as Error).message);
+    }
 }
 
-export function cacheGet(
+export async function cacheGet(
     request: Request,
-    callback: (error?: Error, response?: Response, fresh?: boolean) => void,
-): void {
+): Promise<{response: Response; fresh: boolean} | null> {
     cacheOpen();
-    if (sharedCache == null) return callback(null);
+    if (sharedCache == null) return null;
 
-    sharedCache
-        .then(cache => {
-            let strippedURL = stripQueryParameters(request.url, {persistentParams: PERSISTENT_PARAMS});
+    const cache = await sharedCache;
 
-            const range = request.headers.get('Range');
-            if (range) strippedURL = setQueryParameters(strippedURL, {range});
+    let strippedURL = stripQueryParameters(request.url, {persistentParams: PERSISTENT_PARAMS});
 
-            // manually strip URL instead of `ignoreSearch: true` because of a known
-            // performance issue in Chrome https://github.com/mapbox/mapbox-gl-js/issues/8431
-            cache.match(strippedURL)
-                .then(response => {
-                    const fresh = isFresh(response);
+    const range = request.headers.get('Range');
+    if (range) strippedURL = setQueryParameters(strippedURL, {range});
 
-                    // Reinsert into cache so that order of keys in the cache is the order of access.
-                    // This line makes the cache a LRU instead of a FIFO cache.
-                    cache.delete(strippedURL).catch(callback);
-                    if (fresh) {
-                        cache.put(strippedURL, response.clone()).catch(callback);
-                    }
+    // manually strip URL instead of `ignoreSearch: true` because of a known
+    // performance issue in Chrome https://github.com/mapbox/mapbox-gl-js/issues/8431
+    const response = await cache.match(strippedURL);
+    if (!response) return null;
 
-                    callback(null, response, fresh);
-                })
-                .catch(callback);
-        })
-        .catch(callback);
+    const fresh = isFresh(response);
+
+    // Reinsert into cache so that order of keys in the cache is the order of access.
+    // This line makes the cache a LRU instead of a FIFO cache.
+    cache.delete(strippedURL).catch((e: Error) => warnOnce(e.message));
+    if (fresh) {
+        cache.put(strippedURL, response.clone()).catch((e: Error) => warnOnce(e.message));
+    }
+
+    return {response, fresh};
 }
 
 function isFresh(response: Response) {
     if (!response) return false;
-    const expires = new Date(response.headers.get('Expires') || 0);
-    const cacheControl = parseCacheControl(response.headers.get('Cache-Control') || '');
+    const expires = new Date(response.headers.get('expires') || 0);
+    const cacheControl = parseCacheControl(response.headers.get('cache-control') || '');
     return Number(expires) > Date.now() && !cacheControl['no-cache'];
 }
 
@@ -172,10 +149,10 @@ let globalEntryCounter = Infinity;
 // thread it gets called from. And sometimes it doesn't. It *may* be
 // fine to run this on the main thread but out of caution this is being
 // dispatched on a worker. This can be investigated further in the future.
-export function cacheEntryPossiblyAdded(dispatcher: Dispatcher) {
+export function cacheEntryPossiblyAdded(dispatcher: CacheLimitNotifier) {
     globalEntryCounter++;
     if (globalEntryCounter > cacheCheckThreshold) {
-        dispatcher.getActor().send('enforceCacheSizeLimit', cacheLimit);
+        dispatcher.getActor().notify('enforceCacheSizeLimit', cacheLimit);
         globalEntryCounter = 0;
     }
 }
@@ -189,7 +166,7 @@ export function enforceCacheSizeLimit(limit: number) {
         .then(cache => {
             cache.keys().then(keys => {
                 for (let i = 0; i < keys.length - limit; i++) {
-                    cache.delete(keys[i]).catch((e: Error) => warnOnce(e.message));
+                    cache.delete(keys[i]!).catch((e: Error) => warnOnce(e.message));
                 }
             }).catch((e: Error) => warnOnce(e.message));
         })

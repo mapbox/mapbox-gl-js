@@ -3,7 +3,6 @@
   "metadata": {
     "test": {
       "height": 256,
-      "allowed": 0.002,
       "collisionDebug": true,
       "operations": [
         ["wait"],
@@ -11,6 +10,10 @@
           "source": "rgbterrain"
         }],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.002},
+        {"platform-tag-contains": "native", "threshold": 0.0025}
       ]
     }
   },

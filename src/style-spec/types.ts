@@ -130,6 +130,12 @@ export type ModelsSpecification = {
     [_: string]: ModelSpecification
 };
 
+export type ModelLightOverridesSpecification = {
+    "light-ambient-color"?: ColorSpecification,
+    "light-ambient-intensity"?: number,
+    "light-directional-color"?: ColorSpecification,
+    "light-directional-intensity"?: number
+};
 export type ModelNodeOverrideSpecification = {
     "orientation"?: [number, number, number]
 };
@@ -152,6 +158,7 @@ export type ModelSourceModelSpecification = {
     "uri": string,
     "position"?: [number, number],
     "orientation"?: [number, number, number],
+    "lightOverrides"?: ModelLightOverridesSpecification,
     "nodeOverrides"?: ModelNodeOverridesSpecification,
     "materialOverrides"?: ModelMaterialOverridesSpecification,
     "nodeOverrideNames"?: Array<string>,
@@ -310,12 +317,11 @@ export type RainSpecification = {
 };
 
 export type CameraSpecification = {
-    "camera-projection"?: PropertyValueSpecification<"perspective" | "orthographic">,
-    "camera-projection-transition"?: TransitionSpecification
+    "camera-projection"?: "perspective" | "orthographic"
 };
 
 export type ColorThemeSpecification = {
-    "data"?: ExpressionSpecification
+    "data"?: string | ExpressionSpecification
 };
 
 export type ProjectionSpecification = {
@@ -359,8 +365,8 @@ export type SchemaSpecification = {
 };
 
 export type OptionSpecification = {
-    "default": ExpressionSpecification,
-    "type"?: "string" | "number" | "boolean" | "color",
+    "default": unknown | ExpressionSpecification,
+    "type"?: "string" | "number" | "boolean" | "color" | "object",
     "array"?: boolean,
     "minValue"?: number,
     "maxValue"?: number,
@@ -421,6 +427,22 @@ export type SelectorPropertySpecification = {
      */
     [_: string]: unknown
 };
+
+/**
+ * @experimental This is experimental and subject to change in future versions.
+ */
+export type ClipLayerFeaturesetTargetSpecification = {
+    /**
+     * @experimental This property is experimental and subject to change in future versions.
+     */
+    "featuresetId": string,
+    /**
+     * @experimental This property is experimental and subject to change in future versions.
+     */
+    "importId"?: string
+};
+
+export type ClipLayerTargetSpecification = string | ClipLayerFeaturesetTargetSpecification;
 
 export type AppearanceSpecification = {
     "condition"?: DataDrivenPropertyValueSpecification<boolean>,
@@ -525,9 +547,12 @@ export type ImageSourceSpecification = {
 
 export type ModelSourceSpecification = {
     "type": "model" | "batched-model",
+    "url"?: string,
     "maxzoom"?: number,
     "minzoom"?: number,
     "tiles"?: Array<string>,
+    "bounds"?: [number, number, number, number],
+    "extra_bounds"?: Array<[number, number, number, number]>,
     "models"?: ModelSourceModelsSpecification
 };
 
@@ -581,7 +606,11 @@ export type DirectionalLightSpecification = {
          */
         "shadow-quality"?: PropertyValueSpecification<number>,
         "shadow-intensity"?: PropertyValueSpecification<number>,
-        "shadow-intensity-transition"?: TransitionSpecification
+        "shadow-intensity-transition"?: TransitionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "shadow-draw-before-layer"?: string
     },
     "type": "directional"
 };
@@ -663,9 +692,6 @@ export type FillLayerSpecification = {
         "fill-tunnel-structure-color-transition"?: TransitionSpecification,
         "fill-tunnel-structure-color-use-theme"?: PropertyValueSpecification<string>
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -695,23 +721,18 @@ export type LineLayerSpecification = {
         "line-miter-limit"?: PropertyValueSpecification<number>,
         "line-round-limit"?: PropertyValueSpecification<number>,
         "line-sort-key"?: DataDrivenPropertyValueSpecification<number>,
-        /**
-         * @experimental This property is experimental and subject to change in future versions.
-         */
         "line-z-offset"?: DataDrivenPropertyValueSpecification<number>,
-        /**
-         * @experimental This property is experimental and subject to change in future versions.
-         */
         "line-elevation-reference"?: "none" | "sea" | "ground" | "hd-road-markup" | ExpressionSpecification,
         /**
          * @experimental This property is experimental and subject to change in future versions.
          */
-        "line-cross-slope"?: ExpressionSpecification,
+        "line-cross-slope"?: number | ExpressionSpecification,
         "visibility"?: "visible" | "none" | ExpressionSpecification,
         /**
          * @experimental This property is experimental and subject to change in future versions.
          */
-        "line-width-unit"?: PropertyValueSpecification<"pixels" | "meters">
+        "line-width-unit"?: PropertyValueSpecification<"pixels" | "meters">,
+        "line-elevation-ground-scale"?: DataDrivenPropertyValueSpecification<number>
     },
     "paint"?: {
         "line-opacity"?: DataDrivenPropertyValueSpecification<number>,
@@ -733,7 +754,7 @@ export type LineLayerSpecification = {
         "line-dasharray"?: DataDrivenPropertyValueSpecification<Array<number>>,
         "line-pattern"?: DataDrivenPropertyValueSpecification<ResolvedImageSpecification>,
         "line-pattern-cross-fade"?: PropertyValueSpecification<number>,
-        "line-gradient"?: ExpressionSpecification,
+        "line-gradient"?: ColorSpecification | ExpressionSpecification,
         "line-gradient-use-theme"?: PropertyValueSpecification<string>,
         "line-trim-offset"?: [number, number],
         /**
@@ -753,12 +774,27 @@ export type LineLayerSpecification = {
         "line-border-color"?: DataDrivenPropertyValueSpecification<ColorSpecification>,
         "line-border-color-transition"?: TransitionSpecification,
         "line-border-color-use-theme"?: PropertyValueSpecification<string>,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "line-border-gradient"?: ColorSpecification | ExpressionSpecification,
+        "line-border-gradient-use-theme"?: PropertyValueSpecification<string>,
         "line-occlusion-opacity"?: PropertyValueSpecification<number>,
-        "line-occlusion-opacity-transition"?: TransitionSpecification
+        "line-occlusion-opacity-transition"?: TransitionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "line-blend-mode"?: PropertyValueSpecification<"default" | "multiply" | "additive">,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "line-blend-additive-clamp"?: PropertyValueSpecification<number>,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "line-cutout-depth"?: PropertyValueSpecification<number>,
+        "line-cutout-depth-transition"?: TransitionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -801,7 +837,7 @@ export type SymbolLayerSpecification = {
         /**
          * @experimental This property is experimental and subject to change in future versions.
          */
-        "icon-size-scale-range"?: ExpressionSpecification,
+        "icon-size-scale-range"?: [number, number] | ExpressionSpecification,
         "icon-text-fit"?: DataDrivenPropertyValueSpecification<"none" | "width" | "height" | "both">,
         "icon-text-fit-padding"?: DataDrivenPropertyValueSpecification<[number, number, number, number]>,
         "icon-image"?: DataDrivenPropertyValueSpecification<ResolvedImageSpecification>,
@@ -820,7 +856,7 @@ export type SymbolLayerSpecification = {
         /**
          * @experimental This property is experimental and subject to change in future versions.
          */
-        "text-size-scale-range"?: ExpressionSpecification,
+        "text-size-scale-range"?: [number, number] | ExpressionSpecification,
         "text-max-width"?: DataDrivenPropertyValueSpecification<number>,
         "text-line-height"?: DataDrivenPropertyValueSpecification<number>,
         "text-letter-spacing"?: DataDrivenPropertyValueSpecification<number>,
@@ -880,19 +916,21 @@ export type SymbolLayerSpecification = {
         "text-translate"?: PropertyValueSpecification<[number, number]>,
         "text-translate-transition"?: TransitionSpecification,
         "text-translate-anchor"?: PropertyValueSpecification<"map" | "viewport">,
-        "icon-color-saturation"?: ExpressionSpecification,
-        "icon-color-contrast"?: ExpressionSpecification,
-        "icon-color-brightness-min"?: ExpressionSpecification,
-        "icon-color-brightness-max"?: ExpressionSpecification,
+        "icon-color-saturation"?: number | ExpressionSpecification,
+        "icon-color-contrast"?: number | ExpressionSpecification,
+        "icon-color-brightness-min"?: number | ExpressionSpecification,
+        "icon-color-brightness-max"?: number | ExpressionSpecification,
+        "symbol-z-offset"?: DataDrivenPropertyValueSpecification<number>,
+        "symbol-z-offset-transition"?: TransitionSpecification,
         /**
          * @experimental This property is experimental and subject to change in future versions.
          */
-        "symbol-z-offset"?: DataDrivenPropertyValueSpecification<number>,
-        "symbol-z-offset-transition"?: TransitionSpecification
+        "placement-priority"?: DataDrivenPropertyValueSpecification<number>,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "placement-group"?: DataDrivenPropertyValueSpecification<string>
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -949,9 +987,6 @@ export type CircleLayerSpecification = {
         "circle-emissive-strength"?: PropertyValueSpecification<number>,
         "circle-emissive-strength-transition"?: TransitionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -984,14 +1019,11 @@ export type HeatmapLayerSpecification = {
         "heatmap-weight"?: DataDrivenPropertyValueSpecification<number>,
         "heatmap-intensity"?: PropertyValueSpecification<number>,
         "heatmap-intensity-transition"?: TransitionSpecification,
-        "heatmap-color"?: ExpressionSpecification,
+        "heatmap-color"?: ColorSpecification | ExpressionSpecification,
         "heatmap-color-use-theme"?: PropertyValueSpecification<string>,
         "heatmap-opacity"?: PropertyValueSpecification<number>,
         "heatmap-opacity-transition"?: TransitionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1020,7 +1052,11 @@ export type FillExtrusionLayerSpecification = {
         /**
          * @experimental This property is experimental and subject to change in future versions.
          */
-        "fill-extrusion-edge-radius"?: ExpressionSpecification
+        "fill-extrusion-edge-radius"?: number | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "source-max-zoom"?: number
     },
     "paint"?: {
         "fill-extrusion-opacity"?: PropertyValueSpecification<number>,
@@ -1100,7 +1136,11 @@ export type FillExtrusionLayerSpecification = {
          * @experimental This property is experimental and subject to change in future versions.
          */
         "fill-extrusion-rounded-roof"?: PropertyValueSpecification<boolean>,
-        "fill-extrusion-cutoff-fade-range"?: ExpressionSpecification,
+        "fill-extrusion-cutoff-fade-range"?: number | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "fill-extrusion-front-cutoff"?: PropertyValueSpecification<[number, number, number]>,
         "fill-extrusion-emissive-strength"?: DataDrivenPropertyValueSpecification<number>,
         "fill-extrusion-emissive-strength-transition"?: TransitionSpecification,
         /**
@@ -1110,9 +1150,6 @@ export type FillExtrusionLayerSpecification = {
         "fill-extrusion-line-width-transition"?: TransitionSpecification,
         "fill-extrusion-cast-shadows"?: boolean
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1144,20 +1181,15 @@ export type BuildingLayerSpecification = {
         "building-facade-window"?: DataDrivenPropertyValueSpecification<[number, number]>,
         "building-roof-shape"?: DataDrivenPropertyValueSpecification<"flat" | "hipped" | "gabled" | "parapet" | "mansard" | "skillion" | "pyramidal">,
         "building-height"?: DataDrivenPropertyValueSpecification<number>,
-        "building-height-transition"?: TransitionSpecification,
         "building-base"?: DataDrivenPropertyValueSpecification<number>,
-        "building-base-transition"?: TransitionSpecification,
         "building-flood-light-wall-radius"?: DataDrivenPropertyValueSpecification<number>,
-        "building-flood-light-wall-radius-transition"?: TransitionSpecification,
         "building-flood-light-ground-radius"?: DataDrivenPropertyValueSpecification<number>,
-        "building-flood-light-ground-radius-transition"?: TransitionSpecification,
-        "building-flip-roof-orientation"?: DataDrivenPropertyValueSpecification<boolean>,
-        "building-flip-roof-orientation-transition"?: TransitionSpecification
+        "building-flip-roof-orientation"?: DataDrivenPropertyValueSpecification<boolean>
     },
     "paint"?: {
         "building-opacity"?: PropertyValueSpecification<number>,
         "building-opacity-transition"?: TransitionSpecification,
-        "building-ambient-occlusion-intensity"?: ExpressionSpecification,
+        "building-ambient-occlusion-intensity"?: number | ExpressionSpecification,
         "building-ambient-occlusion-intensity-transition"?: TransitionSpecification,
         "building-ambient-occlusion-ground-intensity"?: PropertyValueSpecification<number>,
         "building-ambient-occlusion-ground-intensity-transition"?: TransitionSpecification,
@@ -1172,7 +1204,11 @@ export type BuildingLayerSpecification = {
         "building-color-use-theme"?: PropertyValueSpecification<string>,
         "building-emissive-strength"?: DataDrivenPropertyValueSpecification<number>,
         "building-facade-emissive-chance"?: PropertyValueSpecification<number>,
-        "building-cutoff-fade-range"?: ExpressionSpecification,
+        "building-cutoff-fade-range"?: number | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "building-front-cutoff"?: PropertyValueSpecification<[number, number, number]>,
         "building-flood-light-color"?: PropertyValueSpecification<ColorSpecification>,
         "building-flood-light-color-transition"?: TransitionSpecification,
         "building-flood-light-color-use-theme"?: PropertyValueSpecification<string>,
@@ -1181,9 +1217,6 @@ export type BuildingLayerSpecification = {
         "building-flood-light-ground-attenuation"?: PropertyValueSpecification<number>,
         "building-flood-light-ground-attenuation-transition"?: TransitionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1213,12 +1246,16 @@ export type RasterLayerSpecification = {
     "paint"?: {
         "raster-opacity"?: PropertyValueSpecification<number>,
         "raster-opacity-transition"?: TransitionSpecification,
-        "raster-color"?: ExpressionSpecification,
+        "raster-color"?: ColorSpecification | ExpressionSpecification,
         "raster-color-use-theme"?: PropertyValueSpecification<string>,
         "raster-color-mix"?: PropertyValueSpecification<[number, number, number, number]>,
         "raster-color-mix-transition"?: TransitionSpecification,
         "raster-color-range"?: PropertyValueSpecification<[number, number]>,
         "raster-color-range-transition"?: TransitionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "raster-color-scale"?: "linear" | "log" | ExpressionSpecification,
         "raster-hue-rotate"?: PropertyValueSpecification<number>,
         "raster-hue-rotate-transition"?: TransitionSpecification,
         "raster-brightness-min"?: PropertyValueSpecification<number>,
@@ -1241,11 +1278,24 @@ export type RasterLayerSpecification = {
          * @experimental This property is experimental and subject to change in future versions.
          */
         "raster-elevation"?: PropertyValueSpecification<number>,
-        "raster-elevation-transition"?: TransitionSpecification
+        "raster-elevation-transition"?: TransitionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "raster-elevation-reference"?: "sea" | "ground" | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "raster-mask"?: string,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "raster-mask-import"?: string,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "raster-mask-mode"?: "clip-path-intersect" | "clip-path-exclude"
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1275,7 +1325,7 @@ export type RasterParticleLayerSpecification = {
     "paint"?: {
         "raster-particle-array-band"?: string,
         "raster-particle-count"?: number,
-        "raster-particle-color"?: ExpressionSpecification,
+        "raster-particle-color"?: ColorSpecification | ExpressionSpecification,
         "raster-particle-color-use-theme"?: PropertyValueSpecification<string>,
         "raster-particle-max-speed"?: number,
         "raster-particle-speed-factor"?: PropertyValueSpecification<number>,
@@ -1286,9 +1336,6 @@ export type RasterParticleLayerSpecification = {
         "raster-particle-elevation"?: PropertyValueSpecification<number>,
         "raster-particle-elevation-transition"?: TransitionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1332,9 +1379,6 @@ export type HillshadeLayerSpecification = {
         "hillshade-emissive-strength"?: PropertyValueSpecification<number>,
         "hillshade-emissive-strength-transition"?: TransitionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1360,7 +1404,11 @@ export type ModelLayerSpecification = {
     "filter"?: FilterSpecification,
     "layout"?: {
         "visibility"?: "visible" | "none" | ExpressionSpecification,
-        "model-id"?: DataDrivenPropertyValueSpecification<string>
+        "model-id"?: DataDrivenPropertyValueSpecification<string>,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "model-allow-density-reduction"?: boolean
     },
     "paint"?: {
         "model-opacity"?: DataDrivenPropertyValueSpecification<number>,
@@ -1387,13 +1435,14 @@ export type ModelLayerSpecification = {
         "model-roughness-transition"?: TransitionSpecification,
         "model-height-based-emissive-strength-multiplier"?: DataDrivenPropertyValueSpecification<[number, number, number, number, number]>,
         "model-height-based-emissive-strength-multiplier-transition"?: TransitionSpecification,
-        "model-cutoff-fade-range"?: ExpressionSpecification,
+        "model-cutoff-fade-range"?: number | ExpressionSpecification,
         "model-front-cutoff"?: PropertyValueSpecification<[number, number, number]>,
-        "model-elevation-reference"?: "sea" | "ground" | "hd-road-markup" | ExpressionSpecification
+        "model-elevation-reference"?: "sea" | "ground" | "hd-road-markup" | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "model-line-cutout-mode"?: "enabled" | "disabled" | "enabled-above-cutout" | ExpressionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1434,9 +1483,6 @@ export type BackgroundLayerSpecification = {
         "background-emissive-strength"?: PropertyValueSpecification<number>,
         "background-emissive-strength-transition"?: TransitionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1469,7 +1515,7 @@ export type SkyLayerSpecification = {
         "sky-atmosphere-sun-intensity"?: number,
         "sky-gradient-center"?: PropertyValueSpecification<[number, number]>,
         "sky-gradient-radius"?: PropertyValueSpecification<number>,
-        "sky-gradient"?: ExpressionSpecification,
+        "sky-gradient"?: ColorSpecification | ExpressionSpecification,
         "sky-gradient-use-theme"?: PropertyValueSpecification<string>,
         "sky-atmosphere-halo-color"?: ColorSpecification,
         "sky-atmosphere-halo-color-use-theme"?: PropertyValueSpecification<string>,
@@ -1478,9 +1524,6 @@ export type SkyLayerSpecification = {
         "sky-opacity"?: PropertyValueSpecification<number>,
         "sky-opacity-transition"?: TransitionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>
 };
 
@@ -1504,9 +1547,21 @@ export type SlotLayerSpecification = {
     "minzoom"?: never,
     "maxzoom"?: never,
     "filter"?: never,
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
+    "appearances"?: Array<AppearanceSpecification>,
+    "layout"?: never,
+    "paint"?: never
+};
+
+export type PlacementGroupLayerSpecification = {
+    "id": string,
+    "type": "placement-group",
+    "metadata"?: unknown,
+    "source"?: never,
+    "source-layer"?: never,
+    "slot"?: string,
+    "minzoom"?: never,
+    "maxzoom"?: never,
+    "filter"?: never,
     "appearances"?: Array<AppearanceSpecification>,
     "layout"?: never,
     "paint"?: never
@@ -1523,12 +1578,26 @@ export type ClipLayerSpecification = {
     "maxzoom"?: number,
     "filter"?: FilterSpecification,
     "layout"?: {
-        "clip-layer-types"?: ExpressionSpecification,
-        "clip-layer-scope"?: ExpressionSpecification
+        "clip-layer-types"?: Array<"model" | "symbol" | "raster" | "custom"> | ExpressionSpecification,
+        "clip-layer-scope"?: Array<string> | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "clip-layer-layers"?: Array<ClipLayerTargetSpecification>,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "clip-layer-geometry"?: ClipLayerTargetSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "clip-layer-mode"?: "exclude" | "intersect" | ExpressionSpecification,
+        /**
+         * @experimental This property is experimental and subject to change in future versions.
+         */
+        "clip-layer-fallback"?: "hide" | "show" | ExpressionSpecification,
+        "visibility"?: "visible" | "none" | ExpressionSpecification
     },
-    /**
-     * @experimental This property is experimental and subject to change in future versions.
-     */
     "appearances"?: Array<AppearanceSpecification>,
     "paint"?: never
 };
@@ -1553,11 +1622,14 @@ export type LayerSpecification =
     | BackgroundLayerSpecification
     | SkyLayerSpecification
     | SlotLayerSpecification
+    | PlacementGroupLayerSpecification
     | ClipLayerSpecification;
 
 export type LayoutSpecification = UnionToIntersection<NonNullable<LayerSpecification['layout']>>;
 
 export type PaintSpecification = UnionToIntersection<NonNullable<LayerSpecification['paint']>>;
+
+export type LayerBaseSpecification = Pick<LayerSpecification, "slot" | "minzoom" | "maxzoom" | "filter" | "appearances">;
 
 // Aliases for easier migration from @types/mapbox-gl
 
@@ -1655,6 +1727,11 @@ export type SkyLayer = SkyLayerSpecification;
  * @deprecated Use `SlotLayerSpecification` instead.
  */
 export type SlotLayer = SlotLayerSpecification;
+
+/**
+ * @deprecated Use `PlacementGroupLayerSpecification` instead.
+ */
+export type PlacementGroupLayer = PlacementGroupLayerSpecification;
 
 /**
  * @deprecated Use `ClipLayerSpecification` instead.

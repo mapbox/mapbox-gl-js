@@ -1,0 +1,30 @@
+{
+  "version": 8,
+  "description": "Point query on a landmark tile with BVH picking meshes. The point is on a building and inside the bounding box of a dome in front of it, but misses the dome mesh, so only the building must be returned.",
+  "metadata": {
+    "test": {
+      "width": 512,
+      "height": 512,
+      "queryGeometry": [175, 210]
+    }
+  },
+  "center": [11.5555, 48.1752],
+  "zoom": 16.2,
+  "pitch": 65,
+  "bearing": 150,
+  "sources": {
+    "landmarks": {
+      "type": "batched-model",
+      "maxzoom": 14,
+      "tiles": ["local://models/landmark/mbx-lod/{x}-{y}-{z}.glb"]
+    }
+  },
+  "layers": [
+    {
+      "id": "landmarks",
+      "type": "model",
+      "source": "landmarks",
+      "minzoom": 14
+    }
+  ]
+}

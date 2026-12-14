@@ -12,6 +12,9 @@
         ["setZoom", 13 ],
         ["setCenter", [-87.7442445, 41.8403965] ],
         ["wait"]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "not-applicable: native-only - gl-js does not support tile-mode"}
       ]
     }
   },

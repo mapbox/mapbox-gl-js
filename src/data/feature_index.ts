@@ -2,19 +2,19 @@ import loadGeometry from './load_geometry';
 import toEvaluationFeature from './evaluation_feature';
 import EvaluationParameters from '../style/evaluation_parameters';
 import EXTENT from '../style-spec/data/extent';
-import Grid from 'grid-index';
+import Grid from '../symbol/grid_index';
 import DictionaryCoder from '../util/dictionary_coder';
 import {VectorTile} from '@mapbox/vector-tile';
-import Protobuf from 'pbf';
+import {PbfReader} from 'pbf';
 import Feature from '../util/vectortile_to_geojson';
 import {arraysIntersect, mapObject, warnOnce} from '../util/util';
 import {register} from '../util/web_worker_transfer';
+import {restoreJsonValues} from '../source/vector_tile_to_pbf';
 import {polygonIntersectsBox} from '../util/intersection_tests';
 import {PossiblyEvaluated} from '../style/properties';
 import {FeatureIndexArray} from './array_types';
 import {DEMSampler} from '../terrain/elevation';
-import Tiled3dModelBucket from '../../3d-style/data/bucket/tiled_3d_model_bucket';
-import {loadMatchingModelFeature} from '../../3d-style/style/style_layer/model_style_layer';
+import {Standard} from '../../modules/standard_registry';
 import {createExpression} from '../style-spec/expression/index';
 
 import type {OverscaledTileID} from '../source/tile_id';
@@ -27,11 +27,11 @@ import type {TilespaceQueryGeometry} from '../style/query_geometry';
 import type {FeatureIndex as FeatureIndexStruct} from './array_types';
 import type {TileTransform} from '../geo/projection/tile_transform';
 import type {VectorTileLayer, VectorTileFeature} from '@mapbox/vector-tile';
-import type {GridIndex} from '../types/grid-index';
 import type {FeatureState, StyleExpression} from '../style-spec/expression/index';
 import type {FeatureVariant} from '../util/vectortile_to_geojson';
 import type {ImageId} from '../style-spec/expression/types/image_id';
 import type {PossiblyEvaluatedPropertyValue} from '../style/properties';
+import type Tiled3dModelBucket from '../../3d-style/data/bucket/tiled_3d_model_bucket';
 
 type QueryParameters = {
     pixelPosMatrix: Float32Array;
@@ -41,6 +41,7 @@ type QueryParameters = {
     availableImages: ImageId[];
     worldview: string | undefined;
     queryRadius?: number;
+    scope?: string | undefined
 };
 
 type FeatureIndices = FeatureIndexStruct | {
@@ -50,24 +51,24 @@ type FeatureIndices = FeatureIndexStruct | {
     layoutVertexArrayOffset: number;
 };
 
-type IntersectionTest = (feature: VectorTileFeature, styleLayer: TypedStyleLayer, featureState: FeatureState, layoutVertexArrayOffset: number) => boolean | number;
+type IntersectionTest = (feature: VectorTileFeature, styleLayer: TypedStyleLayer, featureState: FeatureState, layoutVertexArrayOffset: number) => boolean | number | undefined;
 
 class FeatureIndex {
     tileID: OverscaledTileID;
     x: number;
     y: number;
     z: number;
-    grid: GridIndex;
+    grid: Grid;
     featureIndexArray: FeatureIndexArray;
     promoteId?: PromoteIdSpecification;
     promoteIdExpression?: StyleExpression;
 
-    rawTileData: ArrayBuffer;
-    bucketLayerIDs: Array<Array<string>>;
+    rawTileData!: ArrayBuffer;
+    bucketLayerIDs!: Array<Array<string>>;
 
-    vtLayers: Record<string, VectorTileLayer>;
-    vtFeatures: Record<string, VectorTileFeature[]>;
-    sourceLayerCoder: DictionaryCoder;
+    vtLayers!: Record<string, VectorTileLayer>;
+    vtFeatures!: Record<string, VectorTileFeature[]>;
+    sourceLayerCoder!: DictionaryCoder;
     is3DTile: boolean; // 3D tile has no vector source layers
     serializedLayersCache: Map<string, LayerSpecification>;
 
@@ -76,26 +77,25 @@ class FeatureIndex {
         this.x = tileID.canonical.x;
         this.y = tileID.canonical.y;
         this.z = tileID.canonical.z;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
-        this.grid = new Grid(EXTENT, 16, 0);
+        this.grid = new Grid(EXTENT, EXTENT, EXTENT / 16);
         this.featureIndexArray = new FeatureIndexArray();
-        this.promoteId = promoteId;
+        this.promoteId = promoteId!;
         this.is3DTile = false;
         this.serializedLayersCache = new Map();
     }
 
-    insert(feature: VectorTileFeature, geometry: Array<Array<Point>>, featureIndex: number, sourceLayerIndex: number, bucketIndex: number, layoutVertexArrayOffset: number = 0, envelopePadding: number = 0) {
+    insert(geometry: Array<Array<Point>>, featureIndex: number, sourceLayerIndex: number, bucketIndex: number, layoutVertexArrayOffset: number = 0, envelopePadding: number = 0) {
         const key = this.featureIndexArray.length;
         this.featureIndexArray.emplaceBack(featureIndex, sourceLayerIndex, bucketIndex, layoutVertexArrayOffset);
 
         const grid = this.grid;
 
         for (let r = 0; r < geometry.length; r++) {
-            const ring = geometry[r];
+            const ring = geometry[r]!;
 
-            const bbox = [Infinity, Infinity, -Infinity, -Infinity];
+            const bbox: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
             for (let i = 0; i < ring.length; i++) {
-                const p = ring[i];
+                const p = ring[i]!;
                 bbox[0] = Math.min(bbox[0], p.x);
                 bbox[1] = Math.min(bbox[1], p.y);
                 bbox[2] = Math.max(bbox[2], p.x);
@@ -120,7 +120,8 @@ class FeatureIndex {
 
     loadVTLayers(): Record<string, VectorTileLayer> {
         if (!this.vtLayers) {
-            this.vtLayers = new VectorTile(new Protobuf(this.rawTileData)).layers;
+            this.vtLayers = new VectorTile(new PbfReader(this.rawTileData)).layers;
+            restoreJsonValues(this.vtLayers, this.rawTileData);
             this.sourceLayerCoder = new DictionaryCoder(this.vtLayers ? Object.keys(this.vtLayers).sort() : ['_geojsonTileLayer']);
             this.vtFeatures = {};
             for (const layer in this.vtLayers) {
@@ -145,7 +146,7 @@ class FeatureIndex {
             return isects;
         };
 
-        const matching = this.grid.query(bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y, queryPredicate);
+        const matching = this.grid.queryKeys(bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y, queryPredicate);
         matching.sort(topDownFeatureComparator);
 
         let elevationHelper = null;
@@ -154,7 +155,7 @@ class FeatureIndex {
         }
 
         const result: QueryResult = {};
-        let previousIndex;
+        let previousIndex: number | undefined;
         for (let k = 0; k < matching.length; k++) {
             const index = matching[k];
 
@@ -162,8 +163,8 @@ class FeatureIndex {
             if (index === previousIndex) continue;
             previousIndex = index;
 
-            const match = this.featureIndexArray.get(index);
-            let featureGeometry = null;
+            const match = this.featureIndexArray.get(index!);
+            let featureGeometry: Point[][] | null = null;
 
             if (this.is3DTile) {
                 this.loadMatchingModelFeature(result, match, query, tilespaceGeometry, transform, worldview);
@@ -175,8 +176,7 @@ class FeatureIndex {
                     featureGeometry = loadGeometry(feature, this.tileID.canonical, tileTransform);
                 }
 
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                return styleLayer.queryIntersectsFeature(tilespaceGeometry, feature, featureState, featureGeometry, this.z, transform, pixelPosMatrix, elevationHelper, layoutVertexArrayOffset);
+                return styleLayer.queryIntersectsFeature(tilespaceGeometry, feature, featureState, featureGeometry, this.z, transform, pixelPosMatrix, elevationHelper, layoutVertexArrayOffset, params.scope);
             };
 
             this.loadMatchingFeature(
@@ -202,7 +202,7 @@ class FeatureIndex {
     ): void {
         const {featureIndex, bucketIndex, sourceLayerIndex, layoutVertexArrayOffset} = featureIndexData;
 
-        const layerIDs = this.bucketLayerIDs[bucketIndex];
+        const layerIDs = this.bucketLayerIDs[bucketIndex]!;
         const queryLayers = query.layers;
         const queryLayerIDs = Object.keys(queryLayers);
         if (queryLayerIDs.length && !arraysIntersect(queryLayerIDs, layerIDs)) {
@@ -212,11 +212,11 @@ class FeatureIndex {
         const querySourceCache = query.sourceCache;
         const sourceLayerName = this.sourceLayerCoder.decode(sourceLayerIndex);
         const sourceLayer = this.vtLayers[sourceLayerName];
-        const feature = sourceLayer.feature(featureIndex);
+        const feature = sourceLayer!.feature(featureIndex);
 
         const id = this.getId(feature, sourceLayerName);
         for (let l = 0; l < layerIDs.length; l++) {
-            const layerId = layerIDs[l];
+            const layerId = layerIDs[l]!;
 
             if (!queryLayers[layerId]) continue;
             const {styleLayer, targets} = queryLayers[layerId];
@@ -244,26 +244,27 @@ class FeatureIndex {
                 this.serializedLayersCache.set(layerId, serializedLayer);
             }
 
-            geojsonFeature.source = serializedLayer.source;
+            geojsonFeature.source = serializedLayer.source!;
             geojsonFeature.sourceLayer = serializedLayer['source-layer'];
 
-            geojsonFeature.layer = Object.assign({}, serializedLayer);
-            geojsonFeature.layer.paint = evaluateProperties(serializedLayer.paint, styleLayer.paint, feature, featureState, availableImages);
-            geojsonFeature.layer.layout = evaluateProperties(serializedLayer.layout, styleLayer.layout, feature, featureState, availableImages);
+            geojsonFeature.layer = ({...serializedLayer});
+            geojsonFeature.layer.paint = evaluateProperties(serializedLayer.paint!, styleLayer.paint, feature, featureState, availableImages);
+            geojsonFeature.layer.layout = evaluateProperties(serializedLayer.layout!, styleLayer.layout, feature, featureState, availableImages);
 
             // Iterate over all targets to check if the feature should be included and add feature variants if necessary
+            const evaluationParameters = new EvaluationParameters(this.tileID.overscaledZ, {worldview});
             let shouldInclude = false;
-            for (const target of targets) {
+            for (const target of targets!) {
                 this.updateFeatureProperties(geojsonFeature, target);
                 const {filter} = target;
                 if (filter) {
                     feature.properties = geojsonFeature.properties;
                     if (filter.needGeometry) {
                         const evaluationFeature = toEvaluationFeature(feature, true);
-                        if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ, {worldview}), evaluationFeature, this.tileID.canonical)) {
+                        if (!filter.filter(evaluationParameters, evaluationFeature, this.tileID.canonical)) {
                             continue;
                         }
-                    } else if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ, {worldview}), feature)) {
+                    } else if (!filter.filter(evaluationParameters, feature)) {
                         continue;
                     }
                 }
@@ -293,7 +294,7 @@ class FeatureIndex {
     ): void {
         const {featureIndex, bucketIndex} = featureIndexData;
 
-        const layerIDs = this.bucketLayerIDs[bucketIndex];
+        const layerIDs = this.bucketLayerIDs[bucketIndex]!;
         const queryLayers = query.layers;
         const queryLayerIDs = Object.keys(queryLayers);
         if (queryLayerIDs.length && !arraysIntersect(queryLayerIDs, layerIDs)) {
@@ -301,17 +302,18 @@ class FeatureIndex {
         }
 
         for (let l = 0; l < layerIDs.length; l++) {
-            const layerId = layerIDs[l];
+            const layerId = layerIDs[l]!;
 
-            const {styleLayer, targets} = queryLayers[layerId];
+            const {styleLayer, targets} = queryLayers[layerId]!;
             if (styleLayer.type !== 'model') continue;
 
             const tile = tilespaceGeometry.tile;
 
-            const bucket = tile.getBucket(styleLayer);
-            if (!bucket || !(bucket instanceof Tiled3dModelBucket)) continue;
+            const bucket = tile.getBucket(styleLayer) as Tiled3dModelBucket;
+            if (!bucket || !bucket.isTiled3dModelBucket) continue;
+            if (!Standard.loadMatchingModelFeature) continue;
 
-            const model = loadMatchingModelFeature(bucket, featureIndex, tilespaceGeometry, transform);
+            const model = Standard.loadMatchingModelFeature(bucket, featureIndex, tilespaceGeometry, transform);
             if (!model) continue;
 
             const {z, x, y} = tile.tileID.canonical;
@@ -338,23 +340,24 @@ class FeatureIndex {
                 this.serializedLayersCache.set(layerId, serializedLayer);
             }
 
-            geojsonFeature.source = serializedLayer.source;
+            geojsonFeature.source = serializedLayer.source!;
             geojsonFeature.sourceLayer = serializedLayer['source-layer'];
 
-            geojsonFeature.layer = Object.assign({}, serializedLayer);
+            geojsonFeature.layer = ({...serializedLayer});
 
             // Iterate over all targets to check if the feature should be included and add feature variants if necessary
+            const evaluationParameters = new EvaluationParameters(this.tileID.overscaledZ, {worldview});
             let shouldInclude = false;
-            for (const target of targets) {
+            for (const target of targets!) {
                 this.updateFeatureProperties(geojsonFeature, target);
                 const {filter} = target;
                 if (filter) {
                     feature.properties = geojsonFeature.properties;
                     if (filter.needGeometry) {
-                        if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ, {worldview}), feature, this.tileID.canonical)) {
+                        if (!filter.filter(evaluationParameters, feature, this.tileID.canonical)) {
                             continue;
                         }
-                    } else if (!filter.filter(new EvaluationParameters(this.tileID.overscaledZ, {worldview}), feature)) {
+                    } else if (!filter.filter(evaluationParameters, feature)) {
                         continue;
                     }
                 }
@@ -376,13 +379,13 @@ class FeatureIndex {
 
     updateFeatureProperties(feature: Feature, target: QrfTarget, availableImages?: ImageId[]) {
         if (target.properties) {
-            const transformedProperties = {};
+            const transformedProperties: Record<string, string | number | boolean> = {};
             for (const name in target.properties) {
                 const expression = target.properties[name];
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-                const value = expression.evaluate(
+                const value = expression!.evaluate(
                     {zoom: this.z},
-                    feature._vectorTileFeature,
+                    feature._vectorTileFeature!,
                     feature.state,
                     feature.tile,
                     availableImages
@@ -403,7 +406,7 @@ class FeatureIndex {
      */
     addFeatureVariant(feature: Feature, target: QrfTarget, availableImages?: ImageId[]) {
         const variant: FeatureVariant = {
-            target: target.target,
+            target: target.target!,
             namespace: target.namespace,
             uniqueFeatureID: target.uniqueFeatureID,
         };
@@ -413,11 +416,11 @@ class FeatureIndex {
         }
 
         feature.variants = feature.variants || {};
-        feature.variants[target.targetId] = feature.variants[target.targetId] || [];
-        feature.variants[target.targetId].push(variant);
+        feature.variants[target.targetId!] = feature.variants[target.targetId!] || [];
+        feature.variants[target.targetId!]!.push(variant);
     }
 
-    appendToResult(result: QueryResult, layerID: string, featureIndex: number, geojsonFeature: Feature, intersectionZ?: number) {
+    appendToResult(result: QueryResult, layerID: string, featureIndex: number, geojsonFeature: Feature, intersectionZ: number) {
         let layerResult = result[layerID];
         if (layerResult === undefined) {
             layerResult = result[layerID] = [];
@@ -453,12 +456,12 @@ class FeatureIndex {
         this.loadVTLayers();
         const sourceLayerName = this.sourceLayerCoder.decode(sourceLayerIndex);
 
-        const featureCache = this.vtFeatures[sourceLayerName];
+        const featureCache = this.vtFeatures[sourceLayerName]!;
         if (featureCache[featureIndex]) {
             return featureCache[featureIndex];
         }
         const sourceLayer = this.vtLayers[sourceLayerName];
-        const feature = sourceLayer.feature(featureIndex);
+        const feature = sourceLayer!.feature(featureIndex);
         featureCache[featureIndex] = feature;
 
         return feature;

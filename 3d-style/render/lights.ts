@@ -1,5 +1,6 @@
 import {Uniform3f} from '../../src/render/uniform_binding';
 import {sRGBToLinearAndScale, linearVec3TosRGB, clamp} from '../../src/util/util';
+import {lerp} from '../../src/style-spec/util/lerp';
 import {vec3} from 'gl-matrix';
 
 import type Context from '../../src/gl/context';
@@ -8,6 +9,13 @@ import type Lights from '../style/lights';
 import type {UniformValues} from '../../src/render/uniform_binding';
 import type {LightProps as Ambient} from '../style/ambient_light_properties';
 import type {LightProps as Directional} from '../style/directional_light_properties';
+
+export type LightOverrides = {
+    ambientIntensity?: number,
+    ambientColor?: [number, number, number],
+    directionalIntensity?: number,
+    directionalColor?: [number, number, number]
+};
 
 export type LightsUniformsType = {
     ['u_lighting_ambient_color']: Uniform3f;
@@ -33,8 +41,6 @@ function calculateAmbientDirectionalFactor(dir: vec3, normal: vec3, dirColor: ve
     const dirLuminance = vec3.dot(dirColor, [0.2126, 0.7152, 0.0722]);
     const directionalFactorMin = 1.0 - factorReductionMax * Math.min(dirLuminance, 1.0);
 
-    const lerp = (a: number, b: number, t: number) => { return (1 - t) * a + t * b; };
-
     // If dirColor is (1, 1, 1), then the return value range is
     // NdotL=-1: 1.0 - factorReductionMax
     // NdotL>=0: 1.0
@@ -56,9 +62,9 @@ function calculateGroundRadiance(dir: vec3, dirColor: [number, number, number], 
     const ambientDirectionalFactor = calculateAmbientDirectionalFactor(dir, groundNormal, dirColor);
 
     const ambientContrib: [number, number, number] = [0, 0, 0];
-    vec3.scale(ambientContrib, ambientColor.slice(0, 3) as vec3, ambientDirectionalFactor);
+    vec3.scale(ambientContrib, ambientColor.slice(0, 3), ambientDirectionalFactor);
     const dirContrib: [number, number, number] = [0, 0, 0];
-    vec3.scale(dirContrib, dirColor.slice(0, 3) as vec3, dir[2]);
+    vec3.scale(dirContrib, dirColor.slice(0, 3), dir[2]);
 
     const radiance: [number, number, number] = [0, 0, 0];
     vec3.add(radiance, ambientContrib, dirContrib);
@@ -66,19 +72,34 @@ function calculateGroundRadiance(dir: vec3, dirColor: [number, number, number], 
     return linearVec3TosRGB(radiance);
 }
 
-export const lightsUniformValues = (directional: Lights<Directional>, ambient: Lights<Ambient>, style: Style): UniformValues<LightsUniformsType> => {
+export const lightsUniformValues = (directional: Lights<Directional>, ambient: Lights<Ambient>, style: Style, lightOverrides?: LightOverrides): UniformValues<LightsUniformsType> => {
 
     const direction = directional.properties.get('direction');
 
     const dirIgnoreLut = directional.properties.get('color-use-theme') === 'none';
     const directionalColor = directional.properties.get('color').toNonPremultipliedRenderColor(dirIgnoreLut ? null : style.getLut(directional.scope)).toArray01();
-    const directionalIntensity = directional.properties.get('intensity');
+    let directionalIntensity = directional.properties.get('intensity');
 
     const ambIgnoreLut = ambient.properties.get('color-use-theme') === 'none';
     const ambientColor = ambient.properties.get('color').toNonPremultipliedRenderColor(ambIgnoreLut ? null : style.getLut(ambient.scope)).toArray01();
-    const ambientIntensity = ambient.properties.get('intensity');
+    let ambientIntensity = ambient.properties.get('intensity');
 
     const dirVec: [number, number, number] = [direction.x, direction.y, direction.z];
+
+    if (lightOverrides) {
+        if (lightOverrides.ambientIntensity !== undefined) ambientIntensity = lightOverrides.ambientIntensity;
+        if (lightOverrides.directionalIntensity !== undefined) directionalIntensity = lightOverrides.directionalIntensity;
+        if (lightOverrides.ambientColor !== undefined) {
+            ambientColor[0] = lightOverrides.ambientColor[0];
+            ambientColor[1] = lightOverrides.ambientColor[1];
+            ambientColor[2] = lightOverrides.ambientColor[2];
+        }
+        if (lightOverrides.directionalColor !== undefined) {
+            directionalColor[0] = lightOverrides.directionalColor[0];
+            directionalColor[1] = lightOverrides.directionalColor[1];
+            directionalColor[2] = lightOverrides.directionalColor[2];
+        }
+    }
 
     const ambientColorLinear = sRGBToLinearAndScale(ambientColor, ambientIntensity);
 

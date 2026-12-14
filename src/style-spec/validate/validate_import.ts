@@ -30,11 +30,12 @@ export default function validateImport(options: ImportValidatorOptions): Validat
         enumerable: false
     });
 
-    let errors = validateObject(Object.assign({}, options, {
+    let errors = validateObject({
+        ...options,
         value: importSpec,
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         valueSpec: styleSpec.import
-    }));
+    });
 
     // Empty string is reserved for the root style id
     if (unbundle(importSpec.id) === '') {
@@ -42,9 +43,16 @@ export default function validateImport(options: ImportValidatorOptions): Validat
         errors.push(new ValidationError(key, importSpec, `import id can't be an empty string`));
     }
 
+    // Reject reserved prototype-pollution keys
+    const importId = unbundle(importSpec.id);
+    if (importId === '__proto__' || importId === 'constructor' || importId === 'prototype') {
+        const key = `${options.key}.id`;
+        errors.push(new ValidationError(key, importSpec, `import id can't be "${String(importId)}"`));
+    }
+
     if (data) {
         const key = `${options.key}.data`;
-        errors = errors.concat(validateStyle(data, styleSpec, {key}));
+        errors = errors.concat(validateStyle(data, styleSpec, {key, fragment: true}));
     }
 
     return errors;

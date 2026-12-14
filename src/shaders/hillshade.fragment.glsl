@@ -30,8 +30,7 @@ void main() {
     float azimuth = u_light.y + PI;
 
     // We scale the slope exponentially based on intensity, using a calculation similar to
-    // the exponential interpolation function in the style spec:
-    // src/style-spec/expression/definitions/interpolate.js#L217-L228
+    // the exponential interpolation function in the style spec,
     // so that higher intensity values create more opaque hillshading.
     float base = 1.875 - intensity * 1.75;
     float maxValue = 0.5 * PI;
@@ -54,9 +53,8 @@ void main() {
 #ifdef FOG
     glFragColor = fog_dither(fog_apply_premultiplied(glFragColor, v_fog_pos));
 #endif
-#ifdef USE_MRT1
-    out_Target1 = vec4(u_emissive_strength * glFragColor.a, 0.0, 0.0, glFragColor.a);
-#endif
+
+    storeEmissiveColor(glFragColor,u_emissive_strength);
 
 #ifdef OVERDRAW_INSPECTOR
     glFragColor = vec4(1.0);

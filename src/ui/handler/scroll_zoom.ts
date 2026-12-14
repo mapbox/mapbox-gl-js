@@ -1,4 +1,4 @@
-import assert from 'assert';
+import assert from '../../style-spec/util/assert';
 import * as DOM from '../../util/dom';
 import {ease as _ease, bindAll, bezier, isFullscreen} from '../../util/util';
 import browser from '../../util/browser';
@@ -22,6 +22,8 @@ const wheelZoomRate = 1 / 450;
 // is used to limit zoom rate in the case of very fast scrolling
 const maxScalePerFrame = 2;
 
+const MAC_OR_IPAD_RE = /(Mac|iPad)/i;
+
 export type ScrollZoomHandlerOptions = {
     around?: 'center';
 };
@@ -35,35 +37,35 @@ export type ScrollZoomHandlerOptions = {
 class ScrollZoomHandler implements Handler {
     _map: Map;
     _el: HTMLElement;
-    _enabled: boolean;
-    _active: boolean;
-    _zooming: boolean;
-    _aroundCenter: boolean;
-    _aroundPoint: Point;
-    _aroundCoord: MercatorCoordinate;
-    _type: 'wheel' | 'trackpad' | null;
-    _lastValue: number;
-    _timeout?: number; // used for delayed-handling of a single wheel movement
-    _finishTimeout: number; // used to delay final '{move,zoom}end' events
+    _enabled!: boolean;
+    _active!: boolean;
+    _zooming!: boolean;
+    _aroundCenter!: boolean;
+    _aroundPoint!: Point;
+    _aroundCoord!: MercatorCoordinate;
+    _type!: 'wheel' | 'trackpad' | null;
+    _lastValue!: number;
+    _timeout?: number | null; // used for delayed-handling of a single wheel movement
+    _finishTimeout?: number; // used to delay final '{move,zoom}end' events
 
-    _lastWheelEvent: WheelEvent | null;
-    _lastWheelEventTime: number;
+    _lastWheelEvent!: WheelEvent | null;
+    _lastWheelEventTime!: number;
 
     _startZoom?: number;
     _targetZoom?: number;
     _delta: number;
     _lastDelta: number;
-    _easing?: (arg1: number) => number;
-    _prevEase?: {start: number; duration: number; easing: (_: number) => number};
+    _easing?: ((arg1: number) => number) | null;
+    _prevEase?: {start: number; duration: number; easing: (_: number) => number} | null;
 
-    _frameId?: boolean;
+    _frameId?: boolean | null;
     _handler: HandlerManager;
 
     _defaultZoomRate: number;
     _wheelZoomRate: number;
 
-    _alertContainer: HTMLElement; // used to display the scroll zoom blocker alert
-    _alertTimer: number;
+    _alertContainer!: HTMLElement; // used to display the scroll zoom blocker alert
+    _alertTimer!: number;
 
     /**
      * @private
@@ -319,9 +321,9 @@ class ScrollZoomHandler implements Handler {
         const easing = this._easing;
 
         let finished = false;
-        let zoom;
+        let zoom: number;
         if (this._type === 'wheel' && startZoom && easing) {
-            assert(easing && typeof startZoom === 'number');
+            assert((easing as ((arg1: number) => number) | null | undefined) && typeof startZoom === 'number');
 
             const t = Math.min((browser.now() - this._lastWheelEventTime) / 200, 1);
             const k = easing(t);
@@ -401,7 +403,7 @@ class ScrollZoomHandler implements Handler {
         if (this._map && !this._alertContainer) {
             this._alertContainer = DOM.create('div', 'mapboxgl-scroll-zoom-blocker', this._map._container);
 
-            if (/(Mac|iPad)/i.test(navigator.userAgent)) {
+            if (MAC_OR_IPAD_RE.test(navigator.userAgent)) {
                 this._alertContainer.textContent = this._map._getUIString('ScrollZoomBlocker.CmdMessage');
             } else {
                 this._alertContainer.textContent = this._map._getUIString('ScrollZoomBlocker.CtrlMessage');

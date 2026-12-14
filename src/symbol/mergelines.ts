@@ -1,14 +1,19 @@
 import type Point from '@mapbox/point-geometry';
-import type {SymbolFeature} from '../data/bucket/symbol_bucket';
+import type Formatted from '../style-spec/expression/types/formatted';
 
-export default function (features: Array<SymbolFeature>): Array<SymbolFeature> {
+type MergeableFeature = {
+    text: Formatted | undefined;
+    geometry: Array<Array<Point>>;
+};
+
+export default function <T extends MergeableFeature>(features: Array<T>): Array<T> {
     const leftIndex: {
         [_: string]: number;
     } = {};
     const rightIndex: {
         [_: string]: number;
     } = {};
-    const mergedFeatures = [];
+    const mergedFeatures: (T | undefined)[] = [];
     let mergedIndex = 0;
 
     function add(k: number) {
@@ -17,60 +22,57 @@ export default function (features: Array<SymbolFeature>): Array<SymbolFeature> {
     }
 
     function mergeFromRight(leftKey: string, rightKey: string, geom: Array<Array<Point>>) {
-        const i = rightIndex[leftKey];
+        const i = rightIndex[leftKey]!;
         delete rightIndex[leftKey];
         rightIndex[rightKey] = i;
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        mergedFeatures[i].geometry[0].pop();
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-        mergedFeatures[i].geometry[0] = mergedFeatures[i].geometry[0].concat(geom[0]);
+        mergedFeatures[i]!.geometry[0]!.pop();
+
+        mergedFeatures[i]!.geometry[0] = mergedFeatures[i]!.geometry[0]!.concat(geom[0]!);
         return i;
     }
 
     function mergeFromLeft(leftKey: string, rightKey: string, geom: Array<Array<Point>>) {
-        const i = leftIndex[rightKey];
+        const i = leftIndex[rightKey]!;
         delete leftIndex[rightKey];
         leftIndex[leftKey] = i;
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        mergedFeatures[i].geometry[0].shift();
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument
-        mergedFeatures[i].geometry[0] = geom[0].concat(mergedFeatures[i].geometry[0]);
+        mergedFeatures[i]!.geometry[0]!.shift();
+
+        mergedFeatures[i]!.geometry[0] = geom[0]!.concat(mergedFeatures[i]!.geometry[0]!);
         return i;
     }
 
     function getKey(text: string, geom: Array<Array<Point>>, onRight?: boolean | null) {
-        const point = onRight ? geom[0][geom[0].length - 1] : geom[0][0];
+        const point = onRight ? geom[0]!.at(-1)! : geom[0]![0]!;
         return `${text}:${point.x}:${point.y}`;
     }
 
     for (let k = 0; k < features.length; k++) {
-        const feature = features[k];
+        const feature = features[k]!;
         const geom = feature.geometry;
         const text = feature.text ? feature.text.toString() : null;
 
-        if (!text) {
+        if (!text || geom.length > 1) {
             add(k);
             continue;
         }
 
-        const leftKey = getKey(text, geom),
+        const leftKey = getKey(text, geom, false),
             rightKey = getKey(text, geom, true);
 
         if ((leftKey in rightIndex) && (rightKey in leftIndex) && (rightIndex[leftKey] !== leftIndex[rightKey])) {
             // found lines with the same text adjacent to both ends of the current line, merge all three
             const j = mergeFromLeft(leftKey, rightKey, geom);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-            const i = mergeFromRight(leftKey, rightKey, mergedFeatures[j].geometry);
+
+            const i = mergeFromRight(leftKey, rightKey, mergedFeatures[j]!.geometry);
 
             delete leftIndex[leftKey];
             delete rightIndex[rightKey];
 
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-            rightIndex[getKey(text, mergedFeatures[i].geometry, true)] = i;
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-            mergedFeatures[j].geometry = null;
+            rightIndex[getKey(text, mergedFeatures[i]!.geometry, true)] = i;
+
+            (mergedFeatures[j] as {geometry: Array<Array<Point>> | null}).geometry = null;
 
         } else if (leftKey in rightIndex) {
             // found mergeable line adjacent to the start of the current line, merge
@@ -88,6 +90,5 @@ export default function (features: Array<SymbolFeature>): Array<SymbolFeature> {
         }
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-member-access
-    return mergedFeatures.filter((f) => f.geometry);
+    return mergedFeatures.filter((f): f is T => !!f!.geometry);
 }

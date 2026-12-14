@@ -4,7 +4,7 @@ import CullFaceMode from '../gl/cull_face_mode';
 import {circleUniformValues, circleDefinesValues} from './program/circle_program';
 import SegmentVector from '../data/segment';
 import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 
 import type {OverscaledTileID} from '../source/tile_id';
 import type Program from './program';
@@ -26,7 +26,7 @@ type TileRenderState = {
     programConfiguration: ProgramConfiguration;
     program: Program<CircleUniformsType>;
     layoutVertexBuffer: VertexBuffer;
-    dynamicBuffers: VertexBuffer[];
+    dynamicBuffers: Array<VertexBuffer | null | undefined>;
     indexBuffer: IndexBuffer;
     uniformValues: UniformValues<CircleUniformsType>;
     tile: Tile;
@@ -73,7 +73,7 @@ function drawCircles(painter: Painter, sourceCache: SourceCache, layer: CircleSt
     const segmentsRenderStates: Array<SegmentsTileRenderState> = [];
 
     for (let i = 0; i < coords.length; i++) {
-        const coord = coords[i];
+        const coord = coords[i]!;
 
         const tile = sourceCache.getTile(coord);
         const bucket = tile.getBucket(layer) as CircleBucket;
@@ -95,10 +95,10 @@ function drawCircles(painter: Painter, sourceCache: SourceCache, layer: CircleSt
             definesValues.push('DEPTH_OCCLUSION');
         }
 
-        if (bucket.hasElevation && !painter.terrain) {
+        if (bucket.hdExt && bucket.hdExt.hasElevation && !painter.terrain) {
             definesValues.push('ELEVATED_ROADS');
-            assert(bucket.elevatedLayoutVertexBuffer);
-            dynamicBuffers.push(bucket.elevatedLayoutVertexBuffer);
+            assert(bucket.hdExt.elevatedLayoutVertexBuffer);
+            dynamicBuffers.push(bucket.hdExt.elevatedLayoutVertexBuffer);
         }
 
         const program = painter.getOrCreateProgram('circle', {config: programConfiguration, defines: definesValues, overrideFog: affectedByFog});
@@ -120,7 +120,7 @@ function drawCircles(painter: Painter, sourceCache: SourceCache, layer: CircleSt
             for (const segment of oldSegments) {
                 segmentsRenderStates.push({
                     segments: new SegmentVector([segment]),
-                    sortKey: segment.sortKey,
+                    sortKey: segment.sortKey!,
                     state
                 });
             }

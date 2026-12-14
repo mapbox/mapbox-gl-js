@@ -7,7 +7,7 @@ import {
     hillshadeUniformPrepareValues
 } from './program/hillshade_program';
 import ColorMode from '../gl/color_mode';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 
 import type Painter from './painter';
 import type SourceCache from '../source/source_cache';
@@ -28,7 +28,9 @@ function drawHillshade(painter: Painter, sourceCache: SourceCache, layer: Hillsh
     // When rendering to texture, coordinates are already sorted: primary by
     // proxy id and secondary sort is by Z.
     const renderingToTexture = painter.terrain && painter.terrain.renderingToTexture;
-    const [stencilModes, coords] = painter.renderPass === 'translucent' && !renderingToTexture ?
+    // The painter has already drawn the clip masks for these tiles, see `Painter#isLayerTileClipped`.
+    const clipToTileBounds = painter.isLayerTileClipped(layer) && !renderingToTexture;
+    const [stencilModes, coords] = painter.renderPass === 'translucent' && !renderingToTexture && !clipToTileBounds ?
         painter.stencilConfigForOverlap(tileIDs) : [{}, tileIDs];
 
     for (const coord of coords) {
@@ -41,8 +43,9 @@ function drawHillshade(painter: Painter, sourceCache: SourceCache, layer: Hillsh
 
             const colorMode = painter.colorModeForDrapableLayerRenderPass(emissiveStrength);
             const stencilMode = renderingToTexture && painter.terrain ?
-                painter.terrain.stencilModeForRTTOverlap(coord) : stencilModes[coord.overscaledZ];
-            renderHillshade(painter, coord, tile, layer, depthMode, stencilMode, colorMode);
+                painter.terrain.stencilModeForRTTOverlap(coord) :
+                clipToTileBounds ? painter.stencilModeForClipping(coord) : stencilModes[coord.overscaledZ];
+            renderHillshade(painter, coord, tile, layer, depthMode, stencilMode!, colorMode);
         }
     }
 
@@ -61,13 +64,14 @@ function renderHillshade(painter: Painter, coord: OverscaledTileID, tile: Tile, 
     const affectedByFog = painter.isTileAffectedByFog(coord);
     const definesValues: DynamicDefinesType[] = [];
     const isDraping = painter.terrain && painter.terrain.renderingToTexture;
-    if (isDraping && painter.emissiveMode === 'mrt-fallback') {
+    if (isDraping && painter.isEmissiveMrtActive()) {
         definesValues.push('USE_MRT1');
+        if (painter.emissiveMode === 'mrt-full-rgba') definesValues.push('USE_MRT1_RGBA');
     }
     const program = painter.getOrCreateProgram('hillshade', {overrideFog: affectedByFog, defines: definesValues});
 
     context.activeTexture.set(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, fbo.colorAttachment0.get());
+    gl.bindTexture(gl.TEXTURE_2D, fbo.colorAttachment0!.get()!);
 
     const uniformValues = hillshadeUniformValues(painter, tile, layer, painter.terrain ? coord.projMatrix : null);
 
@@ -88,7 +92,7 @@ export function prepareDEMTexture(painter: Painter, tile: Tile, dem: DEMData) {
 
     context.pixelStoreUnpackPremultiplyAlpha.set(false);
     const textureStride = dem.stride;
-    tile.demTexture = tile.demTexture || painter.getTileTexture(textureStride);
+    tile.demTexture = tile.demTexture || painter.getTileTexture(textureStride, gl.R32F);
     const demImage = dem.getPixels();
 
     // Dem encoding should match painters expectations about floating point DEM usage
@@ -122,7 +126,7 @@ function prepareHillshade(painter: Painter, tile: Tile, layer: HillshadeStyleLay
         renderTexture.bind(gl.LINEAR, gl.CLAMP_TO_EDGE);
 
         fbo = tile.hillshadeFBO = context.createFramebuffer(tileSize, tileSize, 1, 'renderbuffer');
-        fbo.colorAttachment0.set(renderTexture.texture);
+        fbo.colorAttachment0!.set(renderTexture.texture);
     }
 
     context.bindFramebuffer.set(fbo.framebuffer);
@@ -134,8 +138,9 @@ function prepareHillshade(painter: Painter, tile: Tile, layer: HillshadeStyleLay
     if (painter.linearFloatFilteringSupported()) definesValues.push('TERRAIN_DEM_FLOAT_FORMAT');
 
     const isDraping = painter.terrain && painter.terrain.renderingToTexture;
-    if (isDraping && painter.emissiveMode === 'mrt-fallback') {
+    if (isDraping && painter.isEmissiveMrtActive()) {
         definesValues.push('USE_MRT1');
+        if (painter.emissiveMode === 'mrt-full-rgba') definesValues.push('USE_MRT1_RGBA');
     }
 
     painter.getOrCreateProgram('hillshadePrepare', {defines: definesValues}).draw(painter, gl.TRIANGLES,

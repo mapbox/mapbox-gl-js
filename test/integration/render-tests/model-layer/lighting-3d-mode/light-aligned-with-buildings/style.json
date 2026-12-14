@@ -3,7 +3,9 @@
   "metadata": {
     "test": {
       "height": 512,
-      "allowed": 0.0015
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0015}
+      ]
     }
   },
   "transition": {

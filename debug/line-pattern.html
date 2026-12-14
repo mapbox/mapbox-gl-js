@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <title>Display a line string with pattern</title>
 <meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="description" content="`line-pattern` on two routes with an animated `line-trim-offset`, plus toggles for zoom-constant width, terrain and `line-z-offset`.">
+<meta name="mapbox:role" content="feature">
 <link href="../dist/mapbox-gl.css" rel="stylesheet" />
 <style>
     body { margin: 0; padding: 0; }
@@ -15,11 +17,9 @@
 <div id="map"></div>
 <div id='config'></div>
 <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/tweakpane@3.1.9/dist/tweakpane.min.js"></script>
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
+import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
 import {getAccessToken} from './access_token_generated.js';
-
-mapboxgl.accessToken = getAccessToken();
 
 const lineBaseWidth = 16;
 const zoomConstExpression = {
@@ -108,6 +108,7 @@ window.onload = function() {
 };
 
 const map = window.map = new mapboxgl.Map({
+    accessToken: getAccessToken(),
     container: 'map',
     devtools: true,
     style: 'mapbox://styles/mapbox/standard',

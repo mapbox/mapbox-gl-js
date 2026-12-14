@@ -4,12 +4,14 @@
     "test": {
       "width": 512,
       "height": 512,
-      "allowed": 0.00073,
       "operations": [
         ["setProjection", "globe"],
         ["wait"],
         ["setZoom", 5.2],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00073}
       ]
     }
   },

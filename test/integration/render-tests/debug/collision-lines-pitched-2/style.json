@@ -4,7 +4,8 @@
         "test": {
             "collisionDebug": true,
             "width": 512,
-            "height": 512
+            "height": 512,
+            "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4295"]
         }
     },
     "center": [

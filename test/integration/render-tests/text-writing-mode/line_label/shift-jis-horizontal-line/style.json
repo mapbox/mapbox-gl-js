@@ -1,0 +1,73 @@
+{
+  "description": "Shift JIS 2-byte special characters and directional arrows placed on purely horizontal lines. In horizontal mode these characters should appear in their natural upright orientation — the inverse of shift-jis-vertical-line. See reference.html for the expected Chrome CSS rendering.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 512,
+      "width": 300
+    }
+  },
+  "zoom": 0,
+  "center": [-50, 0],
+  "sources": {
+    "mapbox": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": { "name": "ア‐ア―ア‥ア∥ア" },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [[-150, 20], [50, 20]]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "ア～ア＝ア￣ア．ア" },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [[-150, 0], [50, 0]]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "ア←ア→ア↑ア↓ア" },
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [[-150, -20], [50, -20]]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "white" }
+    },
+    {
+      "id": "lines-symbol",
+      "type": "symbol",
+      "source": "mapbox",
+      "layout": {
+        "text-field": "{name}",
+        "symbol-placement": "line-center",
+        "text-size": 30,
+        "text-allow-overlap": true,
+        "text-writing-mode": ["vertical", "horizontal"],
+        "text-font": ["NotoCJK"]
+      }
+    },
+    {
+      "id": "lines",
+      "type": "line",
+      "source": "mapbox",
+      "paint": { "line-opacity": 0.25 }
+    }
+  ]
+}

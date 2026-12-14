@@ -2,14 +2,17 @@
     "version": 8,
     "metadata": {
         "test": {
+            "anisotropicTextureFiltering": true,
             "mapMode": "static",
             "width": 512,
             "height": 512,
-            "allowed": 0.00027,
             "operations": [
                 ["wait"]
             ],
-            "spriteFormat": "raster"
+            "spriteFormat": "raster",
+            "image-threshold": [
+                {"platform-tag-contains": "", "threshold": 0.00027}
+            ]
         }
     },
     "center": [

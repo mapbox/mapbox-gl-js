@@ -2,13 +2,17 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.001,
+      
       "width": 512,
       "height": 512,
       "operations": [
         ["wait"],
         ["setProjection", "globe"],
         ["wait"]
+      ],
+      "tickets": ["https://github.com/mapbox/mapbox-gl-native-internal/issues/3425"],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.001}
       ]
     }
   },

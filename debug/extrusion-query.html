@@ -4,6 +4,9 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Globe `fill-extrusion` buildings recoloured on hover through `queryRenderedFeatures` and `setFeatureState`, with a terrain toggle.">
+    <meta name="mapbox:role" content="feature">
+    <meta name="mapbox:in-release-testing" content="true">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
 
     <style>
@@ -14,14 +17,13 @@
 <body>
 <div id="map"></div>
 
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
+import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
 import {Pane} from 'https://esm.sh/tweakpane@4';
 import {getAccessToken} from './access_token_generated.js';
 
-mapboxgl.accessToken = getAccessToken();
-
 const map = window.map = new mapboxgl.Map({
+    accessToken: getAccessToken(),
     container: 'map',
     zoom: 16,
     center: [-73.989816, 40.76263],

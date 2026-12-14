@@ -2,9 +2,13 @@
   "version": 8,
    "metadata": {
     "test": {
-      "allowed": 0.000852,
+      
       "width": 1024,
-      "height": 1024
+      "height": 1024,
+      "pixelRatio": 0.5,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.000852}
+      ]
     }
   },
   "lights": [

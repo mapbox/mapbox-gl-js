@@ -3,7 +3,10 @@
   "metadata": {
     "test": {
       "width": 512,
-      "height": 512
+      "height": 512,
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "not-implemented: glTF interleaved arrays in gl-js"}
+      ]
     }
   },
   "center": [

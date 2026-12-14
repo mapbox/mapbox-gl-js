@@ -5,27 +5,99 @@
     <title>Mapbox GL JS model-state debug page</title>
     <meta charset='utf-8'>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="3D vehicle `model` with sliders for doors, hood, trunk and brake lights plus light overrides, all driven through `setFeatureState`.">
+    <meta name="mapbox:role" content="feature">
     <link rel='stylesheet' href='../dist/mapbox-gl.css' />
     <style>
         body {
             margin: 0;
             padding: 0;
+            display: flex;
         }
 
-        html,
-        body,
+        html, body {
+            height: 100%;
+        }
+
+        #panel {
+            width: 220px;
+            flex-shrink: 0;
+            background: #fff;
+            border-right: 1px solid #ccc;
+            padding: 12px;
+            box-sizing: border-box;
+            overflow-y: auto;
+            font-family: sans-serif;
+            font-size: 13px;
+        }
+
+        #panel h3 {
+            margin: 0 0 8px;
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #555;
+        }
+
+        #panel h4 {
+            margin: 10px 0 4px;
+            font-size: 12px;
+            color: #777;
+        }
+
+        #panel label {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 6px;
+            gap: 6px;
+        }
+
+        #panel input[type=range] {
+            flex: 1;
+        }
+
+        #panel input[type=color] {
+            width: 36px;
+            height: 24px;
+            border: 1px solid #ccc;
+            padding: 0;
+            cursor: pointer;
+        }
+
         #map {
+            flex: 1;
             height: 100%;
         }
     </style>
 </head>
 
 <body>
+    <div id='panel'>
+        <h3>Model State</h3>
+        <label>Color <input type="color" id="vehicle-color"></label>
+        <label>Trunk <input type="range" id="trunk" min="0" max="1" step="0.01" value="0"></label>
+        <label>Hood <input type="range" id="hood" min="0" max="1" step="0.01" value="0"></label>
+        <h4>Doors</h4>
+        <label>Front Left <input type="range" id="doors-front-left" min="0" max="1" step="0.01" value="0.5"></label>
+        <label>Front Right <input type="range" id="doors-front-right" min="0" max="1" step="0.01" value="0"></label>
+        <h4>Lights</h4>
+        <label>Brake <input type="range" id="brake-lights" min="0" max="1" step="0.01" value="0"></label>
+        <h4>Material Overrides</h4>
+        <h4>Style Lights</h4>
+        <label>Ambient <input type="range" id="style-ambient" min="0" max="2" step="0.01" value="0.4"></label>
+        <label>Directional <input type="range" id="style-directional" min="0" max="2" step="0.01" value="0.6"></label>
+        <h4>Light Overrides</h4>
+        <label>Ambient <input type="range" id="light-ambient" min="0" max="1.0" step="0.01" value="1"></label>
+        <label>Ambient Color <input type="color" id="light-ambient-color" value="#ffffff"></label>
+        <label>Directional <input type="range" id="light-directional" min="0" max="1.0" step="0.01" value="1"></label>
+        <label>Directional Color <input type="color" id="light-directional-color" value="#ffffff"></label>
+    </div>
     <div id='map'></div>
 
-    <script src='../dist/mapbox-gl-dev.js'></script>
-    <script src='../debug/access_token_generated.js'></script>
-    <script>
+    <script type="module">
+        import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
+        import {getAccessToken} from './access_token_generated.js';
 
         const style = {
             "version": 8,
@@ -262,13 +334,25 @@
             ]
         };
 
-
         var map = window.map = new mapboxgl.Map({
+            accessToken: getAccessToken(),
             container: 'map',
             devtools: true,
             projection: 'globe',
             style
         });
+
+        const styleLightParams = {
+            ambientIntensity: 0.4,
+            directionalIntensity: 0.6
+        };
+
+        function updateStyleLights() {
+            map.setLights([
+                { type: 'ambient', id: 'environment', properties: { intensity: styleLightParams.ambientIntensity } },
+                { type: 'directional', id: 'sun_light', properties: { intensity: styleLightParams.directionalIntensity, 'cast-shadows': true, 'shadow-intensity': 1.0 } }
+            ]);
+        }
 
         const egoCarParams = {
             doorsFrontLeft: 0.5,
@@ -276,7 +360,11 @@
             trunk: 0,
             hood: 0,
             brakeLights: 0,
-            color: { r: 255, g: 255, b: 255, a: 1 }
+            color: { r: 255, g: 255, b: 255, a: 1 },
+            lightOverridesAmbientIntensity: 1.0,
+            lightOverridesDirectionalIntensity: 1.0,
+            lightOverridesAmbientColor: { r: 255, g: 255, b: 255 },
+            lightOverridesDirectionalColor: { r: 255, g: 255, b: 255 }
         };
 
         function mix(t, a, b) {
@@ -307,10 +395,16 @@
                         "uri": "/test/integration/models/ego_car.glb",
                         "position": [-74.0138, 40.7154],
                         "orientation": [0, 0, 0],
+                        "lightOverrides": {
+                            "light-ambient-intensity": egoCarParams.lightOverridesAmbientIntensity,
+                            "light-ambient-color": [egoCarParams.lightOverridesAmbientColor.r / 255, egoCarParams.lightOverridesAmbientColor.g / 255, egoCarParams.lightOverridesAmbientColor.b / 255],
+                            "light-directional-intensity": egoCarParams.lightOverridesDirectionalIntensity,
+                            "light-directional-color": [egoCarParams.lightOverridesDirectionalColor.r / 255, egoCarParams.lightOverridesDirectionalColor.g / 255, egoCarParams.lightOverridesDirectionalColor.b / 255]
+                        },
                         "materialOverrides": {
                             "body": {
                                 "model-color": [egoCarParams.color.r / 255.0, egoCarParams.color.g / 255.0, egoCarParams.color.b / 255.0],
-                                "model-color-mix-intensity": 1.0
+                                "model-color-mix-intensity": 1.0,
                             },
                             "lights_brakes": {
                                 "model-color": [0.88, 0.0, 0.0],
@@ -358,34 +452,60 @@
 
 
         // Setup UI for parameters
-        {
-            const dbgTrackedParams = map._tp;
-            const scope = ["Model State"];
-            const scopeDoors = [...scope, "Doors"];
-            const scopeLights = [...scope, "Lights"];
-
-            dbgTrackedParams.registerParameter(egoCarParams, scope, "color", { label: "Vehicle Color", type: 'float', picker: 'inline' }, () => {
-                updateModelState();
-            });
-            dbgTrackedParams.registerParameter(egoCarParams, scope, "trunk", { label: "Trunk", min: 0, max: 1.0 }, () => {
-                updateModelState();
-            });
-
-            dbgTrackedParams.registerParameter(egoCarParams, scope, "hood", { label: "Hood", min: 0, max: 1.0 }, () => {
-                updateModelState();
-            });
-
-            dbgTrackedParams.registerParameter(egoCarParams, scopeDoors, "doorsFrontLeft", { label: "Front Left", min: 0, max: 1.0 }, () => {
-                updateModelState();
-            });
-            dbgTrackedParams.registerParameter(egoCarParams, scopeDoors, "doorsFrontRight", { label: "Front Right", min: 0, max: 1.0 }, () => {
-                updateModelState();
-            });
-
-            dbgTrackedParams.registerParameter(egoCarParams, scopeLights, "brakeLights", { label: "Brake", min: 0, max: 1.0 }, () => {
-                updateModelState();
-            });
+        function rgbToHex(r, g, b) {
+            return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
         }
+
+        function hexToRgb(hex) {
+            const n = parseInt(hex.slice(1), 16);
+            return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+        }
+
+        const colorInput = document.getElementById('vehicle-color');
+        colorInput.value = rgbToHex(egoCarParams.color.r, egoCarParams.color.g, egoCarParams.color.b);
+        colorInput.addEventListener('input', () => {
+            egoCarParams.color = hexToRgb(colorInput.value);
+            updateModelState();
+        });
+
+        [
+            ['style-ambient',      'ambientIntensity'],
+            ['style-directional',  'directionalIntensity'],
+        ].forEach(([id, key]) => {
+            const el = document.getElementById(id);
+            el.addEventListener('input', () => {
+                styleLightParams[key] = parseFloat(el.value);
+                updateStyleLights();
+            });
+        });
+
+        [
+            ['light-ambient-color',     'lightOverridesAmbientColor'],
+            ['light-directional-color', 'lightOverridesDirectionalColor'],
+        ].forEach(([id, key]) => {
+            const el = document.getElementById(id);
+            el.addEventListener('input', () => {
+                egoCarParams[key] = hexToRgb(el.value);
+                updateModelState();
+            });
+        });
+
+        [
+            ['trunk',            'trunk'],
+            ['hood',             'hood'],
+            ['doors-front-left', 'doorsFrontLeft'],
+            ['doors-front-right','doorsFrontRight'],
+            ['brake-lights',     'brakeLights'],
+            ['light-ambient',    'lightOverridesAmbientIntensity'],
+            ['light-directional','lightOverridesDirectionalIntensity'],
+        ].forEach(([id, key]) => {
+            const el = document.getElementById(id);
+            el.value = egoCarParams[key];
+            el.addEventListener('input', () => {
+                egoCarParams[key] = parseFloat(el.value);
+                updateModelState();
+            });
+        });
 
         console.time('load');
 

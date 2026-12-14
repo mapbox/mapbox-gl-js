@@ -1,5 +1,5 @@
 export type Style = {
-    normalScale: number[],
+    normalScale: [number, number, number],
     tileToMeters: number
 };
 
@@ -22,12 +22,12 @@ export type Facade = {
 };
 
 export interface MeshBuffer {
-    positions?: Float32Array;
-    normals?: Float32Array;
-    ao?: Float32Array;
-    uv?: Float32Array;
-    isFauxFacade?: Uint8Array;
-    indices?: Int16Array;
+    positions: Float32Array;
+    normals: Float32Array;
+    ao: Float32Array;
+    uv: Float32Array;
+    isFauxFacade: Uint8Array;
+    indices: Int16Array;
     buildingPart?: BuildingPart;
 }
 
@@ -93,7 +93,7 @@ export class BuildingGen {
     readStringBuffer(ptr: number): string {
         let str = '';
         while (this.module.heapU8[ptr] !== 0) {
-            str += String.fromCharCode(this.module.heapU8[ptr]);
+            str += String.fromCharCode(this.module.heapU8[ptr]!);
             ++ptr;
         }
         return str;
@@ -235,9 +235,9 @@ type SetFacadeOptionsFunction = (facadeHeight: number, createEaves: number) => v
 type SetFauxFacadeOptionsFunction = (hasFacade: number, useUvXModifier: number, uvXModifier: number) => void;
 type SetFacadeClassifierOptionsFunction = (classificationDistance: number) => void;
 type AddFeatureFunction = (id: number, sourceId: number, minHeight: number, height: number, roofShape: number,
-                           coords: number, ringIndices: number, numRings: number) => void;
+    coords: number, ringIndices: number, numRings: number) => void;
 type AddFacadeFunction = (id: number, crossPerc: number, distanceToRoad: number, entrances: number, entrancesLength: number,
-                          coords: number, numCoords: number) => void;
+    coords: number, numCoords: number) => void;
 type GenerateMeshFunction = () => number;
 type GetLastErrorFunction = () => number;
 type GetOuterRingLengthFunction = () => number;

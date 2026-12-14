@@ -8,6 +8,10 @@
       "queryGeometry": [
         [270, 56],
         [270, 60]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-3056"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: globe-to-mercator transition collision boxes fix - MAPSNAT-3056"}
       ]
     }
   },

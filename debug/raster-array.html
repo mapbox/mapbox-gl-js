@@ -5,6 +5,9 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="`raster-array` precipitation with a per-band `raster-color` ramp, band animation, a hover readout of the raster value and a projection picker.">
+    <meta name="mapbox:role" content="feature">
+    <meta name="mapbox:in-release-testing" content="true">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <style>
         body {
@@ -43,20 +46,18 @@
     <div id="map"></div>
     <div id="pane"></div>
     <div id="hover"></div>
-    <script src="../dist/mapbox-gl-dev.js"></script>
-    <script type="module">
-    import {getAccessToken} from './access_token_generated.js';
-
-    mapboxgl.accessToken = getAccessToken();
-    </script>
     <script src='https://unpkg.com/d3@7.8.5/dist/d3.min.js'></script>
     <script type='module'>
         /* globals d3 */
+        import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
+        import {getAccessToken} from './access_token_generated.js';
         import {Pane} from 'https://cdn.jsdelivr.net/npm/tweakpane@4.0.3/dist/tweakpane.min.js';
+
+        const urlParams = new URLSearchParams(window.location.search);
 
         const PARAMS = {
             bandIndex: 0,
-            projection: 'mercator',
+            projection: urlParams.get('projection') || 'globe',
             colorScale: 'Spectral',
         };
 
@@ -88,11 +89,13 @@
         }
 
         var map = window.map = new mapboxgl.Map({
+            accessToken: getAccessToken(),
             container: 'map',
             style: 'mapbox://styles/mapbox/standard-satellite',
             center: [135.0053045734985, 36.00653610439714],
             zoom: 1,
             hash: true,
+            projection: PARAMS.projection,
         });
 
         map.addControl(new mapboxgl.NavigationControl());
@@ -201,6 +204,9 @@
                 }
             }).on('change', (e) => {
                 map.setProjection(e.value);
+                const params = new URLSearchParams(window.location.search);
+                params.set('projection', e.value);
+                window.history.replaceState(null, '', `?${params.toString()}${window.location.hash}`);
             });
             pane.addBinding(PARAMS, 'colorScale', {label: 'Color scale', options: colorScaleOptions})
                 .on('change', (e) => map.setPaintProperty('precipitations', 'raster-color', getRasterColor(e.value)));

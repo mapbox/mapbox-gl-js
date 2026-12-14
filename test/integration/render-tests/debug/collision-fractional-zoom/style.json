@@ -4,7 +4,10 @@
     "test": {
       "collisionDebug": true,
       "height": 256,
-      "allowed": 0.003
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4295"],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.003}
+      ]
     }
   },
   "center": [

@@ -4,6 +4,8 @@
     <title>Debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Blank style with nine `text-variable-anchor` labels plus tile-boundary, collision-box and freeze-tile-coverage toggles.">
+    <meta name="mapbox:role" content="tool">
     <style>
         body { margin: 0; padding: 0 }
         html, body, #map { height: 100%; }
@@ -25,12 +27,12 @@
     <label><input id="show-symbol-collision-boxes-checkbox" type="checkbox"> collision debug</label><br />
     <label><input id="freeze-tile-coverage-checkbox" type="checkbox"> freeze tile coverage </label><br />
 </div>
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
+import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
 import {getAccessToken} from './access_token_generated.js';
 
-mapboxgl.accessToken = getAccessToken();
 var map = window.map = new mapboxgl.Map({
+    accessToken: getAccessToken(),
     container: 'map',
     devtools: true,
     style: {

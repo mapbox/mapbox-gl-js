@@ -1,14 +1,19 @@
 {
+  "description": "Collision debug and occlusion test for text and icons.",
   "version": 8,
   "metadata": {
     "test": {
       "collisionDebug": true,
       "height": 160,
       "width": 160,
-      "allowed": 0.005,
-      "description": "Collision debug and occlusion test for text and icons.",
       "operations": [
         ["waitFrameReady", 30]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: in gl-native"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.005}
       ]
     }
   },

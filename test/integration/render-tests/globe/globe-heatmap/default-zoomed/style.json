@@ -1,14 +1,16 @@
 {
+  "description": "Contains two expected images (for ubyte-based rendering and half-float-based); one of them should pass depending on platform.",
   "version": 8,
   "metadata": {
     "test": {
       "height": 256,
       "width": 256,
-      "allowed": 0.002,
-      "description": "Contains two expected images (for ubyte-based rendering and half-float-based); one of them should pass depending on platform.",
       "operations": [
         ["setProjection", "globe"],
         [ "wait" ]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.002}
       ]
     }
   },

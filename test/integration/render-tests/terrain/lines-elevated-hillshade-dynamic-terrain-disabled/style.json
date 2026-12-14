@@ -4,8 +4,14 @@
     "test": {
       "height": 300,
       "width": 512,
-      "allowed": 0.0021,
       "operations": [
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-2492"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "bug: line metrics do not work with MultiLineString - MAPSNAT-2492"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0021}
       ]
     }
   },

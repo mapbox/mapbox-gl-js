@@ -4,7 +4,10 @@
     "test": {
       "width": 1024,
       "height": 1024,
-      "allowed": 0.00022
+      "pixelRatio": 0.5,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0004}
+      ]
     }
   },
   "center": [

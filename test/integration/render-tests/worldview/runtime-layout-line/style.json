@@ -1,0 +1,77 @@
+{
+  "description": [
+    "Checks that a line layout property reading the worldview re-evaluates when the worldview changes to TR after the first render, so the line gets round caps."
+  ],
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64,
+      "operations": [
+        [
+          "wait"
+        ],
+        [
+          "setWorldview",
+          "TR"
+        ]
+      ]
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 1,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              -5,
+              0
+            ],
+            [
+              5,
+              0
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line",
+      "type": "line",
+      "source": "geojson",
+      "layout": {
+        "line-cap": [
+          "match",
+          [
+            "worldview"
+          ],
+          "TR",
+          "round",
+          "butt"
+        ]
+      },
+      "paint": {
+        "line-color": "green",
+        "line-width": 20
+      }
+    }
+  ]
+}

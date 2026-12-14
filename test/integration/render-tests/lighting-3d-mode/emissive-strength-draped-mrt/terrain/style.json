@@ -5,7 +5,6 @@
       "spriteFormat": "raster",
       "width": 512,
       "height": 512,
-      "allowed": 0.005,
       "forceEmissiveFallback": true,
       "operations": [
         [
@@ -96,6 +95,9 @@
           "wait",
           500
         ]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.005}
       ]
     }
   },

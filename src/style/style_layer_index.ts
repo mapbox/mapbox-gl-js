@@ -5,41 +5,31 @@ import type {TypedStyleLayer} from './style_layer/typed_style_layer';
 import type {LayerSpecification} from '../style-spec/types';
 import type {ConfigOptions} from './properties';
 
-export type LayerConfigs = {
-    [_: string]: LayerSpecification;
-};
+export type LayerConfigs = Record<string, LayerSpecification>;
 
 export type Family<Layer extends TypedStyleLayer> = Array<Layer>;
 
 class StyleLayerIndex {
-    scope: string;
-    familiesBySource: {
-        [source: string]: {
-            [sourceLayer: string]: Array<Family<TypedStyleLayer>>;
-        };
-    };
-    keyCache: {
-        [source: string]: string;
-    };
+    scope!: string;
+    familiesBySource!: Record<string, Record<string, Array<Family<TypedStyleLayer>>>>;
+    keyCache: Record<string, string>;
 
     _layerConfigs: LayerConfigs;
-    _layers: {
-        [_: string]: TypedStyleLayer;
-    };
+    _layers: Record<string, TypedStyleLayer>;
     _options: ConfigOptions | null | undefined;
 
     constructor(layerConfigs?: Array<LayerSpecification> | null) {
-        this.keyCache = {};
-        this._layers = {};
-        this._layerConfigs = {};
+        this.keyCache = Object.create(null) as Record<string, string>;
+        this._layers = Object.create(null) as Record<string, TypedStyleLayer>;
+        this._layerConfigs = Object.create(null) as LayerConfigs;
         if (layerConfigs) {
             this.replace(layerConfigs);
         }
     }
 
     replace(layerConfigs: Array<LayerSpecification>, options?: ConfigOptions | null) {
-        this._layerConfigs = {};
-        this._layers = {};
+        this._layerConfigs = Object.create(null) as LayerConfigs;
+        this._layers = Object.create(null) as Record<string, TypedStyleLayer>;
         this.update(layerConfigs, [], options);
     }
 
@@ -60,22 +50,29 @@ class StyleLayerIndex {
             delete this._layers[id];
         }
 
-        this.familiesBySource = {};
+        this.familiesBySource = Object.create(null) as StyleLayerIndex['familiesBySource'];
 
         const groups = groupByLayout(Object.values(this._layerConfigs), this.keyCache);
 
         for (const layerConfigs of groups) {
-            const layers = layerConfigs.map((layerConfig) => this._layers[layerConfig.id]);
+            const layers = layerConfigs.map((layerConfig) => this._layers[layerConfig.id]!);
 
-            const layer = layers[0];
+            const layer = layers[0]!;
             if (layer.visibility === 'none') {
                 continue;
             }
 
+            // Preload the lazy module here so it overlaps the first tile fetch instead of
+            // serialising behind the `WorkerTile.parse` gate, which stays as the backstop.
+            // Must stay below the visibility check: Standard's `building` layer always
+            // `mayUse`s HD but is usually config-hidden, and would drag in the gen WASM.
+            // eslint-disable-next-line @typescript-eslint/no-floating-promises
+            layer.prepare();
+
             const sourceId = layer.source || '';
             let sourceGroup = this.familiesBySource[sourceId];
             if (!sourceGroup) {
-                sourceGroup = this.familiesBySource[sourceId] = {};
+                sourceGroup = this.familiesBySource[sourceId] = Object.create(null) as Record<string, Array<Family<TypedStyleLayer>>>;
             }
 
             const sourceLayerId = layer.sourceLayer || '_geojsonTileLayer';

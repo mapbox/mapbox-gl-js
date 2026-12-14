@@ -5,7 +5,6 @@
       "spriteFormat": "raster",
       "width": 512,
       "height": 512,
-      "allowed": 0.005,
       "operations": [
         ["setProjection", "albers"],
         ["setStyle", "local://mapbox-gl-styles/styles/satellite-v9.json"],
@@ -18,6 +17,9 @@
         ["wait"],
         ["setProjection", "equalEarth"],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.005}
       ]
     }
   },

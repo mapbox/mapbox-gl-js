@@ -13,6 +13,10 @@
           "1708362000"
         ],
         ["wait"]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-1924"],
+      "skip-test": [
+        {"platform-tag-contains": "native-android", "reason": "not-implemented: raster-array - MAPSNAT-1924"}
       ]
     }
   },

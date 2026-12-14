@@ -29,7 +29,6 @@ export type ModelUniformsType = {
     ['u_emissiveFactor']: Uniform4f;
     ['u_metallicFactor']: Uniform1f;
     ['u_roughnessFactor']: Uniform1f;
-    ['u_baseTextureIsAlpha']: Uniform1i;
     ['u_alphaMask']: Uniform1i;
     ['u_alphaCutoff']: Uniform1f;
     ['u_baseColorTexture']: Uniform1i;
@@ -42,9 +41,11 @@ export type ModelUniformsType = {
     ['u_aoIntensity']: Uniform1f;
     ['u_emissive_strength']: Uniform1f;
     ['u_occlusionTextureTransform']: Uniform4f;
+    ['u_dithered_discard_threshold']: Uniform1f;
+    ['u_model_mesh_params']: Uniform4f;
 };
 
-export type ModelDefinesType = 'DIFFUSE_SHADED' | 'SHADOWS_SINGLE_CASCADE' | 'OCCLUSION_TEXTURE_TRANSFORM';
+export type ModelDefinesType = 'DIFFUSE_SHADED' | 'SHADOWS_SINGLE_CASCADE' | 'OCCLUSION_TEXTURE_TRANSFORM' | 'DITHERED_DISCARD';
 
 const modelUniforms = (context: Context): ModelUniformsType => ({
     'u_matrix': new UniformMatrix4f(context),
@@ -60,7 +61,6 @@ const modelUniforms = (context: Context): ModelUniformsType => ({
     'u_emissiveFactor': new Uniform4f(context),
     'u_metallicFactor': new Uniform1f(context),
     'u_roughnessFactor': new Uniform1f(context),
-    'u_baseTextureIsAlpha': new Uniform1i(context),
     'u_alphaMask': new Uniform1i(context),
     'u_alphaCutoff': new Uniform1f(context),
     'u_baseColorTexture': new Uniform1i(context),
@@ -72,63 +72,68 @@ const modelUniforms = (context: Context): ModelUniformsType => ({
     'u_color_mix': new Uniform4f(context),
     'u_aoIntensity': new Uniform1f(context),
     'u_emissive_strength': new Uniform1f(context),
-    'u_occlusionTextureTransform': new Uniform4f(context)
-
+    'u_occlusionTextureTransform': new Uniform4f(context),
+    'u_dithered_discard_threshold': new Uniform1f(context),
+    'u_model_mesh_params': new Uniform4f(context)
 });
 
 const emptyMat4 = new Float32Array(mat4.identity([]));
+
+const lightMatScratch = mat3.create();
+
+export type ModelLayerUniformValues = {
+    lightPos: [number, number, number];
+    lightIntensity: number;
+    lightColor: [number, number, number];
+    colorMix: [number, number, number, number];
+    aoIntensity: number;
+};
+
+// Values that are the same for every mesh of a layer draw. Uniform3f/Uniform4f keep a reference to the array they
+// were set with, so these arrays must not be mutated after creation.
+const modelLayerUniformValues = (painter: Painter, layer: ModelStyleLayer): ModelLayerUniformValues => {
+    const light = painter.style.light.properties;
+    const p = light.get('position');
+    const lightPos: [number, number, number] = [-p.x, -p.y, p.z];
+    if (light.get('anchor') === 'viewport') {
+        vec3.transformMat3(lightPos, lightPos, mat3.fromRotation(lightMatScratch, -painter.transform.angle));
+    }
+    const c = light.get('color').toNonPremultipliedRenderColor(null);
+    const colorMix = layer.paint.get('model-color').constantOr(Color.white).toNonPremultipliedRenderColor(null).toArray01();
+    colorMix[3] = layer.paint.get('model-color-mix-intensity').constantOr(0.0);
+
+    return {
+        lightPos,
+        lightIntensity: light.get('intensity'),
+        lightColor: [c.r, c.g, c.b],
+        colorMix,
+        aoIntensity: layer.paint.get('model-ambient-occlusion-intensity')
+    };
+};
 
 const modelUniformValues = (
     matrix: mat4,
     lightingMatrix: mat4,
     normalMatrix: mat4,
-    nodeMatrix: mat4,
-    painter: Painter,
+    nodeMatrix: mat4 | null,
+    layerValues: ModelLayerUniformValues,
     opacity: number,
-    baseColorFactor: Color,
-    emissiveFactor: Color,
-    metallicFactor: number,
-    roughnessFactor: number,
     material: Material,
     emissiveStrength: number,
-    layer: ModelStyleLayer,
     cameraPos: [number, number, number] = [0, 0, 0],
     occlusionTextureTransform?: [number, number, number, number] | null,
     materialOverride?: MaterialOverride | null,
-    modelColorMix?: [number, number, number, number]
+    modelColorMix?: [number, number, number, number],
+    ditheredDiscardThreshold: number = 1.0,
 ): UniformValues<ModelUniformsType> => {
 
-    const light = painter.style.light;
-    const _lp = light.properties.get('position');
-    const lightPos: [number, number, number] = [-_lp.x, -_lp.y, _lp.z];
-    const lightMat = mat3.create();
-    const anchor = light.properties.get('anchor');
-    if (anchor === 'viewport') {
-        mat3.fromRotation(lightMat, -painter.transform.angle);
-        vec3.transformMat3(lightPos, lightPos, lightMat);
-    }
-
     const alphaMask = material.alphaMode === 'MASK';
+    const pbr = material.pbrMetallicRoughness;
 
-    const lightColor = light.properties.get('color').toNonPremultipliedRenderColor(null);
-
-    const aoIntensity = layer.paint.get('model-ambient-occlusion-intensity');
-
-    const colorMix = layer.paint.get('model-color').constantOr(Color.white).toNonPremultipliedRenderColor(null);
-    colorMix.a = layer.paint.get('model-color-mix-intensity').constantOr(0.0);
-
-    if (modelColorMix) {
-        colorMix.r = modelColorMix[0];
-        colorMix.g = modelColorMix[1];
-        colorMix.b = modelColorMix[2];
-        colorMix.a = modelColorMix[3];
-    }
-
+    let colorMix = modelColorMix || layerValues.colorMix;
     if (materialOverride) {
-        colorMix.r = materialOverride.color.r;
-        colorMix.g = materialOverride.color.g;
-        colorMix.b = materialOverride.color.b;
-        colorMix.a = materialOverride.colorMix;
+        const c = materialOverride.color;
+        colorMix = [c.r, c.g, c.b, materialOverride.colorMix];
         emissiveStrength = materialOverride.emissionStrength;
         opacity = materialOverride.opacity * opacity;
     }
@@ -138,28 +143,30 @@ const modelUniformValues = (
         'u_lighting_matrix': lightingMatrix as Float32Array,
         'u_normal_matrix': normalMatrix as Float32Array,
         'u_node_matrix': (nodeMatrix ? nodeMatrix : emptyMat4) as Float32Array,
-        'u_lightpos': lightPos,
-        'u_lightintensity': light.properties.get('intensity'),
-        'u_lightcolor': [lightColor.r, lightColor.g, lightColor.b] as [number, number, number],
+        'u_lightpos': layerValues.lightPos,
+        'u_lightintensity': layerValues.lightIntensity,
+        'u_lightcolor': layerValues.lightColor,
         'u_camera_pos': cameraPos,
         'u_opacity': opacity,
-        'u_baseTextureIsAlpha': 0,
         'u_alphaMask': +alphaMask,
         'u_alphaCutoff': material.alphaCutoff,
-        'u_baseColorFactor': baseColorFactor.toNonPremultipliedRenderColor(null).toArray01(),
-        'u_emissiveFactor': emissiveFactor.toNonPremultipliedRenderColor(null).toArray01(),
-        'u_metallicFactor': metallicFactor,
-        'u_roughnessFactor': roughnessFactor,
+        'u_baseColorFactor': pbr.baseColorFactor.toNonPremultipliedRenderColor(null).toArray01(),
+        'u_emissiveFactor': material.emissiveFactor.toNonPremultipliedRenderColor(null).toArray01(),
+        'u_metallicFactor': pbr.metallicFactor,
+        'u_roughnessFactor': pbr.roughnessFactor,
         'u_baseColorTexture': TextureSlots.BaseColor,
         'u_metallicRoughnessTexture': TextureSlots.MetallicRoughness,
         'u_normalTexture': TextureSlots.Normal,
         'u_occlusionTexture': TextureSlots.Occlusion,
         'u_emissionTexture': TextureSlots.Emission,
         'u_lutTexture': TextureSlots.LUT,
-        'u_color_mix': colorMix.toArray01(),
-        'u_aoIntensity': aoIntensity,
+        'u_color_mix': colorMix,
+        'u_aoIntensity': layerValues.aoIntensity,
         'u_emissive_strength': emissiveStrength,
-        'u_occlusionTextureTransform': occlusionTextureTransform ? occlusionTextureTransform : [0, 0, 0, 0] as [number, number, number, number]
+        'u_occlusionTextureTransform': occlusionTextureTransform ? occlusionTextureTransform : [0, 0, 0, 0] as [number, number, number, number],
+        'u_dithered_discard_threshold': ditheredDiscardThreshold,
+        // Only the landmark path reads this; it overwrites the value after this call.
+        'u_model_mesh_params': [0, 1, 0, 0] as [number, number, number, number]
     };
 
     return uniformValues;
@@ -183,14 +190,15 @@ const modelDepthUniformValues = (
     nodeMatrix: mat4 = emptyMat4,
 ): UniformValues<ModelDepthUniformsType> => {
     return {
-        'u_matrix': matrix as Float32Array,
-        'u_instance': instance as Float32Array,
-        'u_node_matrix': nodeMatrix as Float32Array
+        'u_matrix': matrix,
+        'u_instance': instance,
+        'u_node_matrix': nodeMatrix
     };
 };
 
 export {
     modelUniforms,
+    modelLayerUniformValues,
     modelUniformValues,
     modelDepthUniforms,
     modelDepthUniformValues

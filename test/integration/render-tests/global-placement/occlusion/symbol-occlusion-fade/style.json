@@ -1,0 +1,82 @@
+{
+  "description": "Under global placement, an icon that becomes occluded by a fill-extrusion should fade out over the fade duration.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 256,
+      "width": 256,
+      "mapMode": "continuous",
+      "fadeDuration": 100,
+      "globalPlacement": true,
+      "ignore-metrics": [
+        {"platform-tag-contains": "", "reason": "flaky: occlusion query draw calls in the last frame depend on the frame count"}
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "not-implemented: occlusion fade under global placement in gl-js - GLJS-2184"}
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2184"],
+      "operations": [
+        ["setTimer", 0], ["wait"],
+        ["waitFrameReady"],
+        ["setTimer", 100], ["wait"],
+        ["setPitch", 60],
+        ["waitFrameReady"],
+        ["setTimer", 150], ["wait"]
+      ]
+    }
+  },
+  "center": [0.0007, 0.0008],
+  "zoom": 16.9,
+  "pitch": 0,
+  "transition": {"duration": 0},
+  "sprite": "local://sprites/sprite",
+  "sources": {
+    "building": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[
+            [0.0005, 0.0004],
+            [0.0009, 0.0004],
+            [0.0009, 0.0009],
+            [0.0005, 0.0009],
+            [0.0005, 0.0004]
+          ]]
+        }
+      }
+    },
+    "points": {
+      "type": "geojson",
+      "data": {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0.0007, 0.0012]}}
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "lightgray"}
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "building",
+      "paint": {
+        "fill-extrusion-color": "white",
+        "fill-extrusion-height": 150
+      }
+    },
+    {
+      "id": "symbols",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": "rocket-12"
+      },
+      "paint": {
+        "icon-occlusion-opacity": 0
+      }
+    }
+  ]
+}

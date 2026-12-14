@@ -1,7 +1,7 @@
 {
+  "description": "Tests various cases of flatRoofsUpdate().",
   "version": 8,
   "metadata": {
-    "description": "Tests various cases of flatRoofsUpdate().",
     "test": {
       "height": 256,
       "operations": [
@@ -11,6 +11,14 @@
           "exaggeration": 0.03
         }],
         ["wait"]
+      ],
+      "tickets": ["https://github.com/mapbox/mapbox-gl-js/issues/10181"],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "bug: inconsistent fill extrusion height across tile boundaries - mapbox/mapbox-gl-js#10181"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "native-android", "threshold": 0.0003},
+        {"platform-tag-contains": "swiftshader", "threshold": 0.0004}
       ]
     }
   },

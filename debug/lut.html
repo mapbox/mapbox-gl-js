@@ -4,6 +4,8 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Colour LUTs applied through `setColorTheme`/`setImportColorTheme`, with sliders, presets and file upload over a grid of colour swatches.">
+    <meta name="mapbox:role" content="feature">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <style>
         body { margin: 0; padding: 0; }
@@ -23,17 +25,13 @@
 <input type="file" id="fileInput" accept="image/*" style="position: absolute; left: 4px; top: 36px;">
 <div id="pane"></div>
 
-<script src="../dist/mapbox-gl-dev.js"></script>
-<script type="module">
-import {getAccessToken} from './access_token_generated.js';
-
-mapboxgl.accessToken = getAccessToken();
-</script>
 <script src='https://unpkg.com/d3@7.8.5/dist/d3.min.js'></script>
 
 <script type='module'>
     /* globals d3 */
 
+    import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
+    import {getAccessToken} from './access_token_generated.js';
     import {Pane} from 'https://cdn.jsdelivr.net/npm/tweakpane@4.0.3/dist/tweakpane.min.js';
 
     const PARAMS = {
@@ -56,6 +54,7 @@ mapboxgl.accessToken = getAccessToken();
     const lutPresets = ['custom', 'almost-bw', 'bright', 'bw-2', 'identity', 'red'];
 
     var map = window.map = new mapboxgl.Map({
+        accessToken: getAccessToken(),
         container: 'map',
         devtools: true,
         zoom: 12.2,

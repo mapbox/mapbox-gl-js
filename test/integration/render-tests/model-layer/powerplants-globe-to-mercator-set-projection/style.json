@@ -2,13 +2,16 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.0007,
+      
       "width": 512,
       "height": 512,
       "operations": [
         ["wait"],
         ["setProjection", "mercator"],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0007}
       ]
     }
   }, 

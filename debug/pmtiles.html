@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Mapbox GL JS debug page</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="A PMTiles vector source registered through `addTileProvider`, drawn as circles — the provider plugin end to end, on the ES module build or, with `?umd`, the UMD build.">
+    <meta name="mapbox:role" content="feature">
+    <link rel="stylesheet" href="../dist/mapbox-gl.css" />
+    <style>
+        body { margin: 0; padding: 0; }
+        html, body, #map { height: 100%; }
+    </style>
+</head>
+<body>
+    <div id="map"></div>
+    <script type="module">
+        import {getAccessToken} from './access_token_generated.js';
+
+        const useUmd = new URLSearchParams(window.location.search).has('umd');
+
+        let mapboxgl;
+        if (useUmd) {
+            await new Promise((resolve, reject) => {
+                const script = document.createElement('script');
+                script.src = '../dist/mapbox-gl-dev.js';
+                script.onload = resolve;
+                script.onerror = () => reject(new Error('../dist/mapbox-gl-dev.js is missing — run `npm run build-dev`'));
+                document.head.appendChild(script);
+            });
+            mapboxgl = window.mapboxgl;
+        } else {
+            mapboxgl = await import('../dist/esm-dev/mapbox-gl.js');
+        }
+
+        mapboxgl.addTileProvider('pmtiles', '../dist/mapbox-gl-pmtiles-provider.js');
+
+        const map = window.map = new mapboxgl.Map({
+            accessToken: getAccessToken(),
+            container: 'map',
+            style: 'mapbox://styles/mapbox/standard',
+            zoom: 1.78,
+            center: [-103.64548, 51.14245]
+        });
+
+        map.on('load', () => {
+            map.addSource('pmtiles-earthquakes', {
+                type: 'vector',
+                url: 'https://docs.mapbox.com/mapbox-gl-js/assets/earthquakes.pmtiles'
+            });
+
+            map.addLayer({
+                id: 'pmtiles-vector-layer',
+                type: 'circle',
+                source: 'pmtiles-earthquakes',
+                'source-layer': 'earthquakes',
+                paint: {
+                    'circle-color': 'transparent',
+                    'circle-stroke-color': 'teal',
+                    'circle-stroke-width': 0.5,
+                    'circle-radius': 3,
+                    'circle-emissive-strength': 1
+                }
+            });
+        });
+    </script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-import assert from 'assert';
+import assert from '../util/assert';
 import Color from '../util/color';
 import Collator from './types/collator';
 import Formatted from './types/formatted';
@@ -79,7 +79,7 @@ export function isValue(mixed: unknown): boolean {
         return true;
     } else if (typeof mixed === 'object') {
         for (const key in mixed) {
-            if (!isValue(mixed[key])) {
+            if (!isValue((mixed as Record<string, unknown>)[key])) {
                 return false;
             }
         }
@@ -108,7 +108,7 @@ export function typeOf(value: Value): Type {
         return ResolvedImageType;
     } else if (Array.isArray(value)) {
         const length = value.length;
-        let itemType: Type;
+        let itemType: Type | undefined;
 
         for (const item of value) {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -131,11 +131,10 @@ export function typeOf(value: Value): Type {
 }
 
 export function toString(value: Value): string {
-    const type = typeof value;
     if (value === null) {
         return '';
-    } else if (type === 'string' || type === 'number' || type === 'boolean') {
-        return String(value as string | number | boolean);
+    } else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return String(value);
     } else if (value instanceof Formatted || value instanceof ResolvedImage || value instanceof Color) {
         return value.toString();
     } else {

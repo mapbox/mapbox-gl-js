@@ -5,7 +5,6 @@
       "spriteFormat": "raster",
       "width": 512,
       "height": 512,
-      "allowed": 0.00075,
       "operations": [
         [
           "setStyle",
@@ -35,6 +34,10 @@
             }
           ]
         ]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00075},
+        {"platform-tag-contains": "native-android-vulkan", "threshold": 0.0009}
       ]
     }
   },

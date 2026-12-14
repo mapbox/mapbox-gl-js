@@ -4,7 +4,6 @@
       "test": {
         "width": 512,
         "height": 512,
-        "allowed": 0.00079,
         "operations": [
           ["wait"],
           ["setTerrain", {
@@ -12,6 +11,10 @@
             "exaggeration": 0
           }],
           ["wait"]
+        ],
+        "image-threshold": [
+          {"platform-tag-contains": "", "threshold": 0.00079},
+          {"platform-tag-contains": "native", "threshold": 0.00123}
         ]
       }
     },

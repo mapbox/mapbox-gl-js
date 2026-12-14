@@ -1,0 +1,29 @@
+{
+  "description": "Checks map-aligned background-pattern clipping in a polar Albers configuration.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 512,
+      "height": 512,
+      "operations": [
+        ["setProjection", {
+          "name": "albers",
+          "center": [-38, 0],
+          "parallels": [90, 90]
+        }],
+        ["wait"]
+      ]
+    }
+  },
+  "center": [12.5683, 55.6761],
+  "sprite": "local://sprites/standard",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-pattern": "cemetery"
+      }
+    }
+  ]
+}

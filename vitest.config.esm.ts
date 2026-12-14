@@ -1,17 +1,9 @@
-import {defineConfig, mergeConfig} from 'vitest/config';
-import baseConfig from './vitest.config.base';
-import {playwright} from '@vitest/browser-playwright';
+import {mergeConfig} from 'vitest/config';
+import baseConfig, {chromiumBrowser} from './vitest.config.base.ts';
 
-const isCI = process.env.CI === 'true';
-
-export default mergeConfig(baseConfig, defineConfig({
+export default mergeConfig(baseConfig, {
     test: {
         include: ['test/build/esm.test.ts'],
-        browser: {
-            provider: playwright({launchOptions: {channel: isCI ? 'chromium' : 'chrome'}}),
-            instances: [
-                {browser: 'chromium'},
-            ],
-        },
+        browser: chromiumBrowser(),
     }
-}));
+});

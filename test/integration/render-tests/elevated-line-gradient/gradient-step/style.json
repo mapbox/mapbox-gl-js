@@ -4,7 +4,7 @@
     "test": {
       "width": 64,
       "height": 64,
-      "allowed": 0.0006
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1528"]
     }
   },
   "zoom": 1,

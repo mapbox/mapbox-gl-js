@@ -13,16 +13,18 @@ import {getPointLonLat} from '../data/mrt/mrt.query';
 import LngLat from '../geo/lng_lat';
 import browser from '../util/browser';
 import {makeFQID} from '../util/fqid';
-import {getExpiryDataFromHeaders} from '../util/util';
+import {parseExpiryData} from '../util/util';
 
 import type RasterArrayTile from './raster_array_tile';
 import type Texture from '../render/texture';
 import type Dispatcher from '../util/dispatcher';
 import type {Map as MapboxMap} from '../ui/map';
-import type {Evented} from '../util/evented';
+import type {Evented, EventOf} from '../util/evented';
+import type {SourceEvents} from './source';
 import type {Callback} from '../types/callback';
 import type {AJAXError} from '../util/ajax';
 import type {MapboxRasterTile} from '../data/mrt/mrt.esm.js';
+import type {RasterArrayTileLoadResult} from './raster_array_tile_worker_source';
 import type {TextureDescriptor} from './raster_array_tile';
 import type {StyleImage, StyleImageMap} from '../style/style_image';
 import type {RasterArraySourceSpecification} from '../style-spec/types';
@@ -52,31 +54,189 @@ export type RasterQueryParameters = {
  * @see [Example: Create a wind particle animation](https://docs.mapbox.com/mapbox-gl-js/example/raster-particle-layer/)
  */
 class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
-    private _loadTilePending: Record<string, Array<Callback<MapboxRasterTile>>>;
+    private _loadTilePending: Record<string, Promise<MapboxRasterTile | null | undefined>>;
     private _loadTileLoaded: Record<string, boolean>;
 
-    override map: MapboxMap;
+    // Resolves once every worker has preloaded the raster-array source (see
+    // `ensureRasterArraySource`). Kicked off on the first `loadTile`; tiles await it before
+    // their first `decodeRasterArray`.
+    _workerReady: Promise<void> | undefined;
+
+    override map!: MapboxMap;
+
+    // When `true`, the source will only load the tile header
+    // and use range requests to load and parse the tile data.
+    // Otherwise, the entire tile will be loaded and parsed in the Worker.
+    get partial(): boolean {
+        return !this.map.style!.imageManager.hasImageProviderForSource(this.id, this.scope);
+    }
 
     /**
-     * When `true`, the source will only load the tile header
-     * and use range requests to load and parse the tile data.
-     * Otherwise, the entire tile will be loaded and parsed in the Worker.
+     * The discovered maxzoom of the data tiles. Primed from the source's
+     * TileJSON-resolved `maxzoom` once the metadata event fires, then narrowed
+     * by 404 responses (each 404 at zoom N lowers it to min(current, N - 1)).
+     * We can't use a binary-search probe because tile coverage at the midpoint
+     * zoom may be non-uniform (e.g., the parent of the requested tile may not
+     * exist even when data exists elsewhere at that zoom). The cascade is
+     * guaranteed to find an existing ancestor by walking up one zoom level at
+     * a time, and the cost is bounded to the first user session after
+     * misconfiguration.
+     * @private
      */
-    partial: boolean;
+    private _dataMaxzoom?: number;
+
+    /**
+     * Callbacks waiting on a specific parent tile (keyed by uid) to finish
+     * loading. Lets multiple overzoomed children share a single in-flight
+     * parent load instead of polling tile state.
+     * @private
+     */
+    private _pendingParentWaiters: Map<number, Array<Callback<undefined>>>;
 
     constructor(id: string, options: RasterArraySourceSpecification, dispatcher: Dispatcher, eventedParent: Evented) {
         super(id, options, dispatcher, eventedParent);
         this.type = 'raster-array';
-        this.maxzoom = 22;
-        this.partial = true;
+        this.maxzoom = options.maxzoom !== undefined ? options.maxzoom : 22;
         this._loadTilePending = {};
         this._loadTileLoaded = {};
-        this._options = Object.assign({type: 'raster-array'}, options);
+        this._pendingParentWaiters = new Map();
+        this._options = {type: 'raster-array', ...(options as Omit<typeof options, 'type'>)};
+    }
+
+    override onAdd(map: MapboxMap): void {
+        this._seedDataMaxzoomOnMetadata();
+        super.onAdd(map);
+    }
+
+    override reload() {
+        // A reload can change `maxzoom` (e.g. through `setMaxzoom` or `setUrl`),
+        // so discard the discovered value and seed it again from the new TileJSON.
+        this._dataMaxzoom = undefined;
+        this._seedDataMaxzoomOnMetadata();
+        super.reload();
+    }
+
+    /**
+     * Seed _dataMaxzoom from the TileJSON-resolved maxzoom so a user
+     * entering the map at a deeply overzoomed view (e.g., z18 with data
+     * up to z5) requests the correct ancestor immediately instead of
+     * cascading down one zoom level per 404.
+     * @private
+     */
+    private _seedDataMaxzoomOnMetadata(): void {
+        const onMetadata = (event: EventOf<SourceEvents, 'data', this>) => {
+            if (event.dataType !== 'source' || event.sourceDataType !== 'metadata') return;
+            this.off('data', onMetadata);
+            if (this._dataMaxzoom === undefined) {
+                this._dataMaxzoom = this.maxzoom;
+            }
+        };
+        this.on('data', onMetadata);
+    }
+
+    /**
+     * @private
+     */
+    getDataMaxzoom(): number | undefined {
+        return this._dataMaxzoom;
+    }
+
+    /**
+     * Returns parent tile IDs that the source cache must retain because
+     * existing or upcoming overzoomed tiles depend on them.
+     * @private
+     */
+    collectOverzoomParentTileIDs(
+        tiles: Map<number, RasterArrayTile>,
+        idealTileIDs: ReadonlyArray<OverscaledTileID>,
+    ): OverscaledTileID[] {
+        const retained: OverscaledTileID[] = [];
+
+        // Retain parents that existing overzoomed tiles already point to.
+        for (const tile of tiles.values()) {
+            const parent = tile.parentTile;
+            if (parent && tiles.has(parent.tileID.key)) {
+                retained.push(parent.tileID);
+            }
+        }
+
+        // Retain parents at dataMaxzoom for ideal tiles that will need overzooming.
+        const dataMaxzoom = this._dataMaxzoom;
+        if (dataMaxzoom !== undefined) {
+            for (const tileID of idealTileIDs) {
+                if (tileID.canonical.z <= dataMaxzoom) continue;
+                const parentID = tileID.scaledTo(dataMaxzoom);
+                if (tiles.has(parentID.key)) retained.push(parentID);
+            }
+        }
+
+        return retained;
+    }
+
+    /**
+     * Narrow the discovered data maxzoom after a 404 at `failedZoom`. Each
+     * cascade step decrements by one — see the `_dataMaxzoom` field doc for
+     * the rationale.
+     * @private
+     */
+    private _narrowDataMaxzoom(failedZoom: number): void {
+        const candidate = Math.max(this.minzoom, failedZoom - 1);
+        if (this._dataMaxzoom === undefined || candidate < this._dataMaxzoom) {
+            this._dataMaxzoom = candidate;
+        }
+    }
+
+    private _isParentReady(parent: RasterArrayTile): boolean {
+        const mrt = parent._mrt;
+        return parent._isHeaderLoaded && !!mrt && !!mrt.layers && Object.keys(mrt.layers).length > 0;
+    }
+
+    /**
+     * Run `callback` once the given parent tile has usable MRT data (or has
+     * errored). Multiple waiters on the same parent uid share one in-flight
+     * load. We listen for the source's 'data' event rather than polling.
+     * @private
+     */
+    private _waitForParent(parent: RasterArrayTile, callback: Callback<undefined>): void {
+        if (this._isParentReady(parent)) {
+            callback(null);
+            return;
+        }
+        if (parent.state === 'errored') {
+            callback(new Error('Parent tile failed to load'));
+            return;
+        }
+
+        const existing = this._pendingParentWaiters.get(parent.uid);
+        if (existing) {
+            existing.push(callback);
+            return;
+        }
+
+        const queue: Array<Callback<undefined>> = [callback];
+        this._pendingParentWaiters.set(parent.uid, queue);
+
+        // Source 'data' events fire for each tile load completion with `tile`
+        // attached (see SourceCache._tileLoaded). Narrow on dataType, then
+        // identity-compare with the parent.
+        const onData = (event: EventOf<SourceEvents, 'data', this>) => {
+            if (event.dataType !== 'source' || event.tile !== parent) return;
+            const ready = this._isParentReady(parent);
+            const errored = parent.state === 'errored';
+            if (!ready && !errored) return;
+
+            this.off('data', onData);
+            const drained = this._pendingParentWaiters.get(parent.uid) || [];
+            this._pendingParentWaiters.delete(parent.uid);
+            const err = ready ? null : new Error('Parent tile failed to load');
+            for (const cb of drained) cb(err);
+        };
+        this.on('data', onData);
     }
 
     triggerRepaint(tile: RasterArrayTile) {
         const terrain = this.map.painter._terrain;
-        const sourceCache = this.map.style.getSourceCache(this.id);
+        const sourceCache = this.map.style!.getSourceCache(this.id);
         if (terrain && terrain.enabled && sourceCache) {
             terrain._clearRenderCacheForTile(sourceCache.id, tile.tileID);
         }
@@ -86,43 +246,100 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
         this.map.triggerRepaint();
     }
 
-    override loadTile(tile: RasterArrayTile, callback: Callback<undefined>) {
-        const url = this.map._requestManager.normalizeTileURL(tile.tileID.canonical.url(this.tiles, this.scheme), false, this.tileSize);
-        const request = this.map._requestManager.transformRequest(url, ResourceType.Tile);
+    private _setupOverzoomTile(tile: RasterArrayTile, callback: Callback<undefined>) {
+        const dataMaxzoom = this._dataMaxzoom !== undefined ? this._dataMaxzoom : this.maxzoom;
+        const sourceCache = this.map.style!.getSourceCache(this.id);
 
-        const params: WorkerSourceRasterArrayTileRequest = {
-            request,
-            uid: tile.uid,
-            tileID: tile.tileID,
-            type: this.type,
-            source: this.id,
-            scope: this.scope,
-            partial: this.partial
+        if (!sourceCache) {
+            callback(new Error('Source cache not found'));
+            return;
+        }
+
+        tile._isLoadInProgress = true;
+
+        const parentTileID = tile.tileID.scaledTo(dataMaxzoom);
+        let parentTile = sourceCache.getTile(parentTileID) as RasterArrayTile;
+        while (parentTile && parentTile.parentTile) {
+            parentTile = parentTile.parentTile;
+        }
+        if (!parentTile) {
+            // _addTile creates the tile and kicks off its load via source_cache._loadTile.
+            // We attach our completion through the 'data' event below.
+            parentTile = sourceCache._addTile(parentTileID) as RasterArrayTile;
+        }
+
+        const finish = (err?: Error | null) => {
+            tile._isLoadInProgress = false;
+            callback(err);
         };
+
+        this._waitForParent(parentTile, (err) => {
+            if (err || !tile.setupOverzoom(parentTile)) {
+                tile.state = 'errored';
+                finish(err || new Error('Parent tile setup failed'));
+                return;
+            }
+            tile.state = 'loaded';
+            finish(null);
+        });
+    }
+
+    override async loadTile(tile: RasterArrayTile, callback: Callback<undefined>): Promise<void> {
+        const dataMaxzoom = this._dataMaxzoom !== undefined ? this._dataMaxzoom : this.maxzoom;
+        const isOverzoom = tile.tileID.canonical.z > dataMaxzoom;
+
+        if (tile.state === 'loaded') {
+            callback(null);
+            return;
+        }
+
+        if (tile._isLoadInProgress) {
+            callback(null);
+            return;
+        }
+
+        if (isOverzoom) {
+            this._setupOverzoomTile(tile, callback);
+            return;
+        }
+
+        const url = this.map._requestManager.normalizeTileURL(tile.tileID.canonical.url(this.tiles, this.scheme), false, this.tileSize);
 
         tile.source = this.id;
         tile.scope = this.scope;
-        tile.requestParams = request;
+        if (this._workerReady === undefined) {
+            this._workerReady = this.dispatcher.send('ensureRasterArraySource', undefined).then((): void => {});
+            // Avoid an unhandled rejection (e.g. "Actor removed" on teardown) when no tile consumes
+            // this promise; tiles that do attach their own rejection handler via `this.workerReady`.
+            this._workerReady.catch(() => {});
+        }
+        tile.workerReady = this._workerReady;
         if (!tile.actor) tile.actor = this.dispatcher.getActor();
 
-        const done = (error?: AJAXError | null, data?: MapboxRasterTile | ArrayBuffer | null, responseHeaders?: Headers) => {
+        const controller = new AbortController();
+        tile.request = controller;
+
+        const done = (error?: AJAXError | null, data?: MapboxRasterTile | ArrayBuffer | null, headers?: Headers) => {
             delete tile.request;
 
-            if (tile.aborted) {
-                tile.state = 'unloaded';
-                return callback(null);
-            }
+            if (tile.aborted) return callback(null);
 
             if (error) {
-                // silence AbortError
-                if (error.name === 'AbortError') return;
+                const is404 = error.status === 404 || (typeof error.message === 'string' && error.message.includes('Not Found'));
+                if (is404) {
+                    this._narrowDataMaxzoom(tile.tileID.canonical.z);
+                    if (this._dataMaxzoom !== undefined && tile.tileID.canonical.z > this._dataMaxzoom) {
+                        this._setupOverzoomTile(tile, callback);
+                        return;
+                    }
+                }
+
                 tile.state = 'errored';
                 return callback(error);
             }
 
             if (this.map._refreshExpiredTiles && data) {
-                const expiryData = getExpiryDataFromHeaders(responseHeaders);
-                tile.setExpiryData(expiryData);
+                tile.setExpiryData(parseExpiryData(headers));
             }
 
             if (this.partial && tile.state !== 'expired') {
@@ -138,23 +355,50 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
             callback(null);
         };
 
-        if (this.partial) {
-            // Load only the tile header in the main thread
-            tile.request = tile.fetchHeader(undefined, done.bind(this));
-        } else {
-            // Load and parse the entire tile in Worker
-            tile.request = tile.actor.send('loadTile', params, done.bind(this), undefined, true);
+        try {
+            const request = await this.map._requestManager.transformRequest(url, ResourceType.Tile, controller.signal);
+            if (controller.signal.aborted) return callback(null);
+
+            tile.requestParams = request;
+
+            const params: WorkerSourceRasterArrayTileRequest = {
+                request,
+                uid: tile.uid,
+                tileID: tile.tileID,
+                type: this.type,
+                source: this.id,
+                scope: this.scope,
+                partial: this.partial
+            };
+
+            if (this.partial) {
+                // Load only the tile header in the main thread
+                tile.request = tile.fetchHeader(undefined, (error, data, headers) => {
+                    done(error as AJAXError, data, headers);
+                });
+            } else {
+                // Load and parse the entire tile in Worker
+                tile.request = tile.actor.sendCancelable('loadTile', params, {}, ((err?: Error | null, result?: RasterArrayTileLoadResult | null) => {
+                    if (err) return done(err as AJAXError);
+                    if (!result) return done(null, null);
+                    done(null, result.mrt, result.headers);
+                }) as Callback<unknown>);
+            }
+        } catch (err) {
+            if (controller.signal.aborted) return callback(null);
+            tile.state = 'errored';
+            callback(err as Error);
         }
     }
 
     override abortTile(tile: RasterArrayTile) {
         if (tile.request) {
-            tile.request.cancel();
+            tile.request.abort();
             delete tile.request;
         }
 
         if (tile.actor) {
-            tile.actor.send('abortTile', {uid: tile.uid, type: this.type, source: this.id, scope: this.scope});
+            tile.actor.notify('abortTile', {uid: tile.uid, type: this.type, source: this.id, scope: this.scope});
         }
     }
 
@@ -170,7 +414,7 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
             // Preserve the textures in the cache
             for (const texture of textures.values()) {
                 // Save the texture to the cache
-                this.map.painter.saveTileTexture(texture);
+                this.map.painter.saveTileTexture(texture!);
             }
         } else {
             tile.destroy();
@@ -183,27 +427,31 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
      * @private
      */
     prepareTile(tile: RasterArrayTile, sourceLayer: string, layerId: string, band: string | number) {
-        // Skip if tile is not yet loaded or if no update is needed
-        if (!tile._isHeaderLoaded) return;
+        const dataMaxzoom = this._dataMaxzoom !== undefined ? this._dataMaxzoom : this.maxzoom;
+        const needsOverzoom = tile.tileID.canonical.z > dataMaxzoom;
+        const hasOverzoomSetup = !!(tile.parentTile && tile.overzoomCoordsPerLayer);
 
-        // Don't mark tile as reloading if it was empty.
+        if (needsOverzoom && !hasOverzoomSetup) {
+            return;
+        }
+
+        if (!tile._isHeaderLoaded) {
+            return;
+        }
+
         if (tile.state !== 'empty') tile.state = 'reloading';
 
-        // Fetch data for band and then repaint once data is acquired.
         tile.fetchBandForRender(sourceLayer, layerId, band, (error, data) => {
             if (error) {
                 tile.state = 'errored';
                 this.fire(new ErrorEvent(error));
-                this.triggerRepaint(tile);
-                return;
-            }
-
-            if (data) {
+            } else if (data) {
                 tile._isHeaderLoaded = true;
                 tile.setTexturePerLayer(layerId, data, this.map.painter);
                 tile.state = 'loaded';
-                this.triggerRepaint(tile);
             }
+
+            this.triggerRepaint(tile);
         });
     }
 
@@ -216,7 +464,7 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
         const rasterLayer = this.rasterLayers.find(({id}) => id === sourceLayer);
         const fields = rasterLayer && rasterLayer.fields;
         const bands = fields && fields.bands && fields.bands;
-        return bands ? bands[0] : 0;
+        return bands ? bands[0]! : 0;
     }
 
     /**
@@ -243,23 +491,18 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
         } else if (layer instanceof RasterParticleStyleLayer) {
             layerBand = layer.paint.get('raster-particle-array-band');
         }
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         const band = layerBand || this.getInitialBand(sourceLayer);
         if (band == null) return;
 
         if (!tile.textureDescriptorPerLayer.get(layer.id)) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-            this.prepareTile(tile, sourceLayer, layer.id, band);
             return;
         }
 
-        // Fallback to previous texture even if update is needed
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         if (tile.updateNeeded(layer.id, band) && !fallbackToPrevious) return;
 
-        const textureDescriptor = tile.textureDescriptorPerLayer.get(layer.id);
+        const textureDescriptor = tile.textureDescriptorPerLayer.get(layer.id)!;
 
-        return Object.assign({}, textureDescriptor, {texture: tile.texturePerLayer.get(layer.id)});
+        return {...textureDescriptor, texture: tile.texturePerLayer.get(layer.id)};
     }
 
     /**
@@ -276,11 +519,11 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
         for (const tile of tiles) {
             for (const name of imageNames) {
                 const [layerId, bandId] = name.split('/');
-                const layer = tile.getLayer(layerId);
+                const layer = tile.getLayer(layerId!);
                 if (!layer) continue;
-                if (!layer.hasBand(bandId) || !layer.hasDataForBand(bandId)) continue;
+                if (!layer.hasBand(bandId!) || !layer.hasDataForBand(bandId!)) continue;
 
-                const {bytes, tileSize, buffer} = layer.getBandView(bandId);
+                const {bytes, tileSize, buffer} = layer.getBandView(bandId!);
                 const size = tileSize + 2 * buffer;
 
                 const styleImage: StyleImage = {
@@ -304,7 +547,7 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
             const queryResult: RasterQueryResult = {};
             const fetchLayerBandsRequests = new Set<string>();
 
-            for (const [layerName, layer] of Object.entries(mrt.layers)) {
+            for (const [layerName, layer] of Object.entries(mrt!.layers)) {
                 if (params.layerName && layerName !== params.layerName) continue;
                 const entry: RasterQueryResultEntry = {};
                 queryResult[layerName] = entry;
@@ -317,14 +560,14 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
                                 if (err) {
                                     entry[band] = null;
                                 } else {
-                                    entry[band] = getPointLonLat([lngLat.lng, lngLat.lat], mrt, layer.getBandView(band)) as number[];
+                                    entry[band] = getPointLonLat([lngLat.lng, lngLat.lat], mrt!, layer.getBandView(band)) as number[];
                                 }
                                 fetchLayerBandsRequests.delete(makeFQID(layerName, band));
                                 if (fetchLayerBandsRequests.size === 0) {
                                     resolve(queryResult);
                                 }
                             });
-                        }, false);
+                        });
                     }
                 }
             }
@@ -335,74 +578,60 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
         });
     }
 
-    _loadTileForQuery(tile: RasterArrayTile, callback: Callback<MapboxRasterTile>) {
+    _loadTileForQuery(tile: RasterArrayTile): Promise<MapboxRasterTile | null | undefined> {
         if (this._loadTileLoaded[tile.uid]) {
-            callback(null, tile._mrt);
-            return;
+            return Promise.resolve(tile._mrt);
         }
 
-        if (this._loadTilePending[tile.uid]) {
-            this._loadTilePending[tile.uid].push(callback);
-            return;
+        // Concurrent queries on the same tile share one in-flight load.
+        if (tile.uid in this._loadTilePending) {
+            return this._loadTilePending[tile.uid]!;
         }
 
-        this._loadTilePending[tile.uid] = [callback];
-
-        const url = this.map._requestManager.normalizeTileURL(tile.tileID.canonical.url(this.tiles, this.scheme), false, this.tileSize);
-        const request = this.map._requestManager.transformRequest(url, ResourceType.Tile);
-        const requestParams: WorkerSourceRasterArrayTileRequest = {
-            request,
-            uid: tile.uid,
-            tileID: tile.tileID,
-            type: this.type,
-            source: this.id,
-            scope: this.scope,
-            partial: false
-        };
-
-        tile.actor.send('loadTile', requestParams, (error: AJAXError | null, data?: MapboxRasterTile, responseHeaders?: Headers) => {
-            if (error) {
-                this._loadTilePending[tile.uid].forEach(cb => cb(error, null));
-                delete this._loadTilePending[tile.uid];
-                return;
-            }
-
-            if (!data) {
-                this._loadTilePending[tile.uid].forEach(cb => cb(null, null));
-                delete this._loadTilePending[tile.uid];
-                return;
-            }
-
-            if (this.map._refreshExpiredTiles && data) {
-                const expiryData = getExpiryDataFromHeaders(responseHeaders);
-                tile.setExpiryData(expiryData);
-            }
-
-            tile._mrt = data;
-            tile._isHeaderLoaded = true;
-            tile.state = 'loaded';
-
-            this._loadTilePending[tile.uid].forEach(cb => cb(null, data));
-            this._loadTileLoaded[tile.uid] = true;
-            delete this._loadTilePending[tile.uid];
-        }, undefined, true);
+        const promise = this._fetchTileForQuery(tile);
+        this._loadTilePending[tile.uid] = promise;
+        return promise;
     }
 
-    queryRasterArrayValueByAllBands(lngLat: LngLat, tile: RasterArrayTile, params: RasterQueryParameters): Promise<RasterQueryResult> {
-        return new Promise((resolve, reject) => {
-            this._loadTileForQuery(tile, (error, data) => {
-                if (error) {
-                    reject(error);
-                    return;
-                }
-                if (!data) {
-                    resolve(null);
-                    return;
-                }
+    // No controller: the shared promise must settle (the `finally` drains the dedup entry),
+    // or a rejected load would block the tile forever.
+    private async _fetchTileForQuery(tile: RasterArrayTile): Promise<MapboxRasterTile | null | undefined> {
+        const url = this.map._requestManager.normalizeTileURL(tile.tileID.canonical.url(this.tiles, this.scheme), false, this.tileSize);
 
-                resolve(this.queryRasterArrayValueByBandId(lngLat, tile, params));
-            });
-        });
+        try {
+            const request = await this.map._requestManager.transformRequest(url, ResourceType.Tile);
+            const requestParams: WorkerSourceRasterArrayTileRequest = {
+                request,
+                uid: tile.uid,
+                tileID: tile.tileID,
+                type: this.type,
+                source: this.id,
+                scope: this.scope,
+                partial: false
+            };
+
+            const data = await tile.actor!.send('loadTile', requestParams);
+            const result = data as RasterArrayTileLoadResult | null | undefined;
+            if (!result) return null;
+
+            const mrtData = result.mrt;
+            if (this.map._refreshExpiredTiles) {
+                tile.setExpiryData(parseExpiryData(result.headers));
+            }
+            tile._mrt = mrtData;
+            tile._isHeaderLoaded = true;
+            tile.state = 'loaded';
+            this._loadTileLoaded[tile.uid] = true;
+            return mrtData;
+        } finally {
+            delete this._loadTilePending[tile.uid];
+        }
+    }
+
+    async queryRasterArrayValueByAllBands(lngLat: LngLat, tile: RasterArrayTile, params: RasterQueryParameters): Promise<RasterQueryResult> {
+        const data = await this._loadTileForQuery(tile);
+        if (!data) return null;
+        return this.queryRasterArrayValueByBandId(lngLat, tile, params);
     }
 
     queryRasterArrayValue(lngLatLike: LngLatLike, params: RasterQueryParameters): Promise<RasterQueryResult> {
@@ -427,9 +656,11 @@ class RasterArrayTileSource extends RasterTileSource<'raster-array'> {
         const px = point.x - wrap;
         const x = Math.floor(px * tiles);
         const y = Math.floor(point.y * tiles);
-        const sourceCache = this.map.style.getSourceCache(this.id);
+        // Guard for non-Mercator projections that show latitudes beyond the Mercator limit
+        if (x < 0 || x >= tiles || y < 0 || y >= tiles) return null;
+        const sourceCache = this.map.style!.getSourceCache(this.id);
         const tileID = new OverscaledTileID(z, wrap, z, x, y);
-        return sourceCache.findLoadedParent(tileID, this.minzoom) as RasterArrayTile | null | undefined;
+        return sourceCache!.findLoadedParent(tileID, this.minzoom) as RasterArrayTile | null | undefined;
     }
 }
 

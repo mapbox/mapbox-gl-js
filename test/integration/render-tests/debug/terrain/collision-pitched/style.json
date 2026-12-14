@@ -1,14 +1,16 @@
 {
+  "description": "Tiles in front get elevation (TODO use exaggeration later) of >700km (defined by 1-0-0.terrain.512.png). This pushes terrain and symbols over tiles in back.",
   "version": 8,
   "metadata": {
     "test": {
       "collisionDebug": true,
       "width": 500,
       "height": 500,
-      "allowed": 0.005,
-      "description": "Tiles in front get elevation (TODO use exaggeration later) of >700km (defined by 1-0-0.terrain.512.png). This pushes terrain and symbols over tiles in back.",
       "operations": [
         ["sleep", 500]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.005}
       ]
     }
   },

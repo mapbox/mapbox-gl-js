@@ -7,6 +7,11 @@
       "operations": [
         ["setProjection", "albers"],
         ["wait"]
+      ],
+      "tickets": ["https://github.com/mapbox/mapbox-gl-js/issues/11221"],
+      "image-threshold": [
+        {"platform-tag-contains": "native", "threshold": 0.0015},
+        {"platform-tag-contains": "web", "threshold": 0.0011}
       ]
     }
   },

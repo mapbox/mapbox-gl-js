@@ -3,7 +3,9 @@
   "metadata": {
     "test": {
       "pixelRatio": 2,
-      "allowed": 0.00496
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00496}
+      ]
     }
   },
   "center": [

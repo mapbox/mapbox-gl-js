@@ -7,7 +7,8 @@
       "operations": [
         ["setProjection", "albers"],
         ["wait"]
-      ]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1494"]
     }
   },
   "zoom": 6,

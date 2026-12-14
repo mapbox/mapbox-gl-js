@@ -1,41 +1,116 @@
 import DEMData from '../data/dem_data';
+import {getArrayBuffer} from '../util/ajax';
+import {prevPowerOfTwo} from '../util/util';
 
-import type Actor from '../util/actor';
+import type {TileProvider} from './tile_provider';
+import type {DEMSourceEncoding} from '../data/dem_data';
+import type {Cancelable} from '../../src/types/cancelable';
 import type {
     WorkerSource,
+    WorkerSourceOptions,
     WorkerSourceTileRequest,
-    WorkerSourceVectorTileCallback,
     WorkerSourceDEMTileRequest,
-    WorkerSourceDEMTileCallback
+    WorkerSourceDEMTileResult,
 } from './worker_source';
 
 class RasterDEMTileWorkerSource implements WorkerSource {
-    actor: Actor;
-    offscreenCanvas: OffscreenCanvas;
-    offscreenCanvasContext: OffscreenCanvasRenderingContext2D;
+    tileProvider?: TileProvider<ArrayBuffer | ImageBitmap>;
+    loading: Record<number, Cancelable>;
+    offscreenCanvas!: OffscreenCanvas;
+    offscreenCanvasContext!: OffscreenCanvasRenderingContext2D;
 
-    loadTile(params: WorkerSourceDEMTileRequest, callback: WorkerSourceDEMTileCallback) {
-        const {uid, encoding, rawImageData, padding} = params;
-        // Main thread will transfer ImageBitmap if offscreen decode with OffscreenCanvas is supported, else it will transfer an already decoded image.
-        // Flow struggles to refine ImageBitmap type
-        const imagePixels = ImageBitmap && rawImageData instanceof ImageBitmap ? this.getImageData(rawImageData, padding) : (rawImageData as ImageData);
-        const dem = new DEMData(uid, imagePixels, encoding, padding < 1);
-        callback(null, dem);
+    constructor(options: WorkerSourceOptions) {
+        this.tileProvider = options.tileProvider;
+        this.loading = {};
     }
 
-    reloadTile(params: WorkerSourceDEMTileRequest, callback: WorkerSourceDEMTileCallback) {
-        // No-op in the RasterDEMTileWorkerSource class
-        callback(null, null);
+    async loadTile(params: WorkerSourceDEMTileRequest): Promise<WorkerSourceDEMTileResult | null> {
+        const uid = params.uid;
+        const controller = new AbortController();
+        this.loading[uid] = {cancel: () => controller.abort()};
+
+        if (this.tileProvider) {
+            return this.loadTileWithProvider(this.tileProvider, uid, params, controller);
+        }
+
+        try {
+            const {data, headers} = await getArrayBuffer(params.request, controller.signal);
+            if (!data) return null;
+            const result = await this.decodeTile(uid, data, params.encoding) as WorkerSourceDEMTileResult;
+            result.headers = headers;
+            return result;
+        } catch (err) {
+            if (controller.signal.aborted) return null;
+            throw err;
+        } finally {
+            delete this.loading[uid];
+        }
     }
 
-    abortTile(params: WorkerSourceTileRequest, callback: WorkerSourceVectorTileCallback) {
-        // No-op in the RasterDEMTileWorkerSource class
-        callback();
+    async decodeTile(uid: number, buffer: ArrayBuffer | ImageBitmap, encoding: DEMSourceEncoding): Promise<{dem: DEMData; borderReady: boolean}> {
+        const imgBitmap = buffer instanceof ImageBitmap ?
+            buffer :
+            await createImageBitmap(new Blob([new Uint8Array(buffer)], {type: 'image/png'}));
+        const imgBuffer = (imgBitmap.width - prevPowerOfTwo(imgBitmap.width)) / 2;
+        const padding = 1 - imgBuffer;
+        const borderReady = padding < 1;
+        const imagePixels = this.getImageData(imgBitmap, padding);
+        imgBitmap.close();
+
+        const dem = new DEMData(uid, imagePixels, encoding, borderReady);
+        // The min/max tree is transferred with the DEM; building it here keeps the ~100 ms per tile
+        // off the main thread, where terrain's tile cover would otherwise build it lazily.
+        dem._buildQuadTree();
+        return {dem, borderReady};
     }
 
-    removeTile(params: WorkerSourceTileRequest, callback: WorkerSourceVectorTileCallback) {
+    async loadTileWithProvider(provider: TileProvider<ArrayBuffer | ImageBitmap>, uid: number, params: WorkerSourceDEMTileRequest, controller: AbortController): Promise<WorkerSourceDEMTileResult | null> {
+        const {z, x, y} = params.tileID!.canonical;
+        try {
+            const response = await provider.loadTile({z, x, y}, {request: params.request, signal: controller.signal});
+
+            if (controller.signal.aborted) return null;
+
+            if (response == null) {
+                const err: Error & {status?: number} = new Error('Tile not found');
+                err.status = 404;
+                throw err;
+            }
+
+            if (response.data == null) return null;
+
+            const result = await this.decodeTile(uid, response.data, params.encoding) as WorkerSourceDEMTileResult;
+
+            if (controller.signal.aborted) return null;
+
+            const headers = new Headers();
+            if (response.expires) headers.set('expires', response.expires);
+            if (response.cacheControl) headers.set('cache-control', response.cacheControl);
+            result.headers = headers;
+            return result;
+        } catch (err) {
+            if (controller.signal.aborted) return null;
+            throw err;
+        } finally {
+            delete this.loading[uid];
+        }
+    }
+
+    async reloadTile(_params: WorkerSourceDEMTileRequest) {
+        // No-op: DEM tiles have no persistent worker-side state to reload
+    }
+
+    abortTile(params: WorkerSourceTileRequest): void {
+        const uid = params.uid;
+        const tile = this.loading[uid];
+        if (tile) {
+            tile.cancel();
+            delete this.loading[uid];
+        }
+    }
+
+    removeTile(_params: WorkerSourceTileRequest): void {
         // No-op in the RasterDEMTileWorkerSource class
-        callback();
     }
 
     getImageData(imgBitmap: ImageBitmap, padding: number): ImageData {
@@ -43,7 +118,7 @@ class RasterDEMTileWorkerSource implements WorkerSource {
         if (!this.offscreenCanvas || !this.offscreenCanvasContext) {
             // Dem tiles are typically 256x256
             this.offscreenCanvas = new OffscreenCanvas(imgBitmap.width, imgBitmap.height);
-            this.offscreenCanvasContext = this.offscreenCanvas.getContext('2d', {willReadFrequently: true});
+            this.offscreenCanvasContext = this.offscreenCanvas.getContext('2d', {willReadFrequently: true})!;
         }
 
         this.offscreenCanvas.width = imgBitmap.width;

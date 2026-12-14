@@ -6,11 +6,11 @@ import Point from '@mapbox/point-geometry';
 import {wrap, clamp, pick, radToDeg, degToRad, getAABBPointSquareDist, furthestTileCorner, warnOnce, deepEqual, easeIn} from '../util/util';
 import {number as interpolate} from '../style-spec/util/interpolate';
 import EXTENT from '../style-spec/data/extent';
-import {vec4, mat4, mat2, vec3, quat} from 'gl-matrix';
-import {FAR_BL, FAR_BR, Frustum, FrustumCorners, NEAR_BL, NEAR_BR, Ray} from '../util/primitives';
+import {vec4, mat4, vec3, quat} from 'gl-matrix';
+import {FAR_BL, FAR_BR, FAR_TL, FAR_TR, Frustum, FrustumCorners, NEAR_BL, NEAR_BR, NEAR_TL, NEAR_TR, Ray} from '../util/primitives';
 import EdgeInsets from './edge_insets';
 import {FreeCamera, FreeCameraOptions, orientationFromFrame} from '../ui/free_camera';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import getProjectionAdjustments, {getProjectionAdjustmentInverted, getScaleAdjustment, getProjectionInterpolationT} from './projection/adjustments';
 import {getPixelsToTileUnitsMatrix} from '../source/pixels_to_tile_units';
 import {UnwrappedTileID, OverscaledTileID, CanonicalTileID, calculateKey} from '../source/tile_id';
@@ -25,8 +25,9 @@ import {
     aabbForTileOnGlobe,
 } from '../geo/projection/globe_util';
 import {projectClamped} from '../symbol/projection';
-import {edgeIntersectsBox} from '../util/intersection_tests';
+import {edgeIntersectsBox, polygonIntersectsBox} from '../util/intersection_tests';
 
+import type {mat2} from 'gl-matrix';
 import type {Aabb} from '../util/primitives';
 import type Projection from '../geo/projection/projection';
 import type {Elevation} from '../terrain/elevation';
@@ -63,7 +64,7 @@ export const OrthographicPitchTranstionValue = 15;
 
 const lerpMatrix = (out: mat4, a: mat4, b: mat4, value: number) => {
     for (let i = 0; i < 16; i++) {
-        out[i] = interpolate(a[i], b[i], value);
+        out[i] = interpolate(a[i]!, b[i]!, value);
     }
 
     return out;
@@ -87,11 +88,11 @@ type QuadrantMask = typeof QuadrantVisibility[keyof typeof QuadrantVisibility];
  */
 class Transform {
     tileSize: number;
-    tileZoom: number;
+    tileZoom!: number;
     maxBounds: LngLatBounds | null | undefined;
 
     // 2^zoom (worldSize = tileSize * scale)
-    scale: number;
+    scale!: number;
 
     // Map viewport size (not including the pixel ratio)
     width: number;
@@ -101,17 +102,17 @@ class Transform {
     angle: number;
 
     // 2D rotation matrix in the horizontal plane, as a function of bearing
-    rotationMatrix: [number, number, number, number];
+    rotationMatrix!: [number, number, number, number];
 
     // Zoom, modulo 1
-    zoomFraction: number;
+    zoomFraction!: number;
 
     // The scale factor component of the conversion from pixels ([0, w] x [h, 0]) to GL
     // NDC ([1, -1] x [1, -1]) (note flipped y)
-    pixelsToGLUnits: [number, number];
+    pixelsToGLUnits!: [number, number];
 
     // Distance from camera to the center, in screen pixel units, independent of zoom
-    cameraToCenterDistance: number;
+    cameraToCenterDistance!: number;
 
     // Projection from mercator coordinates ([0, 0] nw, [1, 1] se) to GL clip coordinates
     mercatorMatrix: mat4;
@@ -121,8 +122,14 @@ class Transform {
     mercatorFogMatrix: mat4;
 
     // Projection from world coordinates (mercator scaled by worldSize) to clip coordinates
-    projMatrix: mat4;
+    projMatrix!: mat4;
     invProjMatrix: mat4;
+
+    // Camera-to-clip only. projMatrix = _cameraToClip * worldToCamera.
+    _cameraToClip: mat4;
+
+    // World-to-camera, including globeMatrix on globe. Same value getWorldToCameraMatrix() returns.
+    _worldToCamera: mat4;
 
     // Projection matrix with expanded farZ on globe projection
     expandedFarZProjMatrix: mat4;
@@ -134,7 +141,7 @@ class Transform {
     pixelMatrix: mat4;
     pixelMatrixInverse: mat4;
 
-    worldToFogMatrix: mat4;
+    worldToFogMatrix!: mat4;
     skyboxMatrix: mat4;
 
     starsProjMatrix: mat4;
@@ -147,38 +154,37 @@ class Transform {
     labelPlaneMatrix: mat4;
 
     // globe coordinate transformation matrix
-    globeMatrix: mat4;
+    globeMatrix!: mat4;
 
     globeCenterInViewSpace: [number, number, number];
     globeRadius: number;
 
-    inverseAdjustmentMatrix: mat2;
+    inverseAdjustmentMatrix!: mat2;
 
-    mercatorFromTransition: boolean;
+    mercatorFromTransition!: boolean;
 
-    minLng: number;
-    maxLng: number;
-    minLat: number;
-    maxLat: number;
-    worldMinX: number;
-    worldMaxX: number;
-    worldMinY: number;
-    worldMaxY: number;
+    minLng!: number;
+    maxLng!: number;
+    minLat!: number;
+    maxLat!: number;
+    worldMinX!: number;
+    worldMaxX!: number;
+    worldMinY!: number;
+    worldMaxY!: number;
 
-    cameraFrustum: Frustum;
-    frustumCorners: FrustumCorners;
+    frustumCorners!: FrustumCorners;
     _tileCoverLift: number;
 
     freezeTileCoverage: boolean;
     cameraElevationReference: ElevationReference;
     fogCullDistSq: number | null | undefined;
     _averageElevation: number;
-    projectionOptions: ProjectionSpecification;
-    projection: Projection;
+    projectionOptions!: ProjectionSpecification;
+    projection!: Projection;
     _elevation: Elevation | null | undefined;
     _fov: number;
     _pitch: number;
-    _zoom: number;
+    _zoom!: number;
     _seaLevelZoom: number | null | undefined;
     _unmodified: boolean;
     _renderWorldCopies: boolean;
@@ -188,25 +194,15 @@ class Transform {
     _maxPitch: number;
     _center: LngLat;
     _edgeInsets: EdgeInsets;
-    _constraining: boolean;
-    _projMatrixCache: {
-        [_: number]: mat4;
-    };
-    _alignedProjMatrixCache: {
-        [_: number]: mat4;
-    };
-    _pixelsToTileUnitsCache: {
-        [_: number]: mat2;
-    };
-    _expandedProjMatrixCache: {
-        [_: number]: mat4;
-    };
-    _fogTileMatrixCache: {
-        [_: number]: mat4;
-    };
-    _distanceTileDataCache: {
-        [_: number]: FeatureDistanceData;
-    };
+    _constraining!: boolean;
+    _frustumCache: Map<number, Frustum>;
+    _posMatrixCache: Map<number, mat4>;
+    _projMatrixCache: Map<number, mat4>;
+    _alignedProjMatrixCache: Map<number, mat4>;
+    _pixelsToTileUnitsCache: Map<number, mat2>;
+    _expandedProjMatrixCache: Map<number, mat4>;
+    _fogTileMatrixCache: Map<number, mat4>;
+    _distanceTileDataCache: Map<number, FeatureDistanceData>;
     _camera: FreeCamera;
     _centerAltitude: number;
     _centerAltitudeValidForExaggeration: number | null | undefined;
@@ -214,12 +210,16 @@ class Transform {
     _pixelsPerMercatorPixel: number;
     _nearZ: number;
     _farZ: number;
-    _mercatorScaleRatio: number;
-    _isCameraConstrained: boolean;
+    _nearClipOffset: number;
+    _mercatorScaleRatio!: number;
+    _isCameraConstrained!: boolean;
 
     _orthographicProjectionAtLowPitch: boolean;
 
     _allowWorldUnderZoom: boolean;
+
+    _mat4Scratch: mat4; // reused for non-overlapping intermediate computations in _calcMatrices
+    _expandedFarZProjMatrixBuf: mat4;
 
     constructor(minZoom?: number | null, maxZoom?: number | null, minPitch?: number | null, maxPitch?: number | null, renderWorldCopies?: boolean, projection?: ProjectionSpecification | null, bounds?: LngLatBounds | null) {
         this.tileSize = 512; // constant
@@ -228,8 +228,8 @@ class Transform {
         this._minZoom = minZoom || DEFAULT_MIN_ZOOM;
         this._maxZoom = maxZoom || 22;
 
-        this._minPitch = (minPitch === undefined || minPitch === null) ? 0 : minPitch;
-        this._maxPitch = (maxPitch === undefined || maxPitch === null) ? 60 : maxPitch;
+        this._minPitch = minPitch ?? 0;
+        this._maxPitch = maxPitch ?? 60;
 
         this.setProjection(projection);
         this.setMaxBounds(bounds);
@@ -243,13 +243,17 @@ class Transform {
         this._pitch = 0;
         this._nearZ = 0;
         this._farZ = 0;
+        this._nearClipOffset = 0;
         this._unmodified = true;
         this._edgeInsets = new EdgeInsets();
-        this._projMatrixCache = {};
-        this._alignedProjMatrixCache = {};
-        this._fogTileMatrixCache = {};
-        this._expandedProjMatrixCache = {};
-        this._distanceTileDataCache = {};
+        this._frustumCache = new Map();
+        this._posMatrixCache = new Map();
+        this._projMatrixCache = new Map();
+        this._alignedProjMatrixCache = new Map();
+        this._pixelsToTileUnitsCache = new Map();
+        this._fogTileMatrixCache = new Map();
+        this._expandedProjMatrixCache = new Map();
+        this._distanceTileDataCache = new Map();
         this._camera = new FreeCamera();
         this._centerAltitude = 0;
         this._averageElevation = 0;
@@ -266,6 +270,22 @@ class Transform {
         this._orthographicProjectionAtLowPitch = false;
 
         this._allowWorldUnderZoom = false;
+
+        this.mercatorMatrix = new Float64Array(16);
+        this.mercatorFogMatrix = new Float32Array(16);
+        this.invProjMatrix = new Float64Array(16);
+        this._cameraToClip = new Float64Array(16);
+        this._worldToCamera = new Float64Array(16);
+        this._expandedFarZProjMatrixBuf = new Float64Array(16);
+        this.expandedFarZProjMatrix = this._expandedFarZProjMatrixBuf;
+        this.starsProjMatrix = new Float32Array(16);
+        this.skyboxMatrix = new Float32Array(16);
+        this._mat4Scratch = new Float64Array(16);
+        this.alignedProjMatrix = new Float64Array(16);
+        this.labelPlaneMatrix = new Float32Array(16);
+        this.glCoordMatrix = new Float32Array(16);
+        this.pixelMatrix = new Float64Array(16);
+        this.pixelMatrixInverse = new Float64Array(16);
     }
 
     clone(): Transform {
@@ -286,6 +306,7 @@ class Transform {
         clone._pitch = this._pitch;
         clone._nearZ = this._nearZ;
         clone._farZ = this._farZ;
+        clone._nearClipOffset = this._nearClipOffset;
         clone._averageElevation = this._averageElevation;
         clone._orthographicProjectionAtLowPitch = this._orthographicProjectionAtLowPitch;
         clone._unmodified = this._unmodified;
@@ -308,6 +329,16 @@ class Transform {
         this._updateCameraOnTerrain();
         this._calcMatrices();
     }
+
+    get nearClipOffset(): number {
+        return this._nearClipOffset;
+    }
+
+    set nearClipOffset(offset: number) {
+        this._nearClipOffset = offset;
+        this._calcMatrices();
+    }
+
     get depthOcclusionForSymbolsAndCircles(): boolean {
         return this.projection.name !== 'globe' && !this.isOrthographic;
     }
@@ -366,6 +397,20 @@ class Transform {
             this._calcMatrices();
         }
         return projectionHasChanged;
+    }
+
+    // Switches between globe and mercator when zoom crosses GLOBE_ZOOM_THRESHOLD_MAX on a globe map.
+    // Returns whether the projection changed.
+    updateProjectionTransition(): boolean {
+        if (this.projection.name === 'globe' && this.zoom >= GLOBE_ZOOM_THRESHOLD_MAX) {
+            this.setMercatorFromTransition();
+            return true;
+        }
+        if (this.mercatorFromTransition && this.zoom < GLOBE_ZOOM_THRESHOLD_MAX) {
+            this.setProjection({name: 'globe'});
+            return true;
+        }
+        return false;
     }
 
     get minZoom(): number { return this._minZoom; }
@@ -467,8 +512,8 @@ class Transform {
         this._calcMatrices();
 
         // 2x2 matrix for rotating points
-        this.rotationMatrix = mat2.create() as [number, number, number, number];
-        mat2.rotate(this.rotationMatrix, this.rotationMatrix, this.angle);
+        const s = Math.sin(this.angle), c = Math.cos(this.angle);
+        this.rotationMatrix = [c, s, -s, c];
     }
 
     get pitch(): number {
@@ -507,13 +552,18 @@ class Transform {
         return 2 * Math.atan((1.0 / this.aspect) / focalLength);
     }
 
+    // `_fov` is the vertical field of view.
+    get horizontalFov(): number {
+        return radToDeg(2 * Math.atan(Math.tan(this._fov * 0.5) * this.aspect));
+    }
+
     get averageElevation(): number {
         return this._averageElevation;
     }
     set averageElevation(averageElevation: number) {
         this._averageElevation = averageElevation;
         this._calcFogMatrices();
-        this._distanceTileDataCache = {};
+        this._distanceTileDataCache.clear();
     }
 
     get zoom(): number { return this._zoom; }
@@ -540,28 +590,26 @@ class Transform {
     }
 
     _updateCameraOnTerrain() {
-        const elevationAtCenter = this.elevation ? this.elevation.getAtPoint(this.locationCoordinate(this.center), Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY;
-        const usePreviousCenter = this.elevation && elevationAtCenter === Number.NEGATIVE_INFINITY && this.elevation.visibleDemTiles.length > 0 && this.elevation.exaggeration() > 0 &&
-            this._centerAltitudeValidForExaggeration;
-        if (!this._elevation || (elevationAtCenter === Number.NEGATIVE_INFINITY && !(usePreviousCenter && this._centerAltitude))) {
+        const elevation = this._elevation;
+        const elevationAtCenter = elevation ? elevation.getAtPoint(this.locationCoordinate(this.center), Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY;
+        const exaggeration = elevation ? elevation.exaggeration() : 0;
+        const prevExaggeration = this._centerAltitudeValidForExaggeration;
+        const usePreviousCenter = elevation && elevationAtCenter === Number.NEGATIVE_INFINITY && elevation.visibleDemTiles.length > 0 && exaggeration > 0 && prevExaggeration;
+        if (!elevation || (elevationAtCenter === Number.NEGATIVE_INFINITY && !(usePreviousCenter && this._centerAltitude))) {
             // Elevation data not loaded yet, reset
             this._centerAltitude = 0;
             this._seaLevelZoom = null;
             this._centerAltitudeValidForExaggeration = undefined;
             return;
         }
-        const elevation: Elevation = this._elevation;
-        if (usePreviousCenter || (this._centerAltitude && this._centerAltitudeValidForExaggeration &&
-                                  elevation.exaggeration() && this._centerAltitudeValidForExaggeration !== elevation.exaggeration())) {
-            assert(this._centerAltitudeValidForExaggeration);
-            const previousExaggeration = this._centerAltitudeValidForExaggeration;
+        if (usePreviousCenter || (this._centerAltitude && prevExaggeration && exaggeration && prevExaggeration !== exaggeration)) {
+            assert(prevExaggeration);
             // scale down the centerAltitude
-            this._centerAltitude = this._centerAltitude / previousExaggeration * elevation.exaggeration();
-            this._centerAltitudeValidForExaggeration = elevation.exaggeration();
+            this._centerAltitude = this._centerAltitude / prevExaggeration * exaggeration;
         } else {
             this._centerAltitude = elevationAtCenter || 0;
-            this._centerAltitudeValidForExaggeration = elevation.exaggeration();
         }
+        this._centerAltitudeValidForExaggeration = exaggeration;
         this._updateSeaLevelZoom();
     }
 
@@ -598,8 +646,8 @@ class Transform {
         let weightSum = 0.0;
         for (let i = 0; i < elevationSamplePoints.length; i++) {
             const pt = new Point(
-                elevationSamplePoints[i][0] * this.width,
-                horizon + elevationSamplePoints[i][1] * (this.height - horizon)
+                elevationSamplePoints[i]![0]! * this.width,
+                horizon + elevationSamplePoints[i]![1]! * (this.height - horizon)
             );
             const hit = elevation.pointCoordinate(pt);
             if (!hit) continue;
@@ -897,7 +945,7 @@ class Transform {
         };
 
         for (let i = 0; i < coveringTiles.length; i++) {
-            const id = coveringTiles[i];
+            const id = coveringTiles[i]!;
 
             // Skip if not at the specified zoom level
             if (extendQuadrants && id.canonical.z !== maxZoom) continue;
@@ -1007,7 +1055,7 @@ class Transform {
             const numTiles = 1 << maxZoom;
             const isGlobe = this.projection.name === 'globe';
             const cameraCoord = isGlobe ? this._camera.mercatorPosition : this.pointCoordinate(this.getCameraPoint());
-            const cameraPoint = [numTiles * cameraCoord.x, numTiles * cameraCoord.y];
+            const cameraPoint: [number, number] = [numTiles * cameraCoord.x, numTiles * cameraCoord.y];
 
             // Keep only closest tiles to the camera position
             // Limit is found experimentally to fix landmark visibility issues in most cases without extending
@@ -1118,6 +1166,119 @@ class Transform {
         return vec3.lerp(vec3.create(), near, far, near[2] / (near[2] - far[2]));
     };
 
+    _projectToZ(near: vec3, far: vec3, z: number): vec3 {
+        const dz = near[2] - far[2];
+        if (Math.abs(dz) < 1e-6) return vec3.clone(near);
+        return vec3.lerp(vec3.create(), near, far, (near[2] - z) / dz);
+    }
+
+    /**
+     * Extend the tile cover beyond the ground-level horizon for underground tunnel geometry.
+     * At high pitch, line-of-sight can reach below z=0 in distant tiles. This finds the strip
+     * between the z=0 horizon and z=-tunnelDepth horizon of the top frustum edges.
+     *
+     * @param {Array<OverscaledTileID>} tiles tile cover that is extended
+     * @param {Frustum} frustum view frustum
+     * @param {number} maxZoom maximum zoom level
+     * @param {number} overscaledZoom camera zoom; the extension applies at 18 and above, even for sources whose maxZoom is lower
+     * @param {number} tunnelDepth maximum tunnel depth in meters
+     * @returns {Array<OverscaledTileID>} a set of extension tiles
+     */
+    extendTileCoverForTunnels(tiles: Array<OverscaledTileID>, frustum: Frustum, maxZoom: number, overscaledZoom: number, tunnelDepth: number): Array<OverscaledTileID> {
+        const TUNNEL_TILE_COVER_MIN_ZOOM = 18;
+        if (overscaledZoom < TUNNEL_TILE_COVER_MIN_ZOOM) {
+            return [];
+        }
+
+        const points = frustum.points;
+        const nearTl = points[NEAR_TL];
+        const nearTr = points[NEAR_TR];
+        const farTl = points[FAR_TL];
+        const farTr = points[FAR_TR];
+
+        // Only extend when at least one top edge reaches below ground and both near points
+        // are above ground.
+        if ((farTl[2] >= 0.0 && farTr[2] >= 0.0) || nearTl[2] <= 0.0 || nearTr[2] <= 0.0) {
+            return [];
+        }
+
+        // Ground intersection (z=0): if edge does not reach ground, use far point.
+        const groundTl = farTl[2] < 0.0 ? this._projectToZ(nearTl, farTl, 0.0) : farTl;
+        const groundTr = farTr[2] < 0.0 ? this._projectToZ(nearTr, farTr, 0.0) : farTr;
+
+        // Underground intersection (z=-tunnelDepth): if edge does not reach depth, use far point.
+        const depth = -tunnelDepth;
+        const undergroundTl = farTl[2] < depth ? this._projectToZ(nearTl, farTl, depth) : farTl;
+        const undergroundTr = farTr[2] < depth ? this._projectToZ(nearTr, farTr, depth) : farTr;
+
+        // The quad spans the full viewport width at the horizon, which can produce many tiles.
+        // Limit to the closest tiles (by distance from center) since tunnels are typically
+        // near the camera's forward direction during navigation.
+        const MAX_TUNNEL_EXTENSION_TILES = 3;
+
+        const result = this._findExtensionTilesInQuad(tiles, maxZoom, [undergroundTr, undergroundTl, groundTr, groundTl], [
+            0.5 * (groundTl[0] + groundTr[0]),
+            0.5 * (groundTl[1] + groundTr[1])
+        ]);
+        if (result.length > MAX_TUNNEL_EXTENSION_TILES) {
+            result.length = MAX_TUNNEL_EXTENSION_TILES;
+        }
+        return result;
+    }
+
+    /**
+     * Find tiles that intersect a projected frustum quad strip, excluding existing tiles.
+     */
+    _findExtensionTilesInQuad(
+        tiles: Array<OverscaledTileID>,
+        maxZoom: number,
+        corners: [vec3, vec3, vec3, vec3],
+        center: [number, number]
+    ): Array<OverscaledTileID> {
+        const out: OverscaledTileID[] = [];
+        const addedTiles = new Set<number>();
+        for (const tile of tiles) {
+            addedTiles.add(tile.key);
+        }
+
+        const overscaledZ = tiles.reduce((acc, tile) => Math.max(acc, tile.overscaledZ), maxZoom);
+        const numTiles = 1 << maxZoom;
+        const ring = [
+            new Point(corners[0][0], corners[0][1]),
+            new Point(corners[1][0], corners[1][1]),
+            new Point(corners[3][0], corners[3][1]),
+            new Point(corners[2][0], corners[2][1]),
+            new Point(corners[0][0], corners[0][1])
+        ];
+
+        const cx0 = corners[0][0], cx1 = corners[1][0], cx2 = corners[2][0], cx3 = corners[3][0];
+        const cy0 = corners[0][1], cy1 = corners[1][1], cy2 = corners[2][1], cy3 = corners[3][1];
+        const minX = Math.max(0, Math.floor(Math.min(cx0, cx1, cx2, cx3)));
+        const maxX = Math.min(numTiles - 1, Math.ceil(Math.max(cx0, cx1, cx2, cx3)) - 1);
+        const minY = Math.max(0, Math.floor(Math.min(cy0, cy1, cy2, cy3)));
+        const maxY = Math.min(numTiles - 1, Math.ceil(Math.max(cy0, cy1, cy2, cy3)) - 1);
+
+        for (let y = minY; y <= maxY; y++) {
+            for (let x = minX; x <= maxX; x++) {
+                if (!polygonIntersectsBox(ring, x, y, x + 1, y + 1)) continue;
+
+                const key = calculateKey(0, overscaledZ, maxZoom, x, y);
+                if (addedTiles.has(key)) continue;
+
+                out.push(new OverscaledTileID(overscaledZ, 0, maxZoom, x, y));
+                addedTiles.add(key);
+            }
+        }
+
+        const cx = center[0], cy = center[1];
+        out.sort((a, b) => {
+            const adx = a.canonical.x + 0.5 - cx, ady = a.canonical.y + 0.5 - cy;
+            const bdx = b.canonical.x + 0.5 - cx, bdy = b.canonical.y + 0.5 - cy;
+            return (adx * adx + ady * ady) - (bdx * bdx + bdy * bdy) || a.canonical.x - b.canonical.x || a.canonical.y - b.canonical.y;
+        });
+        return out;
+    }
+
     /**
      * Return all coordinates that could cover this transform for a covering
      * zoom level.
@@ -1155,15 +1316,16 @@ class Transform {
         const centerCoord = this.locationCoordinate(this.center);
         const centerLatitude = this.center.lat;
         const numTiles = 1 << z;
-        const centerPoint = [numTiles * centerCoord.x, numTiles * centerCoord.y, 0];
+        const centerPoint: [number, number, number] = [numTiles * centerCoord.x, numTiles * centerCoord.y, 0];
         const isGlobe = this.projection.name === 'globe';
         const zInMeters = !isGlobe;
-        const cameraFrustum = Frustum.fromInvProjectionMatrix(this.invProjMatrix, this.worldSize, z, zInMeters);
+        const cameraFrustum = this.getFrustum(z);
         const cameraCoord = isGlobe ? this._camera.mercatorPosition : this.pointCoordinate(this.getCameraPoint());
         const meterToTile = numTiles * mercatorZfromAltitude(1, this.center.lat);
         const cameraAltitude = this._camera.position[2] / mercatorZfromAltitude(1, this.center.lat);
-        const cameraPoint = [numTiles * cameraCoord.x, numTiles * cameraCoord.y, cameraAltitude * (zInMeters ? 1 : meterToTile)];
+        const cameraPoint: [number, number, number] = [numTiles * cameraCoord.x, numTiles * cameraCoord.y, cameraAltitude * (zInMeters ? 1 : meterToTile)];
         const verticalFrustumIntersect = isGlobe || hasExaggeration;
+        const cameraForward = this._camera.forward();
         // Let's consider an example for !roundZoom: e.g. tileZoom 16 is used from zoom 16 all the way to zoom 16.99.
         // This would mean that the minimal distance to split would be based on distance from camera to center of 16.99 zoom.
         // The same is already incorporated in logic behind roundZoom for raster (so there is no adjustment needed in following line).
@@ -1362,22 +1524,18 @@ class Transform {
 
             let closestDistance = Number.MAX_VALUE;
             let closestElevation = 0.0;
-            const corners = it.aabb.getCorners();
-            const distanceXyz = [];
-            for (const corner of corners) {
-                vec3.sub(distanceXyz, corner, cameraPoint);
-                if (!isGlobe) {
-                    if (useElevationData) {
-                        distanceXyz[2] *= meterToTile;
-                    } else {
-                        distanceXyz[2] = cameraHeight;
-                    }
-                }
-                const dist = vec3.dot(distanceXyz, this._camera.forward());
+            const {min, max} = it.aabb;
+            // corners in the same order as Aabb#getCorners, since ties keep the first corner's elevation
+            for (let i = 0; i < 8; i++) {
+                const q = i & 3;
+                const cx = (q === 1 || q === 2 ? max[0] : min[0]) - cameraPoint[0];
+                const cy = (q >= 2 ? max[1] : min[1]) - cameraPoint[1];
+                let cz = (i >= 4 ? max[2] : min[2]) - cameraPoint[2];
+                if (!isGlobe) cz = useElevationData ? cz * meterToTile : cameraHeight;
+                const dist = cx * cameraForward[0] + cy * cameraForward[1] + cz * cameraForward[2];
                 if (dist < closestDistance) {
                     closestDistance = dist;
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                    closestElevation = Math.abs(distanceXyz[2]);
+                    closestElevation = Math.abs(cz);
                 }
             }
 
@@ -1404,7 +1562,7 @@ class Transform {
         stack.push(newRootTile(0));
 
         while (stack.length > 0) {
-            const it = stack.pop();
+            const it = stack.pop()!;
             const x = it.x;
             const y = it.y;
             let fullyVisible = it.fullyVisible;
@@ -1561,7 +1719,7 @@ class Transform {
 
         // Relax the assertion on terrain, on high zoom we use distance to center of tile
         // while camera might be closer to selected center of map.
-        assert(!cover.length || this.elevation || cover[0].overscaledZ === overscaledZ || !isMercator);
+        assert(!cover.length || this.elevation || cover[0]!.overscaledZ === overscaledZ || !isMercator);
         return cover;
     }
 
@@ -1603,7 +1761,8 @@ class Transform {
     get pixelsPerMeterRatio(): number { return this.pixelsPerMeter / mercatorZfromAltitude(1, this.center.lat) / this.worldSize; }
 
     setLocationAtPoint(lnglat: LngLat, point: Point) {
-        let x, y;
+        let x: number;
+        let y: number;
         const centerPoint = this.centerPoint;
 
         if (this.projection.name === 'globe') {
@@ -1719,7 +1878,7 @@ class Transform {
      * @private
      */
     pointRayIntersection(p: Point, z?: number | null): RayIntersectionResult {
-        const targetZ = (z !== undefined && z !== null) ? z : this._centerAltitude;
+        const targetZ = z ?? this._centerAltitude;
         // Since we don't know the correct projected z value for the point,
         // unproject two points to get a line and then find the point on that
         // line with z=0.
@@ -1860,8 +2019,8 @@ class Transform {
      */
     _coordinatePoint(coord: MercatorCoordinate, sampleTerrainIn3D: boolean): Point {
         const elevation = sampleTerrainIn3D && this.elevation ? this.elevation.getAtPointOrZero(coord, this._centerAltitude) : this._centerAltitude;
-        const p = [coord.x * this.worldSize, coord.y * this.worldSize, elevation + coord.toAltitude(), 1];
-        vec4.transformMat4(p as [number, number, number, number], p as [number, number, number, number], this.pixelMatrix);
+        const p: [number, number, number, number] = [coord.x * this.worldSize, coord.y * this.worldSize, elevation + coord.toAltitude(), 1];
+        vec4.transformMat4(p, p, this.pixelMatrix);
         return p[3] > 0 ?
             new Point(p[0] / p[3], p[1] / p[3]) :
             new Point(Number.MAX_VALUE, Number.MAX_VALUE);
@@ -1870,11 +2029,11 @@ class Transform {
     // In Globe, conic and thematic projections, Lng/Lat extremes are not always at corners.
     // This function additionally checks each screen edge midpoint.
     // While midpoints continue to be extremes, it recursively checks midpoints of smaller segments.
-    _getBoundsNonRectangular(): LngLatBounds {
+    _getBoundsNonRectangular(insets: Required<PaddingOptions> = this._edgeInsets): LngLatBounds {
         assert(!this.projection.supportsWorldCopies, "Rectangular projections should use the simpler _getBoundsRectangular");
-        const {top, left} = this._edgeInsets;
-        const bottom = this.height - this._edgeInsets.bottom;
-        const right = this.width - this._edgeInsets.right;
+        const {top, left} = insets;
+        const bottom = this.height - insets.bottom;
+        const right = this.width - insets.right;
 
         const tl = this.pointLocation3D(new Point(left, top));
         const tr = this.pointLocation3D(new Point(right, top));
@@ -1939,12 +2098,12 @@ class Transform {
         return new LngLatBounds(new LngLat(west, south), new LngLat(east, north));
     }
 
-    _getBoundsRectangular(min: number, max: number): LngLatBounds {
+    _getBoundsRectangular(min: number, max: number, insets: Required<PaddingOptions> = this._edgeInsets): LngLatBounds {
         assert(this.projection.supportsWorldCopies, "_getBoundsRectangular only checks corners and works only on rectangular projections. Other projections should use _getBoundsNonRectangular");
 
-        const {top, left} = this._edgeInsets;
-        const bottom = this.height - this._edgeInsets.bottom;
-        const right = this.width - this._edgeInsets.right;
+        const {top, left} = insets;
+        const bottom = this.height - insets.bottom;
+        const right = this.width - insets.right;
 
         const topLeft = new Point(left, top);
         const topRight = new Point(right, top);
@@ -1975,34 +2134,35 @@ class Transform {
             .extend(this.coordinateLocation(br));
     }
 
-    _getBoundsRectangularTerrain(): LngLatBounds {
+    _getBoundsRectangularTerrain(insets: Required<PaddingOptions> = this._edgeInsets): LngLatBounds {
         assert(this.elevation);
         const elevation = (this.elevation);
-        if (!elevation.visibleDemTiles.length || elevation.isUsingMockSource()) { return this._getBoundsRectangular(0, 0); }
+        if (!elevation.visibleDemTiles.length || elevation.isUsingMockSource()) { return this._getBoundsRectangular(0, 0, insets); }
         const minmax = elevation.visibleDemTiles.reduce((acc, t) => {
             if (t.dem) {
                 const tree = t.dem.tree;
-                acc.min = Math.min(acc.min, tree.minimums[0]);
-                acc.max = Math.max(acc.max, tree.maximums[0]);
+                acc.min = Math.min(acc.min, tree.minimums[0]!);
+                acc.max = Math.max(acc.max, tree.maximums[0]!);
             }
             return acc;
         }, {min: Number.MAX_VALUE, max: 0});
         assert(minmax.min !== Number.MAX_VALUE);
-        return this._getBoundsRectangular(minmax.min * elevation.exaggeration(), minmax.max * elevation.exaggeration());
+        return this._getBoundsRectangular(minmax.min * elevation.exaggeration(), minmax.max * elevation.exaggeration(), insets);
     }
 
     /**
      * Returns the map's geographical bounds. When the bearing or pitch is non-zero, the visible region is not
      * an axis-aligned rectangle, and the result is the smallest bounds that encompasses the visible region.
      *
+     * @param {PaddingOptions} [insets] Screen insets to exclude from the bounds. Defaults to the current padding.
      * @returns {LngLatBounds} Returns a {@link LngLatBounds} object describing the map's geographical bounds.
      */
-    getBounds(): LngLatBounds {
+    getBounds(insets: Required<PaddingOptions> = this._edgeInsets): LngLatBounds {
         if (this.projection.name === 'mercator' || this.projection.name === 'equirectangular') {
-            if (this._terrainEnabled()) return this._getBoundsRectangularTerrain();
-            return this._getBoundsRectangular(0, 0);
+            if (this._terrainEnabled()) return this._getBoundsRectangularTerrain(insets);
+            return this._getBoundsRectangular(0, 0, insets);
         }
-        return this._getBoundsNonRectangular();
+        return this._getBoundsNonRectangular(insets);
     }
 
     /**
@@ -2054,16 +2214,19 @@ class Transform {
         this._constrain();
     }
 
-    calculatePosMatrix(unwrappedTileID: UnwrappedTileID, worldSize: number): mat4 {
-        return this.projection.createTileMatrix(this, worldSize, unwrappedTileID);
+    // Returns a cached matrix, so callers must not modify it
+    calculatePosMatrix(unwrappedTileID: UnwrappedTileID): mat4 {
+        let posMatrix = this._posMatrixCache.get(unwrappedTileID.key);
+        if (!posMatrix) {
+            posMatrix = this.projection.createTileMatrix(this, this.worldSize, unwrappedTileID);
+            this._posMatrixCache.set(unwrappedTileID.key, posMatrix);
+        }
+        return posMatrix;
     }
 
     calculateDistanceTileData(unwrappedTileID: UnwrappedTileID): FeatureDistanceData {
-        const distanceDataKey = unwrappedTileID.key;
-        const cache = this._distanceTileDataCache;
-        if (cache[distanceDataKey]) {
-            return cache[distanceDataKey];
-        }
+        const cached = this._distanceTileDataCache.get(unwrappedTileID.key);
+        if (cached) return cached;
 
         //Calculate the offset of the tile
         const canonical = unwrappedTileID.canonical;
@@ -2086,13 +2249,13 @@ class Transform {
 
         const cX = (center.x - tX) * windowScaleFactor;
         const cY = (center.y - tY) * windowScaleFactor;
-        cache[distanceDataKey] = {
+        const data: FeatureDistanceData = {
             bearing: [bX, bY],
             center: [cX, cY],
             scale: (scale / EXTENT) * windowScaleFactor
         };
-
-        return cache[distanceDataKey];
+        this._distanceTileDataCache.set(unwrappedTileID.key, data);
+        return data;
     }
 
     /**
@@ -2105,17 +2268,15 @@ class Transform {
      * @private
      */
     calculateFogTileMatrix(unwrappedTileID: UnwrappedTileID): mat4 {
-        const fogTileMatrixKey = unwrappedTileID.key;
-        const cache = this._fogTileMatrixCache;
-        if (cache[fogTileMatrixKey]) {
-            return cache[fogTileMatrixKey];
-        }
+        const cached = this._fogTileMatrixCache.get(unwrappedTileID.key);
+        if (cached) return cached;
 
         const posMatrix = this.projection.createTileMatrix(this, this.cameraWorldSizeForFog, unwrappedTileID);
         mat4.multiply(posMatrix, this.worldToFogMatrix, posMatrix);
 
-        cache[fogTileMatrixKey] = new Float32Array(posMatrix);
-        return cache[fogTileMatrixKey];
+        const fogTileMatrix = new Float32Array(posMatrix);
+        this._fogTileMatrixCache.set(unwrappedTileID.key, fogTileMatrix);
+        return fogTileMatrix;
     }
 
     /**
@@ -2128,21 +2289,11 @@ class Transform {
         aligned: boolean = false,
         expanded: boolean = false,
     ): mat4 {
-        const projMatrixKey = unwrappedTileID.key;
-        let cache: Record<number, mat4>;
-        if (expanded) {
-            cache = this._expandedProjMatrixCache;
-        } else if (aligned) {
-            cache = this._alignedProjMatrixCache;
-        } else {
-            cache = this._projMatrixCache;
-        }
-        if (cache[projMatrixKey]) {
-            return cache[projMatrixKey];
-        }
+        const cache = expanded ? this._expandedProjMatrixCache : aligned ? this._alignedProjMatrixCache : this._projMatrixCache;
+        const cached = cache.get(unwrappedTileID.key);
+        if (cached) return cached;
 
-        const posMatrix = this.calculatePosMatrix(unwrappedTileID, this.worldSize);
-        let projMatrix;
+        let projMatrix: mat4;
         if (this.projection.isReprojectedInTileSpace) {
             projMatrix = this.mercatorMatrix;
         } else if (expanded) {
@@ -2151,23 +2302,18 @@ class Transform {
         } else {
             projMatrix = aligned ? this.alignedProjMatrix : this.projMatrix;
         }
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        mat4.multiply(posMatrix, projMatrix, posMatrix);
-
-        cache[projMatrixKey] = new Float32Array(posMatrix);
-        return cache[projMatrixKey];
+        const tileProjMatrix = mat4.multiply(new Float32Array(16), projMatrix, this.calculatePosMatrix(unwrappedTileID));
+        cache.set(unwrappedTileID.key, tileProjMatrix);
+        return tileProjMatrix;
     }
 
     calculatePixelsToTileUnitsMatrix(tile: Tile): mat2 {
-        const key = tile.tileID.key;
-        const cache = this._pixelsToTileUnitsCache;
-        if (cache[key]) {
-            return cache[key];
-        }
+        const cached = this._pixelsToTileUnitsCache.get(tile.tileID.key);
+        if (cached) return cached;
 
         const matrix = getPixelsToTileUnitsMatrix(tile, this);
-        cache[key] = matrix;
-        return cache[key];
+        this._pixelsToTileUnitsCache.set(tile.tileID.key, matrix);
+        return matrix;
     }
 
     customLayerMatrix(): mat4 {
@@ -2210,8 +2356,8 @@ class Transform {
             const point = vec3.scaleAndAdd([], start, dir, t);
             const newCenter = new MercatorCoordinate(point[0], point[1], mercatorZfromAltitude(point[2], latFromMercatorY(point[1])));
 
-            const camToNew = [newCenter.x - start[0], newCenter.y - start[1], newCenter.z - start[2] * metersToMerc];
-            const maxAltitude = (newCenter.z + vec3.length(camToNew as [number, number, number])) * this._pixelsPerMercatorPixel;
+            const camToNew: [number, number, number] = [newCenter.x - start[0], newCenter.y - start[1], newCenter.z - start[2] * metersToMerc];
+            const maxAltitude = (newCenter.z + vec3.length(camToNew)) * this._pixelsPerMercatorPixel;
             this._seaLevelZoom = this._zoomFromMercatorZ(maxAltitude);
 
             // Camera zoom has to be updated as the orbit distance might have changed
@@ -2241,18 +2387,18 @@ class Transform {
         if (cameraHeight <= minHeight) {
             if (cameraHeight < 0 || adaptCameraAltitude) {
                 const center = this.locationCoordinate(this._center, this._centerAltitude);
-                const cameraToCenter = [pos[0], pos[1], center.z - pos[2]];
+                const cameraToCenter: [number, number, number] = [pos[0], pos[1], center.z - pos[2]];
 
-                const prevDistToCamera = vec3.length(cameraToCenter as [number, number, number]);
+                const prevDistToCamera = vec3.length(cameraToCenter);
                 // Adjust the camera vector so that the camera is placed above the terrain.
                 // Distance between the camera and the center point is kept constant.
                 cameraToCenter[2] -= (minHeight - cameraHeight) / this._pixelsPerMercatorPixel;
-                const newDistToCamera = vec3.length(cameraToCenter as [number, number, number]);
+                const newDistToCamera = vec3.length(cameraToCenter);
 
                 if (newDistToCamera === 0)
                     return;
 
-                vec3.scale(cameraToCenter as [number, number, number], cameraToCenter as [number, number, number], prevDistToCamera / newDistToCamera * this._pixelsPerMercatorPixel);
+                vec3.scale(cameraToCenter, cameraToCenter, prevDistToCamera / newDistToCamera * this._pixelsPerMercatorPixel);
                 this._camera.position = [pos[0], pos[1], center.z * this._pixelsPerMercatorPixel - cameraToCenter[2]];
                 this._updateStateFromCamera();
             } else {
@@ -2386,7 +2532,7 @@ class Transform {
         const zUnit = this.projection.zAxisUnit === "meters" ? pixelsPerMeter : 1.0;
         const worldToCamera = this._camera.getWorldToCamera(this.worldSize, zUnit);
 
-        let cameraToClip;
+        let cameraToClip: mat4;
 
         const cameraToClipPerspective = this._camera.getCameraToClipPerspective(this._fov, this.width / this.height, this._nearZ, this._farZ);
         // Apply offset/padding
@@ -2407,27 +2553,29 @@ class Transform {
             top += offset.y;
             bottom += offset.y;
 
-            cameraToClip = this._camera.getCameraToClipOrthographic(left, right, bottom, top, this._nearZ, this._farZ);
+            cameraToClip = this._camera.getCameraToClipOrthographic(left, right, bottom, top, this._nearZ + this._nearClipOffset, this._farZ);
 
             const mixValue =
                 this.pitch >= OrthographicPitchTranstionValue ? 1.0 : this.pitch / OrthographicPitchTranstionValue;
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             lerpMatrix(cameraToClip, cameraToClip, cameraToClipPerspective, easeIn(mixValue));
         } else {
             cameraToClip = cameraToClipPerspective;
         }
 
-        const worldToClipPerspective = mat4.mul([], cameraToClipPerspective, worldToCamera);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        let m = mat4.mul([], cameraToClip, worldToCamera);
+        // Captured before the reprojection adjustments, which apply to the combined matrix only.
+        this._cameraToClip = cameraToClip;
+
+        const worldToClipPerspective = mat4.mul(new Float64Array(16), cameraToClipPerspective, worldToCamera);
+        const m = mat4.mul(new Float64Array(16), cameraToClip, worldToCamera);
 
         if (this.projection.isReprojectedInTileSpace) {
             // Projections undistort as you zoom in (shear, scale, rotate).
             // Apply the undistortion around the center of the map.
             const mc = this.locationCoordinate(this.center);
-            const adjustments = mat4.identity([]);
+            mat4.identity(this._mat4Scratch);
+            const adjustments = this._mat4Scratch;
             mat4.translate(adjustments, adjustments, [mc.x * this.worldSize, mc.y * this.worldSize, 0]);
-            mat4.multiply(adjustments, adjustments, getProjectionAdjustments(this) as mat4);
+            mat4.multiply(adjustments, adjustments, getProjectionAdjustments(this));
             mat4.translate(adjustments, adjustments, [-mc.x * this.worldSize, -mc.y * this.worldSize, 0]);
             mat4.multiply(m, m, adjustments);
             mat4.multiply(worldToClipPerspective, worldToClipPerspective, adjustments);
@@ -2438,46 +2586,42 @@ class Transform {
 
         // The mercatorMatrix can be used to transform points from mercator coordinates
         // ([0, 0] nw, [1, 1] se) to GL coordinates. / zUnit compensates for scaling done in worldToCamera.
-        this.mercatorMatrix = mat4.scale([], m, [this.worldSize, this.worldSize, this.worldSize / zUnit, 1.0]);
+        mat4.scale(this.mercatorMatrix, m, [this.worldSize, this.worldSize, this.worldSize / zUnit, 1.0]);
 
         this.projMatrix = m;
 
         // For tile cover calculation, use inverted of base (non elevated) matrix
         // as tile elevations are in tile coordinates and relative to center elevation.
-        this.invProjMatrix = mat4.invert(new Float64Array(16), this.projMatrix);
+        mat4.invert(this.invProjMatrix, this.projMatrix);
+        this._frustumCache.clear();
 
         if (isGlobe) {
             const expandedCameraToClipPerspective = this._camera.getCameraToClipPerspective(this._fov, this.width / this.height, this._nearZ, Infinity);
             expandedCameraToClipPerspective[8] = -offset.x * 2 / this.width;
             expandedCameraToClipPerspective[9] = offset.y * 2 / this.height;
-            this.expandedFarZProjMatrix = mat4.mul([], expandedCameraToClipPerspective, worldToCamera);
+            mat4.mul(this._expandedFarZProjMatrixBuf, expandedCameraToClipPerspective, worldToCamera);
+            this.expandedFarZProjMatrix = this._expandedFarZProjMatrixBuf;
         } else {
             this.expandedFarZProjMatrix = this.projMatrix;
         }
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        const clipToCamera = mat4.invert([], cameraToClip);
+        mat4.invert(this._mat4Scratch, cameraToClip);
+        const clipToCamera = this._mat4Scratch;
         this.frustumCorners = FrustumCorners.fromInvProjectionMatrix(clipToCamera, this.horizonLineFromTop(), this.height);
 
-        // Create a camera frustum in mercator units
-        this.cameraFrustum = Frustum.fromInvProjectionMatrix(this.invProjMatrix, this.worldSize, 0.0, !isGlobe);
+        mat4.fromScaling(this.skyboxMatrix, [1, -1, 1]);
+        mat4.rotateX(this.skyboxMatrix, this.skyboxMatrix, this._pitch);
+        mat4.rotateZ(this.skyboxMatrix, this.skyboxMatrix, this.angle);
 
-        const view = new Float32Array(16);
-        mat4.identity(view);
-        mat4.scale(view, view, [1, -1, 1]);
-        mat4.rotateX(view, view, this._pitch);
-        mat4.rotateZ(view, view, this.angle);
-
-        const projection = mat4.perspective(new Float32Array(16), this._fov, this.width / this.height, this._nearZ, this._farZ);
-
-        this.starsProjMatrix = mat4.clone(projection);
+        mat4.perspective(this.starsProjMatrix, this._fov, this.width / this.height, this._nearZ, this._farZ);
 
         // The distance in pixels the skybox needs to be shifted down by to meet the shifted horizon.
         const skyboxHorizonShift = (Math.PI / 2 - this._pitch) * (this.height / this._fov) * this._horizonShift;
         // Apply center of perspective offset to skybox projection
-        projection[8] = -offset.x * 2 / this.width;
-        projection[9] = (offset.y + skyboxHorizonShift) * 2 / this.height;
-        this.skyboxMatrix = mat4.multiply(view, projection, view);
+        mat4.copy(this._mat4Scratch, this.starsProjMatrix);
+        this._mat4Scratch[8] = -offset.x * 2 / this.width;
+        this._mat4Scratch[9] = (offset.y + skyboxHorizonShift) * 2 / this.height;
+        mat4.multiply(this.skyboxMatrix, this._mat4Scratch, this.skyboxMatrix);
 
         // Make a second projection matrix that is aligned to a pixel grid for rendering raster tiles.
         // We're rounding the (floating point) x/y values to achieve to avoid rendering raster images to fractional
@@ -2491,31 +2635,24 @@ class Transform {
             angleCos = Math.cos(this.angle), angleSin = Math.sin(this.angle),
             dx = x - Math.round(x) + angleCos * xShift + angleSin * yShift,
             dy = y - Math.round(y) + angleCos * yShift + angleSin * xShift;
-        const alignedM = new Float64Array(m);
-        mat4.translate(alignedM, alignedM, [dx > 0.5 ? dx - 1 : dx, dy > 0.5 ? dy - 1 : dy, 0]);
-        this.alignedProjMatrix = alignedM;
+        mat4.copy(this.alignedProjMatrix, m);
+        mat4.translate(this.alignedProjMatrix, this.alignedProjMatrix, [dx > 0.5 ? dx - 1 : dx, dy > 0.5 ? dy - 1 : dy, 0]);
 
-        m = mat4.create();
-        mat4.scale(m, m, [this.width / 2, -this.height / 2, 1]);
-        mat4.translate(m, m, [1, -1, 0]);
-        this.labelPlaneMatrix = m;
+        mat4.fromScaling(this.labelPlaneMatrix, [this.width / 2, -this.height / 2, 1]);
+        mat4.translate(this.labelPlaneMatrix, this.labelPlaneMatrix, [1, -1, 0]);
 
-        m = mat4.create();
-        mat4.scale(m, m, [1, -1, 1]);
-        mat4.translate(m, m, [-1, -1, 0]);
-        mat4.scale(m, m, [2 / this.width, 2 / this.height, 1]);
-        this.glCoordMatrix = m;
+        mat4.fromScaling(this.glCoordMatrix, [1, -1, 1]);
+        mat4.translate(this.glCoordMatrix, this.glCoordMatrix, [-1, -1, 0]);
+        mat4.scale(this.glCoordMatrix, this.glCoordMatrix, [2 / this.width, 2 / this.height, 1]);
 
         // matrix for conversion from location to screen coordinates
-        this.pixelMatrix = mat4.multiply(new Float64Array(16), this.labelPlaneMatrix, worldToClipPerspective);
+        mat4.multiply(this.pixelMatrix, this.labelPlaneMatrix, worldToClipPerspective);
 
         this._calcFogMatrices();
-        this._distanceTileDataCache = {};
+        this._distanceTileDataCache.clear();
 
         // inverse matrix for conversion from screen coordinates to location
-        m = mat4.invert(new Float64Array(16), this.pixelMatrix);
-        if (!m) throw new Error("failed to invert matrix");
-        this.pixelMatrixInverse = m;
+        if (!mat4.invert(this.pixelMatrixInverse, this.pixelMatrix)) throw new Error("failed to invert matrix");
 
         if (this.projection.name === 'globe' || this.mercatorFromTransition) {
             this.globeMatrix = calculateGlobeMatrix(this);
@@ -2524,17 +2661,22 @@ class Transform {
             this.globeCenterInViewSpace = vec3.transformMat4(globeCenter, globeCenter, worldToCamera) as [number, number, number];
             this.globeRadius = this.worldSize / 2.0 / Math.PI - 1.0;
         } else {
-            this.globeMatrix = m;
+            this.globeMatrix = this.pixelMatrixInverse;
         }
 
-        this._projMatrixCache = {};
-        this._alignedProjMatrixCache = {};
-        this._pixelsToTileUnitsCache = {};
-        this._expandedProjMatrixCache = {};
+        this._worldToCamera = this.projection.name === 'globe' ?
+            mat4.multiply(new Float64Array(16), worldToCamera, this.globeMatrix) :
+            worldToCamera;
+
+        this._posMatrixCache.clear();
+        this._projMatrixCache.clear();
+        this._alignedProjMatrixCache.clear();
+        this._pixelsToTileUnitsCache.clear();
+        this._expandedProjMatrixCache.clear();
     }
 
     _calcFogMatrices() {
-        this._fogTileMatrixCache = {};
+        this._fogTileMatrixCache.clear();
 
         const cameraWorldSizeForFog = this.cameraWorldSizeForFog;
         const cameraPixelsPerMeter = this.cameraPixelsPerMeter;
@@ -2547,15 +2689,13 @@ class Transform {
         // - p.xy = p.xy * cameraWorldSizeForFog * windowScaleFactor
         // - p.z  = p.z  * cameraPixelsPerMeter * windowScaleFactor
         const windowScaleFactor = 1 / this.height / this._pixelsPerMercatorPixel;
-        const metersToPixel = [cameraWorldSizeForFog, cameraWorldSizeForFog, cameraPixelsPerMeter];
-        vec3.scale(metersToPixel as [number, number, number], metersToPixel as [number, number, number], windowScaleFactor);
+        const metersToPixel: [number, number, number] = [cameraWorldSizeForFog, cameraWorldSizeForFog, cameraPixelsPerMeter];
+        vec3.scale(metersToPixel, metersToPixel, windowScaleFactor);
         vec3.scale(cameraPos, cameraPos, -1);
-        vec3.multiply(cameraPos, cameraPos, metersToPixel as [number, number, number]);
+        vec3.multiply(cameraPos, cameraPos, metersToPixel);
 
-        const m = mat4.create();
-        mat4.translate(m, m, cameraPos);
-        mat4.scale(m, m, metersToPixel as [number, number, number]);
-        this.mercatorFogMatrix = m;
+        mat4.fromTranslation(this.mercatorFogMatrix, cameraPos);
+        mat4.scale(this.mercatorFogMatrix, this.mercatorFogMatrix, metersToPixel);
 
         // The worldToFogMatrix can be used for conversion from world coordinates to relative camera position in
         // units of fractions of the map height. Later composed with tile position to construct the fog tile matrix.
@@ -2655,7 +2795,7 @@ class Transform {
         // drape raster overscale artifacts or cut terrain (see under it) as it gets clipped on
         // near plane. Returned value is in mercator coordinates.
         const MAX_DRAPE_OVERZOOM = 4;
-        const zoom = Math.min((this._seaLevelZoom != null ? this._seaLevelZoom : this._zoom), this._maxZoom) + MAX_DRAPE_OVERZOOM;
+        const zoom = Math.min((this._seaLevelZoom ?? this._zoom), this._maxZoom) + MAX_DRAPE_OVERZOOM;
         return this._mercatorZfromZoom(zoom);
     }
 
@@ -2828,19 +2968,27 @@ class Transform {
     }
 
     getWorldToCameraMatrix(): mat4 {
-        const zUnit = this.projection.zAxisUnit === "meters" ? this.pixelsPerMeter : 1.0;
-        const worldToCamera = this._camera.getWorldToCamera(this.worldSize, zUnit);
-
-        if (this.projection.name === 'globe') {
-            mat4.multiply(worldToCamera, worldToCamera, this.globeMatrix);
-        }
-
-        return worldToCamera;
+        return this._worldToCamera;
     }
 
+    getCameraToClipMatrix(): mat4 {
+        return this._cameraToClip;
+    }
+
+    // Returns a cached frustum, so callers must not modify it
     getFrustum(zoom: number): Frustum {
-        const zInMeters = this.projection.zAxisUnit === 'meters';
-        return Frustum.fromInvProjectionMatrix(this.invProjMatrix, this.worldSize, zoom, zInMeters);
+        let frustum = this._frustumCache.get(zoom);
+        if (!frustum) {
+            const zInMeters = this.projection.zAxisUnit === 'meters';
+            frustum = Frustum.fromInvProjectionMatrix(this.invProjMatrix, this.worldSize, zoom, zInMeters);
+            this._frustumCache.set(zoom, frustum);
+        }
+        return frustum;
+    }
+
+    // Camera frustum in mercator units
+    get cameraFrustum(): Frustum {
+        return this.getFrustum(0);
     }
 }
 

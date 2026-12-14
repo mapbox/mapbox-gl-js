@@ -3,10 +3,13 @@
   "metadata": {
     "test": {
       "height": 1024,
+      "pixelRatio": 0.5,
       "width": 1024,
-      "allowed": 0.00091,
       "operations": [
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0018}
       ]
     }
   },

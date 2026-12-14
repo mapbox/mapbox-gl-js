@@ -1,0 +1,56 @@
+{
+  "description": "Under global placement, an icon behind a terrain ridge is drawn with icon-occlusion-opacity 0.5.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 64,
+      "width": 64,
+      "operations": [
+        ["waitFrameReady"]
+      ],
+      "fadeDuration": 0,
+      "globalPlacement": true,
+      "ignore-metrics": [
+        {"platform-tag-contains": "", "reason": "flaky: occlusion query draw calls in the last frame depend on the frame count"}
+      ]
+    }
+  },
+  "center": [-113.32694547094238, 35.93455626259847],
+  "zoom": 12.2,
+  "pitch": 60,
+  "bearing": -20,
+  "terrain": {
+    "source": "rgbterrain"
+  },
+  "sources": {
+    "rgbterrain": {
+      "type": "raster-dem",
+      "tiles": ["local://tiles/{z}-{x}-{y}.terrain.png"],
+      "maxzoom": 12,
+      "tileSize": 256
+    },
+    "points": {
+      "type": "geojson",
+      "data": {"type": "Point", "coordinates": [-113.32599, 35.93355626259847]}
+    }
+  },
+  "sprite": "local://sprites/sprite",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "lightgray"}
+    },
+    {
+      "id": "symbols",
+      "type": "symbol",
+      "source": "points",
+      "layout": {
+        "icon-image": "bar-12"
+      },
+      "paint": {
+        "icon-occlusion-opacity": 0.5
+      }
+    }
+  ]
+}

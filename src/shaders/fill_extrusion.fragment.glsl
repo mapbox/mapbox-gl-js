@@ -1,9 +1,14 @@
 #include "_prelude_fog.fragment.glsl"
 #include "_prelude_shadow.fragment.glsl"
 #include "_prelude_lighting.glsl"
+#include "_prelude_indicator_cutout.fragment.glsl"
+#include "_prelude_feature_cutout.fragment.glsl"
 
 in vec4 v_color;
 in vec4 v_flat;
+#if defined(RENDER_FRONT_CUTOFF) || defined(ROUTE_CORRIDOR)
+in float v_dither_opacity;
+#endif
 
 #ifdef RENDER_SHADOWS
 in highp vec4 v_pos_light_view_0;
@@ -36,6 +41,7 @@ in float v_has_floodlight;
 #endif
 
 in float v_height;
+
 
 #pragma mapbox: define highp float emissive_strength
 
@@ -95,6 +101,12 @@ float flood_radiance = 0.0;
     float ndotl_unclamped = dot(normal, u_shadow_direction);
     float ndotl = max(0.0, ndotl_unclamped);
     float occlusion = ndotl_unclamped < 0.0 ? 1.0 : shadow_occlusion(ndotl, v_pos_light_view_0, v_pos_light_view_1, 1.0 / gl_FragCoord.w);
+#ifdef RENDER_CUTOFF
+    occlusion *= v_cutoff_opacity;
+    if (v_cutoff_opacity == 0.0) {
+        discard;
+    }
+#endif // RENDER_CUTOFF
 
     // Compute both FE and flood lights separately and interpolate between the two.
     // "litColor" uses pretty much "shadowed_light_factor_normal" as the directional component.
@@ -113,7 +125,7 @@ float flood_radiance = 0.0;
     shadowed_lighting_factor = shadowed_light_factor_normal(normal, v_pos_light_view_0, v_pos_light_view_1, 1.0 / gl_FragCoord.w);
 #endif // RENDER_CUTOFF
     color.rgb = apply_lighting(color.rgb, normal, shadowed_lighting_factor);
-#endif // !FLOOD_LIGHT 
+#endif // !FLOOD_LIGHT
 #else // RENDER_SHADOWS
     color.rgb = apply_lighting(color.rgb, normal);
 #ifdef FLOOD_LIGHT
@@ -133,8 +145,17 @@ float flood_radiance = 0.0;
     color = applyCutout(color, h);
 #endif
 
+#if defined(RENDER_FRONT_CUTOFF) || defined(ROUTE_CORRIDOR)
+    if (v_dither_opacity < 1.0) {
+        int index = viewport_dither_index(gl_FragCoord.xy);
+        if (v_dither_opacity < DITHER_THRESHOLDS[index]) {
+            discard;
+        }
+    }
+#endif
+
 #ifdef FEATURE_CUTOUT
-    color = apply_feature_cutout(color, gl_FragCoord);
+    color = apply_feature_cutout(color, gl_FragCoord, get_cutout_factors(gl_FragCoord).x, 0.0);
 #endif
 
     glFragColor = color;

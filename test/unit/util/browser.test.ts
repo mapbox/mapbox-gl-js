@@ -1,6 +1,6 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-nocheck
-import {describe, test, expect} from '../../util/vitest';
+import {describe, test, expect, vi} from '../../util/vitest';
 import browser from '../../../src/util/browser';
 
 describe('browser', () => {
@@ -23,5 +23,14 @@ describe('browser', () => {
 
     test('devicePixelRatio', () => {
         expect(typeof browser.devicePixelRatio).toEqual('number');
+    });
+
+    test('hasCanvasFingerprintNoise assumes noise when the pixel readback throws', () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(OffscreenCanvasRenderingContext2D.prototype, 'getImageData').mockImplementation(() => {
+            throw new DOMException('The object is in an invalid state.', 'InvalidStateError');
+        });
+
+        expect(browser.hasCanvasFingerprintNoise()).toBe(true);
     });
 });

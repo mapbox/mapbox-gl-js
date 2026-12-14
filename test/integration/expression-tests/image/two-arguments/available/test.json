@@ -16,5 +16,13 @@
     },
     "outputs": [false, false, false, true],
     "serialized": ["to-boolean", ["image", "first", "second"]]
+  },
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-1005"],
+      "skip-test": [
+        {"platform-tag-contains": "web", "reason": "bug: to-boolean of an image expression is true even if the image is not available - GLJS-1005"}
+      ]
+    }
   }
 }

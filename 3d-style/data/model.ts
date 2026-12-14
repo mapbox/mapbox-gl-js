@@ -2,7 +2,7 @@ import LngLat from '../../src/geo/lng_lat';
 import Texture from '../../src/render/texture';
 import {Aabb} from '../../src/util/primitives';
 import {mat4, vec4} from 'gl-matrix';
-import {modelAttributes, normalAttributes, texcoordAttributes, color3fAttributes, color4fAttributes, featureAttributes} from './model_attributes';
+import {modelAttributes, normalAttributes, texcoordAttributes, texcoordNormalizedAttributes, color3fAttributes, color4fAttributes, featureAttributes} from './model_attributes';
 import SegmentVector from '../../src/data/segment';
 import {globeToMercatorTransition} from '../../src/geo/projection/globe_util';
 import {number as interpolate} from '../../src/style-spec/util/interpolate';
@@ -11,7 +11,7 @@ import {rotationScaleYZFlipMatrix, getBoxBottomFace, rotationFor3Points, convert
 import {degToRad} from '../../src/util/util';
 
 import type {StructArray} from '../../src/util/struct_array';
-import type {ModelLayoutArray, TriangleIndexArray, NormalLayoutArray, TexcoordLayoutArray, FeatureVertexArray} from '../../src/data/array_types';
+import type {ModelLayoutArray, TriangleIndexArray, NormalLayoutArray, TexcoordLayoutArray, TexcoordNormalizedLayoutArray, FeatureVertexArray} from '../../src/data/array_types';
 import type Color from '../../src/style-spec/util/color';
 import type {vec2, vec3, quat} from 'gl-matrix';
 import type Context from '../../src/gl/context';
@@ -21,6 +21,8 @@ import type VertexBuffer from '../../src/gl/vertex_buffer';
 import type {TextureImage, TextureWrap, TextureFilter} from '../../src/render/texture';
 import type Transform from '../../src/geo/transform';
 import type {Footprint} from '../util/conflation';
+import type {ModelBVH} from '../source/model_bvh';
+import type {LightOverrides} from '../render/lights';
 
 export type Sampler = {
     minFilter: TextureFilter;
@@ -69,22 +71,37 @@ export type Material = {
     emissiveFactor: Color;
     alphaMode: string;
     alphaCutoff: number;
-    doubleSided: boolean;
+    doubleSided: boolean | undefined;
     defined: boolean;
 };
 
 export type MaterialOverride = {
-        color: Color;
-        colorMix: number;
-        emissionStrength: number;
-        opacity: number;
+    color: Color;
+    colorMix: number;
+    emissionStrength: number;
+    opacity: number;
 };
 
 export type NodeOverride = {
-    orientation: vec3; // euler ZXY
+    orientation?: vec3; // euler ZXY
+    minZoom?: number;
+    maxZoom?: number;
 };
 
 export const HEIGHTMAP_DIM = 64;
+
+// A vertex's feature id carries one of these in its low 4 bits, which selects the per-part style the
+// renderer evaluates for it.
+export const PartIndices = {
+    wall: 1,
+    door: 2,
+    roof: 3,
+    window: 4,
+    lamp: 5,
+    logo: 6
+} as const;
+
+export const PartNames = ['', 'wall', 'door', 'roof', 'window', 'lamp', 'logo'] as const;
 
 export type Mesh = {
     // eslint-disable-next-line no-warning-comments
@@ -94,13 +111,17 @@ export type Mesh = {
     vertexBuffer: VertexBuffer;
     normalArray: NormalLayoutArray;
     normalBuffer: VertexBuffer;
-    texcoordArray: TexcoordLayoutArray;
+    texcoordArray: TexcoordLayoutArray | TexcoordNormalizedLayoutArray;
     texcoordBuffer: VertexBuffer;
     colorArray: StructArray;
     colorBuffer: VertexBuffer;
-    featureData: Uint32Array | Float32Array;
     featureArray: FeatureVertexArray;
-    pbrBuffer: VertexBuffer;
+    featureBuffer: VertexBuffer;
+    // featureArray is destroyed once uploaded, so gating reads this instead.
+    hasFeatureData: boolean;
+    // Vertex color of the first door-tagged vertex, cached while the feature data was loaded.
+    // Undefined for meshes with no door geometry. The door lights borrow it to style themselves.
+    doorVertexColor?: number;
     material: Material;
     aabb: Aabb;
     transformedAabb: Aabb;
@@ -125,14 +146,28 @@ export type ModelNode = {
     globalMatrix: mat4;
     localMatrix: mat4;
     meshes: Array<Mesh>;
+    lodMeshes?: Array<Mesh>;
+    meshBVH?: ModelBVH;
     children: Array<ModelNode>;
     footprint: Footprint | null | undefined;
     lights: Array<AreaLight>;
     lightMeshIndex: number;
+    // Bounds of the mesh whose door geometry the lights mesh borrows its style from. The emissive
+    // height gradient of the lights resolves against these rather than their own bounds, which
+    // cover just the light quads.
+    lightsStyleAabb?: Aabb;
     elevation: number | null | undefined;
     anchor: vec2;
     hidden: boolean;
     isGeometryBloom: boolean;
+    minZoom?: number;
+    maxZoom?: number;
+    footprintDebugMesh?: {
+        vertexBuffer: VertexBuffer;
+        indexBuffer: IndexBuffer;
+        segments: SegmentVector;
+        color: Color;
+    };
 };
 
 export const ModelTraits = {
@@ -159,10 +194,10 @@ function positionModelOnTerrain(
     const meterToMercator = mercatorZfromAltitude(1, position.lat) * transform.worldSize;
     const bottomFace = getBoxBottomFace(corners, meterToMercator);
 
-    const b0 = corners[bottomFace[0]];
-    const b1 = corners[bottomFace[1]];
-    const b2 = corners[bottomFace[2]];
-    const b3 = corners[bottomFace[3]];
+    const b0 = corners[bottomFace[0]]!;
+    const b1 = corners[bottomFace[1]]!;
+    const b2 = corners[bottomFace[2]]!;
+    const b3 = corners[bottomFace[3]]!;
 
     const e0 = elevation.getAtPointOrZero(new MercatorCoordinate(b0[0] / transform.worldSize, b0[1] / transform.worldSize), 0);
     const e1 = elevation.getAtPointOrZero(new MercatorCoordinate(b1[0] / transform.worldSize, b1[1] / transform.worldSize), 0);
@@ -188,14 +223,26 @@ function positionModelOnTerrain(
     return Math.max(d03, d12);
 }
 
+// Translation that places a node of a tiled 3D model in its tile, to apply before model-scale. It keeps the node
+// anchor in place when scaling, and adds model-translation and the elevation. Rendering and queries must both use it,
+// so that features are queried where they are drawn.
+export function tiledModelTileTranslation(node: ModelNode, scale: vec3, translation: vec3, tileUnitsPerMeter: number, elevation: number): vec3 {
+    const anchorX = node.anchor ? node.anchor[0] : 0;
+    const anchorY = node.anchor ? node.anchor[1] : 0;
+    return [
+        -anchorX * (scale[0] - 1) + translation[0] * tileUnitsPerMeter,
+        -anchorY * (scale[1] - 1) + translation[1] * tileUnitsPerMeter,
+        elevation + translation[2]];
+}
+
 export function calculateModelMatrix(matrix: mat4, model: Readonly<Model>, state: Transform, position: LngLat, rotation: vec3, scale: vec3, translation: vec3, applyElevation: boolean, followTerrainSlope: boolean, viewportScale: boolean = false) {
     const zoom = state.zoom;
     const projectedPoint = state.project(position);
     const modelMetersPerPixel = getMetersPerPixelAtLatitude(position.lat, zoom);
     const modelPixelsPerMeter = 1.0 / modelMetersPerPixel;
     mat4.identity(matrix);
-    const offset = [projectedPoint.x + translation[0] * modelPixelsPerMeter, projectedPoint.y + translation[1] * modelPixelsPerMeter, translation[2]];
-    mat4.translate(matrix, matrix, offset as [number, number, number]);
+    const offset: [number, number, number] = [projectedPoint.x + translation[0] * modelPixelsPerMeter, projectedPoint.y + translation[1] * modelPixelsPerMeter, translation[2]];
+    mat4.translate(matrix, matrix, offset);
     let scaleXY = 1.0;
     let scaleZ = 1.0;
     const worldSize = state.worldSize;
@@ -213,8 +260,8 @@ export function calculateModelMatrix(matrix: mat4, model: Readonly<Model>, state
         } else if (state.projection.name === 'globe') {
             const globeMatrix = convertModelMatrixForGlobe(matrix, state);
             const worldViewProjection = mat4.multiply([], state.projMatrix, globeMatrix);
-            const globeProjPos =  [0, 0, 0, 1];
-            vec4.transformMat4(globeProjPos as [number, number, number, number], globeProjPos as [number, number, number, number], worldViewProjection);
+            const globeProjPos: [number, number, number, number] = [0, 0, 0, 1];
+            vec4.transformMat4(globeProjPos, globeProjPos, worldViewProjection);
             const globeProjectionScale = globeProjPos[3] / state.cameraToCenterDistance;
             const transition = globeToMercatorTransition(zoom);
             const modelPixelConv = state.projection.pixelsPerMeter(position.lat, worldSize) * getMetersPerPixelAtLatitude(position.lat, zoom);
@@ -242,7 +289,7 @@ export function calculateModelMatrix(matrix: mat4, model: Readonly<Model>, state
 
     const orientation = model.orientation;
 
-    const rotationScaleYZFlip = [];
+    const rotationScaleYZFlip: mat4 = [];
     rotationScaleYZFlipMatrix(
         rotationScaleYZFlip,
         [
@@ -256,7 +303,7 @@ export function calculateModelMatrix(matrix: mat4, model: Readonly<Model>, state
 
     if (applyElevation && state.elevation) {
         let elevate = 0;
-        const rotateOnTerrain = [];
+        const rotateOnTerrain: quat = [];
         if (followTerrainSlope && state.elevation) {
             elevate = positionModelOnTerrain(rotateOnTerrain, state, model.aabb, matrix, position);
             const rotationOnTerrain = mat4.fromQuat([], rotateOnTerrain);
@@ -296,6 +343,7 @@ export default class Model {
     materialOverrideNames: string[] = [];
     nodeOverrideNames: string[] = [];
     featureProperties: Record<string, unknown> = {};
+    lightOverrides?: LightOverrides;
 
     uri: string;
 
@@ -304,7 +352,7 @@ export default class Model {
         this.uri = uri;
         this.position = position != null ? new LngLat(position[0], position[1]) : new LngLat(0, 0);
 
-        this.orientation = orientation != null ? orientation : [0, 0, 0];
+        this.orientation = orientation ?? [0, 0, 0];
         this.nodes = nodes;
         this.uploaded = false;
         this.aabb = new Aabb([Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]);
@@ -315,12 +363,20 @@ export default class Model {
         // update local matrix
         mat4.multiply(node.globalMatrix, parentMatrix, node.localMatrix);
 
-        const nodeOverride = this.nodeOverrides.get(node.name);
+        const nodeOverride = this.nodeOverrides.get(node.name!);
         if (nodeOverride !== undefined) {
             // Apply orientation override
-            const m = [] as unknown as mat4;
-            rotationYZX(m, nodeOverride.orientation);
-            mat4.multiply(node.globalMatrix, node.globalMatrix, m);
+            if (nodeOverride.orientation) {
+                const m = [] as unknown as mat4;
+                rotationYZX(m, nodeOverride.orientation);
+                mat4.multiply(node.globalMatrix, node.globalMatrix, m);
+            }
+            if (nodeOverride.minZoom) {
+                node.minZoom = nodeOverride.minZoom;
+            }
+            if (nodeOverride.maxZoom) {
+                node.maxZoom = nodeOverride.maxZoom;
+            }
         }
 
         // apply local transform to bounding volume
@@ -338,7 +394,7 @@ export default class Model {
     }
 
     computeBoundsAndApplyParent() {
-        const localMatrix = mat4.identity([] as unknown as mat4);
+        const localMatrix = mat4.identity(new Float64Array(16));
         this.aabb = new Aabb([Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]);
         for (const node of this.nodes) {
             this._applyTransformations(node, localMatrix);
@@ -377,7 +433,7 @@ export function uploadTexture(texture: ModelTexture, context: Context, useSingle
         const useMipmap = texture.sampler.minFilter >= context.gl.NEAREST_MIPMAP_NEAREST;
         texture.gfxTexture = new Texture(context, texture.image, textureFormat, {useMipmap});
         texture.uploaded = true;
-        texture.image = null;
+        texture.image = (null)!;
     }
 }
 
@@ -390,14 +446,15 @@ export function uploadMesh(mesh: Mesh, context: Context, useSingleChannelOcclusi
         mesh.normalBuffer = context.createVertexBuffer(mesh.normalArray, normalAttributes.members, false, true);
     }
     if (mesh.texcoordArray) {
-        mesh.texcoordBuffer = context.createVertexBuffer(mesh.texcoordArray, texcoordAttributes.members, false, true);
+        const uvAttributes = mesh.texcoordArray.bytesPerElement === 8 ? texcoordAttributes : texcoordNormalizedAttributes;
+        mesh.texcoordBuffer = context.createVertexBuffer(mesh.texcoordArray, uvAttributes.members, false, true);
     }
     if (mesh.colorArray) {
         const colorAttributes = mesh.colorArray.bytesPerElement === 12 ? color3fAttributes : color4fAttributes;
         mesh.colorBuffer = context.createVertexBuffer(mesh.colorArray, colorAttributes.members, false, true);
     }
     if (mesh.featureArray) {
-        mesh.pbrBuffer = context.createVertexBuffer(mesh.featureArray, featureAttributes.members, true);
+        mesh.featureBuffer = context.createVertexBuffer(mesh.featureArray, featureAttributes.members, false, true);
     }
     mesh.segments = SegmentVector.simpleSegment(0, 0, mesh.vertexArray.length, mesh.indexArray.length);
 
@@ -426,6 +483,11 @@ export function uploadNode(node: ModelNode, context: Context, useSingleChannelOc
             uploadMesh(mesh, context, useSingleChannelOcclusionTexture);
         }
     }
+    if (node.lodMeshes) {
+        for (const mesh of node.lodMeshes) {
+            uploadMesh(mesh, context, useSingleChannelOcclusionTexture);
+        }
+    }
     if (node.children) {
         for (const child of node.children) {
             uploadNode(child, context, useSingleChannelOcclusionTexture);
@@ -433,17 +495,26 @@ export function uploadNode(node: ModelNode, context: Context, useSingleChannelOc
     }
 }
 
+function destroyMeshArrays(mesh: Mesh) {
+    mesh.indexArray.destroy();
+    mesh.vertexArray.destroy();
+    if (mesh.colorArray) mesh.colorArray.destroy();
+    if (mesh.normalArray) mesh.normalArray.destroy();
+    if (mesh.texcoordArray) mesh.texcoordArray.destroy();
+    if (mesh.featureArray) {
+        mesh.featureArray.destroy();
+    }
+}
+
 export function destroyNodeArrays(node: ModelNode) {
     if (node.meshes) {
         for (const mesh of node.meshes) {
-            mesh.indexArray.destroy();
-            mesh.vertexArray.destroy();
-            if (mesh.colorArray) mesh.colorArray.destroy();
-            if (mesh.normalArray) mesh.normalArray.destroy();
-            if (mesh.texcoordArray) mesh.texcoordArray.destroy();
-            if (mesh.featureArray) {
-                mesh.featureArray.destroy();
-            }
+            destroyMeshArrays(mesh);
+        }
+    }
+    if (node.lodMeshes) {
+        for (const mesh of node.lodMeshes) {
+            destroyMeshArrays(mesh);
         }
     }
     if (node.children) {
@@ -471,30 +542,43 @@ export function destroyTextures(material: Material) {
     }
 }
 
+function destroyMeshBuffers(mesh: Mesh) {
+    if (!mesh.vertexBuffer) return;
+    mesh.vertexBuffer.destroy();
+    mesh.indexBuffer.destroy();
+    if (mesh.normalBuffer) {
+        mesh.normalBuffer.destroy();
+    }
+    if (mesh.texcoordBuffer) {
+        mesh.texcoordBuffer.destroy();
+    }
+    if (mesh.colorBuffer) {
+        mesh.colorBuffer.destroy();
+    }
+    if (mesh.featureBuffer) {
+        mesh.featureBuffer.destroy();
+    }
+    mesh.segments.destroy();
+    if (mesh.material) {
+        destroyTextures(mesh.material);
+    }
+}
+
 export function destroyBuffers(node: ModelNode) {
     if (node.meshes) {
         for (const mesh of node.meshes) {
-            if (!mesh.vertexBuffer) continue;
-            mesh.vertexBuffer.destroy();
-            mesh.indexBuffer.destroy();
-            if (mesh.normalBuffer) {
-                mesh.normalBuffer.destroy();
-            }
-            if (mesh.texcoordBuffer) {
-                mesh.texcoordBuffer.destroy();
-            }
-            if (mesh.colorBuffer) {
-                mesh.colorBuffer.destroy();
-            }
-            if (mesh.pbrBuffer) {
-                mesh.pbrBuffer.destroy();
-            }
-
-            mesh.segments.destroy();
-            if (mesh.material) {
-                destroyTextures(mesh.material);
-            }
+            destroyMeshBuffers(mesh);
         }
+    }
+    if (node.lodMeshes) {
+        for (const mesh of node.lodMeshes) {
+            destroyMeshBuffers(mesh);
+        }
+    }
+    if (node.footprintDebugMesh) {
+        node.footprintDebugMesh.vertexBuffer.destroy();
+        node.footprintDebugMesh.indexBuffer.destroy();
+        node.footprintDebugMesh.segments.destroy();
     }
     if (node.children) {
         for (const child of node.children) {

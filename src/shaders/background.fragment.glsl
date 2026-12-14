@@ -1,5 +1,5 @@
 #include "_prelude_fog.fragment.glsl"
-#include "_prelude_lighting.glsl"
+#include "_prelude_feature_cutout.fragment.glsl"
 
 uniform vec4 u_color;
 uniform float u_opacity;
@@ -11,6 +11,16 @@ in vec4 v_color;
 
 void main() {
     vec4 out_color;
+
+#ifdef FEATURE_CUTOUT
+    // Here we only apply cutout when the background layer is rendered with viewport pitch alignment.
+    // So we don't need to consider the depth difference between the fragment and the cutout depth,
+    // and can directly use the cutout factor from texture to modulate the color.
+    vec2 uv = fragcoord_to_framebuffer_uv(gl_FragCoord.xy, u_inv_viewport_size.xy);
+    float factorTex = min(texture(u_cutout_factor_image, uv).r, 1.0);
+    float cutoutFactor = (1.0 - u_feature_cutout_params.x) * factorTex;
+    out_color = u_color * (1.0 - cutoutFactor);
+#else // FEATURE_CUTOUT
 #ifdef LIGHTING_3D_MODE
     out_color = v_color;
 #else
@@ -19,10 +29,11 @@ void main() {
 #ifdef FOG
     out_color = fog_dither(fog_apply_premultiplied(out_color, v_fog_pos));
 #endif
+#endif // FEATURE_CUTOUT
+
     glFragColor = out_color * u_opacity;
-#ifdef USE_MRT1
-    out_Target1 = vec4(u_emissive_strength * glFragColor.a, 0.0, 0.0, glFragColor.a);
-#endif
+
+    storeEmissiveColor(glFragColor,u_emissive_strength);
 
 #ifdef OVERDRAW_INSPECTOR
     glFragColor = vec4(1.0);

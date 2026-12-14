@@ -62,10 +62,10 @@ export type CanvasSourceOptions = {
 class CanvasSource extends ImageSource<'canvas'> {
     override options: CanvasSourceSpecification;
     animate: boolean;
-    canvas: HTMLCanvasElement;
-    play: () => void;
-    pause: () => void;
-    _playing: boolean;
+    canvas!: HTMLCanvasElement;
+    play!: () => void;
+    pause!: () => void;
+    _playing!: boolean;
 
     /**
      * @private
@@ -111,7 +111,8 @@ class CanvasSource extends ImageSource<'canvas'> {
      * @memberof CanvasSource
      */
 
-    override load() {
+    // eslint-disable-next-line @typescript-eslint/require-await
+    override async load() {
         this._loaded = true;
         if (!this.canvas) {
             this.canvas = (this.options.canvas instanceof HTMLCanvasElement) ?
@@ -166,6 +167,7 @@ class CanvasSource extends ImageSource<'canvas'> {
 
     override onAdd(map: Map) {
         this.map = map;
+        // eslint-disable-next-line @typescript-eslint/no-floating-promises
         this.load();
         if (this.canvas) {
             if (this.animate) this.play();

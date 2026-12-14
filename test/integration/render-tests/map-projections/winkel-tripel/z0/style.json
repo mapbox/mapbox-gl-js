@@ -7,6 +7,9 @@
       "operations": [
         ["setProjection", "winkelTripel"],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "native", "threshold": 0.001}
       ]
     }
   },

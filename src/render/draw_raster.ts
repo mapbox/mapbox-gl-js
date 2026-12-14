@@ -1,6 +1,6 @@
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import ImageSource from '../source/image_source';
-import StencilMode from '../gl/stencil_mode';
+import StencilMode, {STENCIL_MASK_BIT} from '../gl/stencil_mode';
 import DepthMode from '../gl/depth_mode';
 import CullFaceMode from '../gl/cull_face_mode';
 import Texture from './texture';
@@ -21,12 +21,14 @@ import {GLOBE_ZOOM_THRESHOLD_MIN} from '../geo/projection/globe_constants';
 import {mat4} from "gl-matrix";
 import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 import {COLOR_MIX_FACTOR} from '../style/style_layer/raster_style_layer';
-import RasterArrayTile from '../source/raster_array_tile';
-import RasterArrayTileSource from '../source/raster_array_tile_source';
+import ColorMode from '../gl/color_mode';
+import {RasterUtils} from '../../modules/raster_utils_main';
 
 import type Transform from '../geo/transform';
 import type {OverscaledTileID} from '../source/tile_id';
 import type Tile from '../source/tile';
+import type RasterArrayTile from '../source/raster_array_tile';
+import type RasterArrayTileSource from '../source/raster_array_tile_source';
 import type Context from '../gl/context';
 import type Painter from './painter';
 import type SourceCache from '../source/source_cache';
@@ -62,10 +64,19 @@ function adjustColorMix(colorMix: [number, number, number, number]): [number, nu
 
 function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterStyleLayer, tileIDs: Array<OverscaledTileID>, variableOffsets?: Partial<Record<CrossTileID, VariableOffset>>, isInitialLoad?: boolean) {
     if (painter.renderPass !== 'translucent') return;
-    if (layer.paint.get('raster-opacity') === 0) return;
+
+    const rasterOpacity = layer.paint.get('raster-opacity');
+    if (rasterOpacity === 0) return;
     const isGlobeProjection = painter.transform.projection.name === 'globe';
-    const renderingWithElevation = layer.paint.get('raster-elevation') !== 0.0;
+    const rasterElevation = layer.paint.get('raster-elevation');
+    const rasterElevationReferenceIsGround = layer.paint.get('raster-elevation-reference') === 'ground';
+
+    const renderingWithElevation = rasterElevation > 0.0;
+    const isElevationReferenceTerrainGroundLevel = painter.terrain && painter.terrain.exaggeration() > 0 && renderingWithElevation && rasterElevationReferenceIsGround;
+
     const renderingElevatedOnGlobe = renderingWithElevation && isGlobeProjection;
+    const renderingElevatedOnTerrain = !isGlobeProjection && isElevationReferenceTerrainGroundLevel;
+
     if (painter.renderElevatedRasterBackface && !renderingElevatedOnGlobe) {
         return;
     }
@@ -74,8 +85,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
     const gl = context.gl;
     const source = sourceCache.getSource();
 
-    const mrt = painter.terrain && painter.terrain.renderingToTexture && painter.emissiveMode === 'mrt-fallback';
-    const rasterConfig = configureRaster(source, layer, context, gl, mrt);
+    const rasterConfig = configureRaster(painter, source, layer, context, gl);
 
     if (source instanceof ImageSource && !tileIDs.length) {
         if (!isGlobeProjection) {
@@ -98,10 +108,10 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
         const stencilMode = renderingWithElevation ? painter.stencilModeFor3D() : StencilMode.disabled;
         if (source.onNorthPole) {
 
-            drawPole(true, null, painter, sourceCache, layer, emissiveStrength, rasterConfig, CullFaceMode.disabled, stencilMode);
+            drawPole(rasterElevation, true, null, painter, sourceCache, layer, emissiveStrength, rasterConfig, CullFaceMode.disabled, stencilMode);
         } else {
 
-            drawPole(false, null, painter, sourceCache, layer, emissiveStrength, rasterConfig, CullFaceMode.disabled, stencilMode);
+            drawPole(rasterElevation, false, null, painter, sourceCache, layer, emissiveStrength, rasterConfig, CullFaceMode.disabled, stencilMode);
         }
         return;
     }
@@ -109,15 +119,36 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
     if (!tileIDs.length) {
         return;
     }
+    // `raster-mask` and clip layers clip this layer to polygons, in the lazily-loaded raster utils module:
+    // skip the layer until it has loaded via `Style#_startRasterUtilsLoad` rather than drawing unclipped.
+    const clipLayers = painter.getClipsFor(layer);
+    if ((layer.paint.get('raster-mask') || clipLayers) && !RasterUtils.resolveRasterClips) return;
+    const rasterClips = RasterUtils.resolveRasterClips ? RasterUtils.resolveRasterClips(painter, layer, clipLayers) : null;
+    // A clip can't be applied (e.g. the mask layer is missing or still loading), so draw nothing.
+    if (rasterClips === 'unavailable') return;
+    let rasterClipActive = false;
+
+    // The painter has already drawn the clip masks for these tiles, see `Painter#isLayerTileClipped`.
+    // An image source draws a single image, so its tiles have no neighbors to overlap.
+    // Raster clips (`raster-mask` and clip layers) keep the overlap stencil, because they need their own
+    // stencil bit next to it, and the clip masks use the whole stencil value per tile. Where tiles are
+    // reprojected, a seam can therefore still show along shared tile edges of a clipped raster layer.
+    const clipToTileBounds = painter.isLayerTileClipped(layer) && !(source instanceof ImageSource) && !renderingToTexture && !rasterClips;
     const [stencilModes, coords] = source instanceof ImageSource || renderingToTexture ? [{}, tileIDs] :
-        painter.stencilConfigForOverlap(tileIDs);
-    const minTileZ = coords[coords.length - 1].overscaledZ;
+        clipToTileBounds ? [{}, tileIDs.sort((a, b) => b.overscaledZ - a.overscaledZ)] :
+        painter.stencilConfigForOverlap(tileIDs, rasterClips ? STENCIL_MASK_BIT : undefined);
+    const minTileZ = coords.at(-1)!.overscaledZ;
 
     if (renderingElevatedOnGlobe) {
         rasterConfig.defines.push("PROJECTION_GLOBE_VIEW");
     }
     if (renderingWithElevation) {
-        rasterConfig.defines.push("RENDER_CUTOFF");
+        // Orthographic views have no cutoff; their zero cutoff params would divide by zero in the shader.
+        if (!painter.transform.isOrthographic) rasterConfig.defines.push("RENDER_CUTOFF");
+        rasterConfig.defines.push("ELEVATED");
+    }
+    if (isElevationReferenceTerrainGroundLevel) {
+        rasterConfig.defines.push("ELEVATION_REFERENCE_GROUND");
     }
 
     const drawTiles = (tiles: Array<OverscaledTileID>, cullFaceMode: CullFaceMode, elevatedStencilMode?: StencilMode) => {
@@ -131,25 +162,31 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
             if (!textureDescriptor || !textureDescriptor.texture) continue;
             const {texture, mix: rasterColorMix, offset: rasterColorOffset, tileSize, buffer} = textureDescriptor;
 
-            let depthMode;
-            let projMatrix;
+            let depthMode: DepthMode;
+            let projMatrix: mat4;
             if (renderingToTexture) {
                 depthMode = DepthMode.disabled;
                 projMatrix = coord.projMatrix;
             } else if (renderingWithElevation) {
                 depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
-                projMatrix = isGlobeProjection ? Float32Array.from(painter.transform.expandedFarZProjMatrix) : painter.transform.calculateProjMatrix(unwrappedTileID, align);
+                projMatrix = isGlobeProjection ? painter.transform.expandedFarZProjMatrix : painter.transform.calculateProjMatrix(unwrappedTileID, align);
             } else {
                 // Set the lower zoom level to sublayer 0, and higher zoom levels to higher sublayers
                 // Use gl.LESS to prevent double drawing in areas where tiles overlap.
                 depthMode = painter.depthModeForSublayer(coord.overscaledZ - minTileZ,
-                    layer.paint.get('raster-opacity') === 1 ? DepthMode.ReadWrite : DepthMode.ReadOnly, gl.LESS);
+                    rasterOpacity === 1 ? DepthMode.ReadWrite : DepthMode.ReadOnly, gl.LESS);
                 projMatrix = painter.transform.calculateProjMatrix(unwrappedTileID, align);
             }
 
-            const stencilMode = painter.terrain && renderingToTexture ?
+            // With `clipToTileBounds`, each tile draws only inside its own clip mask. A parent tile is masked
+            // out where its children are drawn, so it does not show through along the edges of the children.
+            let stencilMode = painter.terrain && renderingToTexture ?
                 painter.terrain.stencilModeForRTTOverlap(coord) :
-                stencilModes[coord.overscaledZ];
+                clipToTileBounds ? painter.stencilModeForClipping(coord) : stencilModes[coord.overscaledZ];
+
+            if (rasterClipActive) {
+                stencilMode = RasterUtils.stencilModeWithClip!(painter, stencilMode);
+            }
 
             const rasterFadeDuration = isInitialLoad ? 0 : layer.paint.get('raster-fade-duration');
 
@@ -168,7 +205,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
 
             if (painter.terrain) painter.terrain.prepareDrawTile();
 
-            let parentScaleBy: number, parentTL: [number, number];
+            let parentScaleBy!: number, parentTL!: [number, number];
 
             context.activeTexture.set(gl.TEXTURE0);
             texture.bind(textureFilter, gl.CLAMP_TO_EDGE);
@@ -229,7 +266,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
             }
 
             const uniformValues = rasterUniformValues(
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+                painter,
                 projMatrix,
                 normalizeMatrix,
                 globeMatrix,
@@ -243,7 +280,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 fade,
                 layer,
                 perspectiveTransform,
-                renderingWithElevation ? layer.paint.get('raster-elevation') : 0.0,
+                rasterElevation,
                 RASTER_COLOR_TEXTURE_UNIT,
                 rasterColorMix,
                 rasterColorOffset,
@@ -259,12 +296,14 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
             painter.uploadCommonUniforms(context, program, unwrappedTileID);
 
             if (source instanceof ImageSource) {
+                // Image sources don't take part in tile overlap stenciling, so only the clip applies.
+                const imageStencilMode = rasterClipActive ? RasterUtils.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled;
                 const elevatedGlobeVertexBuffer = source.elevatedGlobeVertexBuffer;
                 const elevatedGlobeIndexBuffer = source.elevatedGlobeIndexBuffer;
                 if (renderingToTexture || !isGlobeProjection) {
                     if (source.boundsBuffer && source.boundsSegments) program.draw(
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                        painter, gl.TRIANGLES, depthMode, StencilMode.disabled, colorMode, CullFaceMode.disabled,
+
+                        painter, gl.TRIANGLES, depthMode, imageStencilMode, colorMode, CullFaceMode.disabled,
                         uniformValues, layer.id, source.boundsBuffer,
                         painter.quadTriangleIndexBuffer, source.boundsSegments);
                 } else if (elevatedGlobeVertexBuffer && elevatedGlobeIndexBuffer) {
@@ -273,8 +312,8 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                         source.getSegmentsForLongitude(tr.center.lng);
                     if (segments) {
                         program.draw(
-                            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                            painter, gl.TRIANGLES, depthMode, StencilMode.disabled, colorMode, cullFaceMode,
+
+                            painter, gl.TRIANGLES, depthMode, imageStencilMode, colorMode, cullFaceMode,
                             uniformValues, layer.id, elevatedGlobeVertexBuffer,
                             elevatedGlobeIndexBuffer, segments);
                     }
@@ -283,18 +322,45 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
                 const sharedBuffers = painter.globeSharedBuffers;
                 if (sharedBuffers) {
+                    if (isElevationReferenceTerrainGroundLevel) {
+                        painter.terrain.setupElevationDraw(tile, program);
+                        painter.uploadCommonUniforms(context, program, tile.tileID.toUnwrapped());
+                    }
                     const [buffer, indexBuffer, segments] = sharedBuffers.getGridBuffers(latitudinalLod, false);
                     assert(buffer);
                     assert(indexBuffer);
                     assert(segments);
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                    program.draw(painter, gl.TRIANGLES, depthMode, elevatedStencilMode || stencilMode, painter.colorModeForRenderPass(), cullFaceMode, uniformValues, layer.id, buffer, indexBuffer, segments);
+                    // Workaround for missing texture pos attribute in the vertex buffer. In this case tex coord is
+                    // calculated using the grid matrix in the shader. The issue should be fixed so that the shader does
+                    // not define this attribute when it is not actually needed. The missing vertex attribute became
+                    // a problem after changing the attribute to integer type. WebGL by default sets disabled attributes
+                    // to float type and this causes an error when the type doesn't match the type in the shader.
+                    const attrIndex = program.getAttributeLocation(gl, 'a_texture_pos');
+                    if (attrIndex !== -1) gl.vertexAttribI4ui(attrIndex, 0, 0, 0, 0);
+
+                    program.draw(painter, gl.TRIANGLES, depthMode, (elevatedStencilMode || stencilMode)!, painter.colorModeForRenderPass(), cullFaceMode, uniformValues, layer.id, buffer, indexBuffer, segments);
                 }
+            } else if (renderingElevatedOnTerrain) {
+                depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+
+                painter.terrain.setupElevationDraw(tile, program);
+                painter.uploadCommonUniforms(context, program, tile.tileID.toUnwrapped());
+
+                // 2-pass rendering in case layer is not fully opaque and we are looking at higher pitch angles
+                const pitchThresholdForTwoPassRendering = 20.0;
+                if (tr.pitch > pitchThresholdForTwoPassRendering) {
+                    program.draw(painter, gl.TRIANGLES, depthMode, StencilMode.disabled, ColorMode.disabled, CullFaceMode.frontCCW,
+                        uniformValues, layer.id, painter.terrain.gridBuffer,
+                        painter.terrain.gridIndexBuffer, painter.terrain.gridSegments);
+                }
+
+                program.draw(painter, gl.TRIANGLES, depthMode, stencilMode!, colorMode, CullFaceMode.backCCW,
+                    uniformValues, layer.id, painter.terrain.gridBuffer,
+                    painter.terrain.gridIndexBuffer, painter.terrain.gridSegments);
             } else {
                 const {tileBoundsBuffer, tileBoundsIndexBuffer, tileBoundsSegments} = painter.getTileBoundsBuffers(tile);
 
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                program.draw(painter, gl.TRIANGLES, depthMode, stencilMode, colorMode, CullFaceMode.disabled,
+                program.draw(painter, gl.TRIANGLES, depthMode, stencilMode!, colorMode, CullFaceMode.disabled,
                     uniformValues, layer.id, tileBoundsBuffer,
                     tileBoundsIndexBuffer, tileBoundsSegments);
             }
@@ -306,11 +372,11 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 const bottomCap = coord.canonical.y === (1 << coord.canonical.z) - 1;
                 if (topCap) {
 
-                    drawPole(true, coord, painter, sourceCache, layer, emissiveStrength, rasterConfig, cullFaceMode, elevatedStencilMode || StencilMode.disabled);
+                    drawPole(rasterElevation, true, coord, painter, sourceCache, layer, emissiveStrength, rasterConfig, cullFaceMode, elevatedStencilMode || StencilMode.disabled);
                 }
                 if (bottomCap) {
 
-                    drawPole(false, coord, painter, sourceCache, layer, emissiveStrength, rasterConfig, cullFaceMode === CullFaceMode.frontCW ? CullFaceMode.backCW : CullFaceMode.frontCW, elevatedStencilMode || StencilMode.disabled);
+                    drawPole(rasterElevation, false, coord, painter, sourceCache, layer, emissiveStrength, rasterConfig, cullFaceMode === CullFaceMode.frontCW ? CullFaceMode.backCW : CullFaceMode.frontCW, elevatedStencilMode || StencilMode.disabled);
                 }
             }
         }
@@ -323,28 +389,40 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
             drawTiles(coords, CullFaceMode.frontCW, painter.stencilModeFor3D());
         }
     } else {
+        // Write the clip into the reserved stencil bit last, so that nothing between here and
+        // the draw can reallocate or clear the stencil buffer.
+        if (rasterClips) {
+            RasterUtils.renderStencilClips!(painter, rasterClips);
+            rasterClipActive = true;
+        }
+
         drawTiles(coords, CullFaceMode.disabled, undefined);
+
+        if (rasterClipActive) {
+            RasterUtils.clearStencilClip!(painter);
+            rasterClipActive = false;
+        }
     }
 
     painter.resetStencilClippingMasks();
 }
 
-function drawPole(isNorth: boolean, coord: OverscaledTileID | null | undefined, painter: Painter, sourceCache: SourceCache, layer: RasterStyleLayer, emissiveStrength: number, rasterConfig: RasterConfig, cullFaceMode: CullFaceMode, stencilMode: StencilMode) {
+function drawPole(rasterElevation: number, isNorth: boolean, coord: OverscaledTileID | null | undefined, painter: Painter, sourceCache: SourceCache, layer: RasterStyleLayer, emissiveStrength: number, rasterConfig: RasterConfig, cullFaceMode: CullFaceMode, stencilMode: StencilMode) {
     const source = sourceCache.getSource();
     const sharedBuffers = painter.globeSharedBuffers;
     if (!sharedBuffers) return;
 
-    let tile: Tile;
+    let tile!: Tile;
     if (coord) {
         tile = sourceCache.getTile(coord);
     }
-    let texture: Texture | UserManagedTexture;
-    let globeMatrix: mat4;
+    let texture!: Texture | UserManagedTexture;
+    let globeMatrix!: mat4;
     if (source instanceof ImageSource) {
-        texture = source.texture;
+        texture = source.texture!;
         globeMatrix = globePoleMatrixForTile(0, 0, painter.transform);
     } else if (tile && coord) {
-        texture = tile.texture;
+        texture = tile.texture!;
         globeMatrix = globePoleMatrixForTile(coord.canonical.z, coord.canonical.x, painter.transform);
     }
     if (!texture || !globeMatrix) return;
@@ -361,7 +439,7 @@ function drawPole(isNorth: boolean, coord: OverscaledTileID | null | undefined, 
     defines.push("GLOBE_POLES");
 
     const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
-    const projMatrix = Float32Array.from(painter.transform.expandedFarZProjMatrix);
+    const projMatrix = painter.transform.expandedFarZProjMatrix;
     const normalizeMatrix = Float32Array.from(globeNormalizeECEF(globeTileBounds(new CanonicalTileID(0, 0, 0))));
     const fade = {opacity: 1, mix: 0};
 
@@ -384,7 +462,7 @@ function drawPole(isNorth: boolean, coord: OverscaledTileID | null | undefined, 
         indexBuffer,
         segment
     ] = coord ? sharedBuffers.getPoleBuffers(coord.canonical.z, false) : sharedBuffers.getPoleBuffers(0, true);
-    const elevation = layer.paint.get('raster-elevation');
+    const elevation = rasterElevation;
     let vertexBuffer: VertexBuffer;
     if (isNorth) {
         vertexBuffer = northPoleBuffer;
@@ -395,7 +473,7 @@ function drawPole(isNorth: boolean, coord: OverscaledTileID | null | undefined, 
     }
     const rasterColorMix = adjustColorMix(rasterConfig.mix);
 
-    const uniformValues = rasterPoleUniformValues(projMatrix, normalizeMatrix, globeMatrix as Float32Array, globeToMercatorTransition(painter.transform.zoom), fade, layer, [0, 0], elevation, RASTER_COLOR_TEXTURE_UNIT, rasterColorMix, rasterConfig.offset, rasterConfig.range, emissiveStrength);
+    const uniformValues = rasterPoleUniformValues(painter, projMatrix, normalizeMatrix, globeMatrix, globeToMercatorTransition(painter.transform.zoom), fade, layer, [0, 0], elevation, RASTER_COLOR_TEXTURE_UNIT, rasterColorMix, rasterConfig.offset, rasterConfig.range, emissiveStrength);
     const program = painter.getOrCreateProgram('raster', {defines});
 
     painter.uploadCommonUniforms(context, program, null);
@@ -407,6 +485,9 @@ function drawPole(isNorth: boolean, coord: OverscaledTileID | null | undefined, 
 
 // Configure a fade out effect for elevated raster layers when they're close to the camera
 function cutoffParamsForElevation(tr: Transform): [number, number, number, number] {
+    if (tr.isOrthographic) {
+        return [0, 0, 0, 0];
+    }
     const near = tr._nearZ;
     const far = tr.projection.farthestPixelDistance(tr);
     const zRange = far - near;
@@ -419,7 +500,7 @@ function cutoffParamsForElevation(tr: Transform): [number, number, number, numbe
 
 export function prepare(layer: RasterStyleLayer, sourceCache: SourceCache, _: Painter): void {
     const source = sourceCache.getSource();
-    if (!(source instanceof RasterArrayTileSource) || !source.loaded()) return;
+    if (source.type !== 'raster-array' || !source.loaded()) return;
 
     const sourceLayer = layer.sourceLayer || (source.rasterLayerIds && source.rasterLayerIds[0]);
     if (!sourceLayer) return;
@@ -451,8 +532,8 @@ function getTextureDescriptor(
 ): TextureDescriptor | void {
     if (!tile) return;
 
-    if (source instanceof RasterArrayTileSource && tile instanceof RasterArrayTile) {
-        return source.getTextureDescriptor(tile, layer, true) as TextureDescriptor;
+    if (source.type === 'raster-array') {
+        return source.getTextureDescriptor(tile as RasterArrayTile, layer, true);
     }
 
     return {
@@ -465,11 +546,11 @@ function getTextureDescriptor(
 }
 
 function configureRaster(
+    painter: Painter,
     source: Source,
     layer: RasterStyleLayer,
     context: Context,
-    gl: WebGL2RenderingContext,
-    mrt: boolean
+    gl: WebGL2RenderingContext
 ): RasterConfig {
     const isRasterColor = layer.paint.get('raster-color');
     const isRasterArray = source.type === 'raster-array';
@@ -495,6 +576,11 @@ function configureRaster(
         // artifacts, so force nearest filtering.
         if (inputResampling === 'linear') defines.push('RASTER_ARRAY_LINEAR');
         resampling = gl.NEAREST;
+
+        // Support log-scaled color ramps for raster array data sources
+        if (isRasterColor && layer.paint.get('raster-color-scale') === 'log') {
+            defines.push('RASTER_COLOR_SCALE_LOG');
+        }
 
         if (!range) {
             if (source.rasterLayers) {
@@ -522,11 +608,13 @@ function configureRaster(
 
         let tex = layer.colorRampTexture;
         if (!tex) tex = layer.colorRampTexture = new Texture(context, layer.colorRamp, gl.RGBA8);
-        tex.bind(gl.LINEAR, gl.CLAMP_TO_EDGE);
+        tex.bind(resampling, gl.CLAMP_TO_EDGE);
     }
 
+    const mrt = painter.terrain && painter.terrain.renderingToTexture && painter.isEmissiveMrtActive();
     if (mrt) {
         defines.push('USE_MRT1');
+        if (painter.emissiveMode === 'mrt-full-rgba') defines.push('USE_MRT1_RGBA');
     }
 
     return {

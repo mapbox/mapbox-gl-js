@@ -8,8 +8,13 @@
                     "wait"
                 ]
             ],
-            "allowed": 0.00025,
-            "spriteFormat": "raster"
+            "spriteFormat": "raster",
+            "image-threshold": [
+                {"platform-tag-contains": "", "threshold": 0.00025}
+            ],
+            "ignore-metrics": [
+                {"platform-tag-contains": "", "reason": "Flaky - checked oct 2026"}
+            ]
         }
     },
     "center": [

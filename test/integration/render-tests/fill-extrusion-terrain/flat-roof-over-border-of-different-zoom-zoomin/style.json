@@ -1,11 +1,10 @@
 {
+  "description": "Tests various cases of flatRoofsUpdate().",
   "version": 8,
   "metadata": {
-    "description": "Tests various cases of flatRoofsUpdate().",
     "test": {
       "height": 512,
       "width": 512,
-      "allowed": 0.0008,
       "operations": [
         ["wait"],
         [
@@ -13,6 +12,10 @@
           16
         ],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0008},
+        {"platform-tag-contains": "native", "threshold": 0.0014}
       ]
     }
   },

@@ -1,5 +1,5 @@
 import {vec2, vec3, vec4} from 'gl-matrix';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import {register} from './web_worker_transfer';
 
 import type {UnwrappedTileID} from '../source/tile_id';
@@ -66,7 +66,7 @@ class Ray {
             return false;
         }
 
-        const [dx, dy, dz] = this.dir;
+        const [dx, dy, dz] = this.dir as [number, number, number];
 
         const px = this.pos[0] - center[0];
         const py = this.pos[1] - center[1];
@@ -141,46 +141,49 @@ class FrustumCorners {
     }
 }
 
-function projectPoints(points: Array<vec3>, origin: vec3, axis: vec3): [number, number] {
+function projectPoints(points: Array<vec3>, origin: vec3, axis: vec3, out: [number, number]): [number, number] {
+    const ox = origin[0], oy = origin[1], oz = origin[2];
+    const ax = axis[0], ay = axis[1], az = axis[2];
     let min = Infinity;
     let max = -Infinity;
 
-    const vec = [];
-    for (const point of points) {
-        vec3.sub(vec, point, origin);
-        const projection = vec3.dot(vec, axis);
-
-        min = Math.min(min, projection);
-        max = Math.max(max, projection);
+    for (let i = 0; i < points.length; i++) {
+        const p = points[i]!;
+        const proj = (p[0] - ox) * ax + (p[1] - oy) * ay + (p[2] - oz) * az;
+        if (proj < min) min = proj;
+        if (proj > max) max = proj;
     }
 
-    return [min, max];
+    out[0] = min;
+    out[1] = max;
+    return out;
 }
 
-function intersectsFrustum(frustum: Frustum, aabbPoints: Array<vec3>): number {
+// The box corner farthest along a plane normal is outside only if all corners are, and the nearest one is inside
+// only if all corners are, so testing these two per plane is equivalent to testing all 8 corners. Negated `>= 0`
+// so that NaN (e.g. a degenerate frustum) counts as outside, like the per-corner test did.
+function intersectsFrustum(frustum: Frustum, min: vec3, max: vec3, minZ: number, maxZ: number): number {
     let fullyInside = true;
 
     for (let p = 0; p < frustum.planes.length; p++) {
-        const plane = frustum.planes[p];
-        let pointsInside = 0;
+        const plane = frustum.planes[p]!;
+        const a = plane[0], b = plane[1], c = plane[2], d = plane[3];
 
-        for (let i = 0; i < aabbPoints.length; i++) {
-            pointsInside += +(vec3.dot(plane as vec3, aabbPoints[i]) + plane[3] >= 0);
-        }
-
-        if (pointsInside === 0)
+        if (!((a > 0 ? max[0] : min[0]) * a + (b > 0 ? max[1] : min[1]) * b + (c > 0 ? maxZ : minZ) * c + d >= 0))
             return 0;
 
-        if (pointsInside !== aabbPoints.length)
+        if (fullyInside && !((a > 0 ? min[0] : max[0]) * a + (b > 0 ? min[1] : max[1]) * b + (c > 0 ? minZ : maxZ) * c + d >= 0))
             fullyInside = false;
     }
 
     return fullyInside ? 2 : 1;
 }
 
+const preciseProjScratch: [number, number] = [0, 0];
+
 function intersectsFrustumPrecise(frustum: Frustum, aabbPoints: Array<vec3>): number {
     for (const proj of frustum.projections) {
-        const projectedAabb = projectPoints(aabbPoints, frustum.points[0], proj.axis);
+        const projectedAabb = projectPoints(aabbPoints, frustum.points[0], proj.axis, preciseProjScratch);
 
         if (proj.projection[1] < projectedAabb[0] || proj.projection[0] > projectedAabb[1]) {
             return 0;
@@ -207,19 +210,16 @@ const FAR_TR = 5;
 const FAR_BR = 6;
 const FAR_BL = 7;
 
-function pointsInsideOfPlane(points: Array<vec3>, plane: vec4): number {
-    let pointsInside = 0;
-    const p = [0, 0, 0, 0];
+// Returns true if at least one point satisfies a*x + b*y + c*z + d >= 0 (i.e. is on the plane's
+// inside). intersectsPrecise only cares about the zero-points-inside case, so we short-circuit
+// on the first inside point rather than counting.
+function anyPointInsideOfPlane(points: Array<vec3>, plane: vec4): boolean {
+    const a = plane[0], b = plane[1], c = plane[2], d = plane[3];
     for (let i = 0; i < points.length; i++) {
-        p[0] = points[i][0];
-        p[1] = points[i][1];
-        p[2] = points[i][2];
-        p[3] = 1.0;
-        if (vec4.dot(p as [number, number, number, number], plane) >= 0) {
-            pointsInside++;
-        }
+        const p = points[i]!;
+        if (a * p[0] + b * p[1] + c * p[2] + d >= 0) return true;
     }
-    return pointsInside;
+    return false;
 }
 
 class Frustum {
@@ -254,12 +254,12 @@ class Frustum {
 
             this.projections.push({
                 axis: axis0,
-                projection: projectPoints(this.points, this.points[0], axis0)
+                projection: projectPoints(this.points, this.points[0], axis0, [0, 0])
             });
 
             this.projections.push({
                 axis: axis1,
-                projection: projectPoints(this.points, this.points[0], axis1)
+                projection: projectPoints(this.points, this.points[0], axis1, [0, 0])
             });
         }
     }
@@ -297,52 +297,60 @@ class Frustum {
         ];
 
         const frustumPlanes = frustumPlanePointIndices.map((p: vec3) => {
-            const a = vec3.sub([], frustumCoords[p[0]], frustumCoords[p[1]]);
-            const b = vec3.sub([], frustumCoords[p[2]], frustumCoords[p[1]]);
+            const a = vec3.sub([], frustumCoords[p[0]]!, frustumCoords[p[1]]!);
+            const b = vec3.sub([], frustumCoords[p[2]]!, frustumCoords[p[1]]!);
             const n = vec3.normalize([], vec3.cross([], a, b)) as [number, number, number];
-            const d = -vec3.dot(n, frustumCoords[p[1]]);
-            return n.concat(d) as vec4;
+            const d = -vec3.dot(n, frustumCoords[p[1]]!);
+            return n.concat(d);
         }) as FrustumPlanes;
 
         const frustumPoints: vec3[] = [];
         for (let i = 0; i < frustumCoords.length; i++) {
-            frustumPoints.push([frustumCoords[i][0], frustumCoords[i][1], frustumCoords[i][2]]);
+            frustumPoints.push([frustumCoords[i]![0], frustumCoords[i]![1], frustumCoords[i]![2]]);
         }
         return new Frustum(frustumPoints as FrustumPoints, frustumPlanes);
     }
 
-    // Performs precise intersection test between the frustum and the provided convex hull.
-    // The hull consits of vertices, faces (defined as planes) and a list of edges.
-    // Intersection test is performed using separating axis theoreom.
+    // Precise intersection test between the frustum and a convex hull (vertices + face planes
+    // + edges) via separating axis theorem. The SAT axis is not normalized — comparisons of
+    // projA/projB are invariant under a common positive scale, we only skip exact-zero axes
+    // where the two edges are parallel. Projection loops are inlined so the JIT keeps axis
+    // and origin components in registers across all points.
     intersectsPrecise(vertices: Array<vec3>, faces: Array<vec4>, edges: Array<vec3>): number {
-        // Check if any of the provided faces defines a separating axis
         for (let i = 0; i < faces.length; i++) {
-            if (!pointsInsideOfPlane(vertices, faces[i])) {
-                return 0;
-            }
+            if (!anyPointInsideOfPlane(vertices, faces[i]!)) return 0;
         }
-        // Check if any of the frustum planes defines a separating axis
         for (let i = 0; i < this.planes.length; i++) {
-            if (!pointsInsideOfPlane(vertices, this.planes[i])) {
-                return 0;
-            }
+            if (!anyPointInsideOfPlane(vertices, this.planes[i]!)) return 0;
         }
+
+        const points = this.points;
+        const ox = points[0][0], oy = points[0][1], oz = points[0][2];
 
         for (const edge of edges) {
             for (const frustumEdge of this.frustumEdges) {
-                const axis = vec3.cross([], edge, frustumEdge);
-                const len  = vec3.length(axis);
-                if (len === 0) {
-                    continue;
+                // axis = edge × frustumEdge
+                const ax = edge[1] * frustumEdge[2] - edge[2] * frustumEdge[1];
+                const ay = edge[2] * frustumEdge[0] - edge[0] * frustumEdge[2];
+                const az = edge[0] * frustumEdge[1] - edge[1] * frustumEdge[0];
+                if (ax === 0 && ay === 0 && az === 0) continue;
+
+                let minA = Infinity, maxA = -Infinity;
+                for (let k = 0; k < points.length; k++) {
+                    const p = points[k]!;
+                    const d = (p[0] - ox) * ax + (p[1] - oy) * ay + (p[2] - oz) * az;
+                    if (d < minA) minA = d;
+                    if (d > maxA) maxA = d;
+                }
+                let minB = Infinity, maxB = -Infinity;
+                for (let k = 0; k < vertices.length; k++) {
+                    const v = vertices[k]!;
+                    const d = (v[0] - ox) * ax + (v[1] - oy) * ay + (v[2] - oz) * az;
+                    if (d < minB) minB = d;
+                    if (d > maxB) maxB = d;
                 }
 
-                vec3.scale(axis, axis, 1 / len);
-                const projA = projectPoints(this.points, this.points[0], axis);
-                const projB = projectPoints(vertices, this.points[0], axis);
-
-                if (projA[0] > projB[1] || projB[0] > projA[1]) {
-                    return 0;
-                }
+                if (minA > maxB || minB > maxA) return 0;
             }
         }
         return 1;
@@ -392,7 +400,7 @@ class Aabb {
         const corners = aabb.getCorners();
 
         for (let i = 0; i < corners.length; ++i) {
-            vec3.transformMat4(corners[i], corners[i], transform);
+            vec3.transformMat4(corners[i]!, corners[i]!, transform);
         }
         return Aabb.fromPoints(corners);
     }
@@ -405,11 +413,11 @@ class Aabb {
 
         for (let i = 0; i < 3; i++) {
             for (let j = 0; j < 3; j++) {
-                const value = transform[j * 4 + i];
-                const a = value * aabb.min[j];
-                const b = value * aabb.max[j];
-                min[i] += Math.min(a, b);
-                max[i] += Math.max(a, b);
+                const value = transform[j * 4 + i]!;
+                const a = value * aabb.min[j]!;
+                const b = value * aabb.max[j]!;
+                min[i]! += Math.min(a, b);
+                max[i]! += Math.max(a, b);
             }
         }
 
@@ -420,7 +428,7 @@ class Aabb {
         const corners = aabb.getCorners();
 
         for (let i = 0; i < corners.length; ++i) {
-            vec3.transformMat4(corners[i], corners[i], transform);
+            vec3.transformMat4(corners[i]!, corners[i]!, transform);
         }
         return corners;
     }
@@ -428,35 +436,32 @@ class Aabb {
     constructor(min_: vec3, max_: vec3) {
         this.min = min_;
         this.max = max_;
-        this.center = vec3.scale([], vec3.add([], this.min, this.max), 0.5);
+        this.center = [(min_[0] + max_[0]) * 0.5, (min_[1] + max_[1]) * 0.5, (min_[2] + max_[2]) * 0.5];
     }
 
     quadrant(index: number): Aabb {
-        const split = [(index % 2) === 0, index < 2];
-        const qMin = vec3.clone(this.min);
-        const qMax = vec3.clone(this.max);
-        for (let axis = 0; axis < split.length; axis++) {
-            qMin[axis] = split[axis] ? this.min[axis] : this.center[axis];
-            qMax[axis] = split[axis] ? this.center[axis] : this.max[axis];
-        }
+        const {min, max, center} = this;
+        const left = index % 2 === 0;
+        const top = index < 2;
         // Temporarily, elevation is constant, hence quadrant.max.z = this.max.z
-        qMax[2] = this.max[2];
-        return new Aabb(qMin, qMax);
+        return new Aabb(
+            vec3.fromValues(left ? min[0] : center[0], top ? min[1] : center[1], min[2]),
+            vec3.fromValues(left ? center[0] : max[0], top ? center[1] : max[1], max[2]));
     }
 
     distanceX(point: Array<number>): number {
-        const pointOnAabb = Math.max(Math.min(this.max[0], point[0]), this.min[0]);
-        return pointOnAabb - point[0];
+        const pointOnAabb = Math.max(Math.min(this.max[0], point[0]!), this.min[0]);
+        return pointOnAabb - point[0]!;
     }
 
     distanceY(point: Array<number>): number {
-        const pointOnAabb = Math.max(Math.min(this.max[1], point[1]), this.min[1]);
-        return pointOnAabb - point[1];
+        const pointOnAabb = Math.max(Math.min(this.max[1], point[1]!), this.min[1]);
+        return pointOnAabb - point[1]!;
     }
 
     distanceZ(point: Array<number>): number {
-        const pointOnAabb = Math.max(Math.min(this.max[2], point[2]), this.min[2]);
-        return pointOnAabb - point[2];
+        const pointOnAabb = Math.max(Math.min(this.max[2], point[2]!), this.min[2]);
+        return pointOnAabb - point[2]!;
     }
 
     getCorners(): Array<vec3> {
@@ -488,7 +493,7 @@ class Aabb {
             return 0;
         }
 
-        return intersectsFrustum(frustum, this.getCorners());
+        return intersectsFrustum(frustum, this.min, this.max, this.min[2], this.max[2]);
     }
 
     intersectsFlat(frustum: Frustum): number {
@@ -497,14 +502,7 @@ class Aabb {
         }
 
         // Perform intersection test against flattened (z === 0) aabb
-        const aabbPoints: vec3[] = [
-            [this.min[0], this.min[1], 0.0],
-            [this.max[0], this.min[1], 0.0],
-            [this.max[0], this.max[1], 0.0],
-            [this.min[0], this.max[1], 0.0]
-        ];
-
-        return intersectsFrustum(frustum, aabbPoints);
+        return intersectsFrustum(frustum, this.min, this.max, 0, 0);
     }
 
     // Performs precise intersection test using separating axis theorem.
@@ -544,34 +542,17 @@ class Aabb {
 
     intersectsAabb(aabb: Aabb): boolean {
         for (let axis = 0; axis < 3; ++axis) {
-            if (this.min[axis] > aabb.max[axis] || aabb.min[axis] > this.max[axis]) {
+            if (this.min[axis]! > aabb.max[axis]! || aabb.min[axis]! > this.max[axis]!) {
                 return false;
             }
         }
         return true;
     }
 
-    intersectsAabbXY(aabb: Aabb): boolean {
-        if (this.min[0] > aabb.max[0] || aabb.min[0] > this.max[0]) {
-            return false;
-        }
-        if (this.min[1] > aabb.max[1] || aabb.min[1] > this.max[1]) {
-            return false;
-        }
-        return true;
-    }
-
     encapsulate(aabb: Aabb) {
         for (let i = 0; i < 3; i++) {
-            this.min[i] = Math.min(this.min[i], aabb.min[i]);
-            this.max[i] = Math.max(this.max[i], aabb.max[i]);
-        }
-    }
-
-    encapsulatePoint(point: vec3) {
-        for (let i = 0; i < 3; i++) {
-            this.min[i] = Math.min(this.min[i], point[i]);
-            this.max[i] = Math.max(this.max[i], point[i]);
+            this.min[i] = Math.min(this.min[i]!, aabb.min[i]!);
+            this.max[i] = Math.max(this.max[i]!, aabb.max[i]!);
         }
     }
 

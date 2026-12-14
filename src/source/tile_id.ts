@@ -1,5 +1,4 @@
-import {getTileBBox} from '@mapbox/whoots-js';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import {register} from '../util/web_worker_transfer';
 
 import type {mat4} from 'gl-matrix';
@@ -26,26 +25,23 @@ export class CanonicalTileID {
 
     isChildOf(parent: CanonicalTileID): boolean {
         const zDifference = this.z - parent.z;
-        // We're first testing for z == 0, to avoid a 32 bit shift, which is undefined.
-        return parent.z === 0 || (
-            parent.z < this.z &&
+        return parent.z < this.z && (
+            parent.z === 0 || (
                 parent.x === (this.x >> zDifference) &&
-                parent.y === (this.y >> zDifference));
+                parent.y === (this.y >> zDifference)));
     }
 
     // given a list of urls, choose a url template and return a tile URL
     url(urls: Array<string>, scheme?: string | null): string {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
         const bbox = getTileBBox(this.x, this.y, this.z);
         const quadkey = getQuadkey(this.z, this.x, this.y);
 
-        return urls[(this.x + this.y) % urls.length]
+        return urls[(this.x + this.y) % urls.length]!
             .replace('{prefix}', (this.x % 16).toString(16) + (this.y % 16).toString(16))
             .replace(/{z}/g, String(this.z))
             .replace(/{x}/g, String(this.x))
             .replace(/{y}/g, String(scheme === 'tms' ? (Math.pow(2, this.z) - this.y - 1) : this.y))
             .replace('{quadkey}', quadkey)
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             .replace('{bbox-epsg-3857}', bbox);
     }
 
@@ -71,8 +67,8 @@ export class OverscaledTileID {
     wrap: number;
     canonical: CanonicalTileID;
     key: number;
-    projMatrix: mat4;
-    expandedProjMatrix: mat4;
+    projMatrix!: mat4;
+    expandedProjMatrix!: mat4;
     visibleQuadrants?: number;
 
     constructor(overscaledZ: number, wrap: number, z: number, x: number, y: number) {
@@ -117,13 +113,7 @@ export class OverscaledTileID {
             // We can't be a child if we're in a different world copy
             return false;
         }
-        const zDifference = this.canonical.z - parent.canonical.z;
-        // We're first testing for z == 0, to avoid a 32 bit shift, which is undefined.
-        return parent.overscaledZ === 0 || (
-            parent.overscaledZ < this.overscaledZ &&
-                parent.canonical.z < this.canonical.z &&
-                parent.canonical.x === (this.canonical.x >> zDifference) &&
-                parent.canonical.y === (this.canonical.y >> zDifference));
+        return parent.overscaledZ < this.overscaledZ && this.canonical.isChildOf(parent.canonical);
     }
 
     children(sourceMaxZoom: number): Array<OverscaledTileID> {
@@ -206,6 +196,16 @@ function getQuadkey(z: number, x: number, y: number) {
         quadkey += ((x & mask ? 1 : 0) + (y & mask ? 2 : 0));
     }
     return quadkey;
+}
+
+function getTileBBox(x: number, y: number, z: number) {
+    const z2 = 2 ** z;
+    const worldSize = 2 * Math.PI * 6378137;
+    const minX = worldSize * (x / z2 - 0.5);
+    const minY = worldSize * (0.5 - (y + 1) / z2);
+    const maxX = minX + worldSize / z2;
+    const maxY = minY + worldSize / z2;
+    return `${minX},${minY},${maxX},${maxY}`;
 }
 
 // For all four borders: 0 - left, 1, right, 2 - top, 3 - bottom

@@ -1,14 +1,18 @@
 {
+  "description": "The `pauseSource` prevents new tiles from loading and forces the map to use tiles outside of their ideal zoom range.",
   "version": 8,
   "metadata": {
     "test": {
       "width": 64,
       "height": 64,
-      "comment": "The `pauseSource` prevents new tiles from loading and forces the map to use tiles outside of their ideal zoom range.",
       "operations": [
           ["pauseSource", "geojson"],
           ["setZoom", 2],
           ["wait"]
+      ],
+      "tickets": ["https://github.com/mapbox/mapbox-gl-native/issues/15737"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "runner-limitation: the native runner cannot pause sources - mapbox/mapbox-gl-native#15737 (closed-stale)"}
       ]
     }
   },

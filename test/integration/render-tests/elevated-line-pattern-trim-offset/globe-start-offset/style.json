@@ -4,7 +4,6 @@
     "test": {
       "width": 200,
       "height": 200,
-      "allowed": 0.002,
       "operations": [
         ["setProjection", "globe"],
         ["wait"]

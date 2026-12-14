@@ -1,5 +1,4 @@
 import {describe, test, expect, vi} from '../../util/vitest';
-import {createSymbolBucket} from '../../util/create_symbol_layer';
 import Tile from '../../../src/source/tile';
 import {OverscaledTileID} from '../../../src/source/tile_id';
 import writePbf from '../../../src/source/vector_tile_to_pbf';
@@ -13,15 +12,16 @@ import type GeoJSON from 'geojson';
 import type Painter from '../../../src/render/painter';
 import type {Bucket} from '../../../src/data/bucket';
 import type {Feature} from '../../../src/source/geojson_wrapper';
-import type {ExpiryData} from '../../../src/source/tile';
+import type {ExpiryData} from '../../../src/util/util';
 import type {default as GeoJSONFeature} from '../../../src/util/vectortile_to_geojson';
 import type {WorkerSourceVectorTileResult} from '../../../src/source/worker_source';
 
 describe('querySourceFeatures', () => {
     const features: Feature[] = [{
         id: '1',
-        type: 1,
-        geometry: [[0, 0]],
+        type: 4,
+        x: 0,
+        y: 0,
         tags: {oneway: true}
     }];
 
@@ -62,6 +62,22 @@ describe('querySourceFeatures', () => {
         expect(result.length).toEqual(1);
     });
 
+    test('geojson tile with array and object properties', () => {
+        const tile = new Tile(new OverscaledTileID(3, 0, 2, 1, 2), 512, 22);
+        const tags = {list: [1, 'a'], object: {a: 1}, json: '[1,"a"]'};
+        tile.loadVectorData(
+            createVectorData({rawTileData: writePbf({_geojsonTileLayer: [{id: 1, type: 4, x: 0, y: 0, tags}]}) as unknown as ArrayBuffer}),
+            createPainter()
+        );
+
+        const all: GeoJSONFeature[] = [];
+        tile.querySourceFeatures(all, {});
+        const filtered: GeoJSONFeature[] = [];
+        tile.querySourceFeatures(filtered, {filter: ['==', ['at', 1, ['get', 'list']], 'a']});
+
+        expect({properties: all.map(f => f.properties), filtered: filtered.length}).toEqual({properties: [tags], filtered: 1});
+    });
+
     test('empty geojson tile', () => {
         const tile = new Tile(new OverscaledTileID(1, 0, 1, 1, 1), 512, 22);
         let result: GeoJSONFeature[] = [];
@@ -69,7 +85,7 @@ describe('querySourceFeatures', () => {
         tile.querySourceFeatures(result, {});
         expect(result.length).toEqual(0);
 
-        const layers = {_geojsonTileLayer: []};
+        const layers: Record<string, Feature[]> = {_geojsonTileLayer: []};
         tile.latestRawTileData = writePbf(layers) as unknown as ArrayBuffer;
 
         result = [];
@@ -256,41 +272,39 @@ describe('expiring tiles', () => {
         });
         expect(tile.getExpiryTimeout()).toEqual(8000);
     });
-});
 
-describe('rtl text detection', () => {
-    test(
-        'Tile#hasRTLText is true when a tile loads a symbol bucket with rtl text',
-        () => {
-            const tile = new Tile(new OverscaledTileID(1, 0, 1, 1, 1), 512, 22);
-            // Create a stub symbol bucket
-            const symbolBucket = createSymbolBucket('test', 'Test', 'test', new CollisionBoxArray());
-            // symbolBucket has not been populated yet so we force override the value in the stub
-            symbolBucket.hasRTLText = true;
-            tile.loadVectorData(
-                createVectorData({rawTileData: rawTileData as ArrayBuffer, buckets: [symbolBucket]}),
-                createPainter({
-                    getLayer() {
-                        return symbolBucket.layers[0];
-                    },
-                    getOwnLayer() {
-                        return symbolBucket.layers[0];
-                    }
-                })
-            );
+    test('sets lastModifiedTime from the Last-Modified value', () => {
+        const tile = new Tile(new OverscaledTileID(1, 0, 1, 1, 1), 512, 22);
+        tile.setExpiryData({lastModified: 'Wed, 21 Oct 2015 07:28:00 GMT'});
+        expect(tile.lastModifiedTime).toEqual(Date.UTC(2015, 9, 21, 7, 28));
+    });
 
-            expect(tile.hasRTLText).toBeTruthy();
-        }
-    );
+    test('clears lastModifiedTime when a response has no Last-Modified value', () => {
+        const tile = new Tile(new OverscaledTileID(1, 0, 1, 1, 1), 512, 22);
+        tile.setExpiryData({lastModified: 'Wed, 21 Oct 2015 07:28:00 GMT'});
+        tile.setExpiryData({lastModified: null});
+        expect(tile.lastModifiedTime).toBeNull();
+    });
+
+    test('keeps lastModifiedTime when the data has no headers', () => {
+        const tile = new Tile(new OverscaledTileID(1, 0, 1, 1, 1), 512, 22);
+        tile.setExpiryData({lastModified: 'Wed, 21 Oct 2015 07:28:00 GMT'});
+        tile.setExpiryData({});
+        expect(tile.lastModifiedTime).toEqual(Date.UTC(2015, 9, 21, 7, 28));
+    });
+
+    test('ignores an invalid Last-Modified value', () => {
+        const tile = new Tile(new OverscaledTileID(1, 0, 1, 1, 1), 512, 22);
+        tile.setExpiryData({lastModified: 'not a date'});
+        expect(tile.lastModifiedTime).toBeNull();
+    });
 });
 
 function createVectorData(options?: {buckets?: Bucket[]; rawTileData?: ArrayBuffer}): WorkerSourceVectorTileResult {
     const collisionBoxArray = new CollisionBoxArray();
-    return Object.assign({
-        collisionBoxArray: deserialize(serialize(collisionBoxArray)),
+    return ({collisionBoxArray: deserialize(serialize(collisionBoxArray)),
         featureIndex: deserialize(serialize(new FeatureIndex(new OverscaledTileID(1, 0, 1, 1, 1)))),
-        buckets: []
-    }, options) as WorkerSourceVectorTileResult;
+        buckets: [], ...options}) as WorkerSourceVectorTileResult;
 }
 
 function createPainter(styleStub = {}): Painter {

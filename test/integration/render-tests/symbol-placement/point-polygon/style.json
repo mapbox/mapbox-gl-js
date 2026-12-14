@@ -2,7 +2,11 @@
   "version": 8,
   "metadata": {
     "test": {
-      "height": 256
+      "height": 256,
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00023},
+        {"platform-tag-contains": "native", "threshold": 0.0006}
+      ]
     }
   },
   "center": [

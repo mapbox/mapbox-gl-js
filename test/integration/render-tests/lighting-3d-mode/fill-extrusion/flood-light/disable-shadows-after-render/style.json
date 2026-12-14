@@ -4,7 +4,6 @@
       "test": {
         "width": 512,
         "height": 512,
-        "allowed": 0.0006,
         "operations": [
           ["wait"],
           [
@@ -13,6 +12,9 @@
             "fill-extrusion-cast-shadows",
             false
           ]
+        ],
+        "image-threshold": [
+          {"platform-tag-contains": "", "threshold": 0.0006}
         ]
       }
     },

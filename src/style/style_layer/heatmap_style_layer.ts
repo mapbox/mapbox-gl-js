@@ -8,7 +8,7 @@ import Point from '@mapbox/point-geometry';
 import ProgramConfiguration from '../../data/program_configuration';
 
 import type {RGBAImage} from '../../util/image';
-import type {Transitionable, Transitioning, PossiblyEvaluated, ConfigOptions} from '../properties';
+import type {PossiblyEvaluated, ConfigOptions} from '../properties';
 import type {Bucket, BucketParameters} from '../../data/bucket';
 import type Texture from '../../render/texture';
 import type Framebuffer from '../../gl/framebuffer';
@@ -25,17 +25,15 @@ import type {LUT} from "../../util/lut";
 import type {ProgramName} from '../../render/program';
 
 class HeatmapStyleLayer extends StyleLayer {
-    override type: 'heatmap';
+    override type!: 'heatmap';
 
     heatmapFbo: Framebuffer | null | undefined;
-    colorRamp: RGBAImage;
+    colorRamp!: RGBAImage;
     colorRampTexture: Texture | null | undefined;
 
-    override _transitionablePaint: Transitionable<PaintProps>;
-    override _transitioningPaint: Transitioning<PaintProps>;
-    override paint: PossiblyEvaluated<PaintProps>;
+    override paint!: PossiblyEvaluated<PaintProps>;
 
-    createBucket(parameters: BucketParameters<HeatmapStyleLayer>): HeatmapBucket {
+    override createBucket(parameters: BucketParameters<this>): HeatmapBucket {
         return new HeatmapBucket(parameters);
     }
 
@@ -57,7 +55,7 @@ class HeatmapStyleLayer extends StyleLayer {
     }
 
     _updateColorRamp() {
-        const expression = this._transitionablePaint._values['heatmap-color'].value.expression;
+        const expression = this.getPaintPropertyValue('heatmap-color')!.expression;
         this.colorRamp = renderColorRamp({
             expression,
             evaluationKey: 'heatmapDensity',
@@ -85,7 +83,7 @@ class HeatmapStyleLayer extends StyleLayer {
     }
 
     override queryRadius(bucket: Bucket): number {
-        return getMaximumPaintValue('heatmap-radius', this, (bucket as CircleBucket<HeatmapStyleLayer>));
+        return getMaximumPaintValue('heatmap-radius', this, (bucket as CircleBucket<HeatmapStyleLayer>).programConfigurations.get(this.id));
     }
 
     override queryIntersectsFeature(

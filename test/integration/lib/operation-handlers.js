@@ -18,14 +18,22 @@ function handleOperation(map, operations, opIndex, doneCb) {
 
 const MIN_FRAMES = 1;
 
+function setTimer(ms) {
+    renderTestNow.current = ms;
+    mapboxgl.setNow(renderTestNow.current);
+}
+
 export const operationHandlers = {
     wait(map, params, doneCb) {
         if (params.length) {
-            renderTestNow.current += params[0];
-            mapboxgl.setNow(renderTestNow.current);
+            setTimer(renderTestNow.current + params[0]);
         }
 
         waitForRender(map, () => map.loaded(), doneCb);
+    },
+    setTimer(map, params, doneCb) {
+        setTimer(params[0]);
+        doneCb();
     },
     forceContextRestart(map, params, doneCb) {
         const canvas = map.getCanvas();
@@ -187,6 +195,17 @@ export const operationHandlers = {
         map.setFreeCameraOptions(options);
         doneCb();
     },
+    setSize(map, params, doneCb) {
+        const container = map.getContainer();
+        container.style.width = `${params[0]}px`;
+        container.style.height = `${params[1]}px`;
+        map.resize();
+        waitForRender(map, () => map.loaded(), doneCb);
+    },
+    setFov(map, params, doneCb) {
+        map.setVerticalFieldOfView(params[0]);
+        waitForRender(map, () => true, doneCb);
+    },
     updateImage(map, params, doneCb) {
         params[1] = params[1].replace('./', '/test/integration/');
         map.loadImage(params[1], (error, image) => {
@@ -201,6 +220,10 @@ export const operationHandlers = {
         doneCb();
     },
     setRuntimeSettingBool(map, params, doneCb) {
+        // No-op in gl-js
+        doneCb();
+    },
+    setSourceProperty(map, params, doneCb) {
         // No-op in gl-js
         doneCb();
     },
@@ -253,6 +276,21 @@ export const operationHandlers = {
     showCollisionBoxes(map, params, doneCb) {
         map.showCollisionBoxes = true;
         doneCb();
+    },
+    setLayerProperty(map, params, doneCb) {
+        map.setLayerProperty(...params);
+        waitForRender(map, () => map.loaded(), doneCb);
+    },
+    setStyleImportConfigProperty(map, params, doneCb) {
+        map.setConfigProperty(params[0], params[1], params[2]);
+        waitForRender(map, () => map.loaded(), doneCb);
+    },
+    removeImport(map, params, doneCb) {
+        map.removeImport(params[0]);
+        waitForRender(map, () => true, doneCb);
+    },
+    pinBooleanTransitionProgress(map, params, doneCb) {
+        throw new Error('pinBooleanTransitionProgress is driven natively in the SDK and is not supported in gl-js render tests. Add a skip-test rule to style.json.');
     }
 };
 

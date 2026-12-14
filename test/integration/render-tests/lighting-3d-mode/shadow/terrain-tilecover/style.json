@@ -4,7 +4,12 @@
     "test": {
       "width": 512,
       "height": 512,
-      "allowed": 0.0021
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: in gl-native"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0021}
+      ]
     }
   },
   "terrain": {

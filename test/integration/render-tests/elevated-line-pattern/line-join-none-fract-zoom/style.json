@@ -2,8 +2,11 @@
   "version": 8,
   "metadata": {
     "test": {
+      "image-threshold": [
+        {"platform-tag-contains": "native-android", "threshold": 0.0026}
+      ],
       "height": 256,
-      "allowed": 0.0003
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1544"]
     }
   },
   "center": [

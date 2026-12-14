@@ -9,7 +9,7 @@ import browser from '../../../../src/util/browser';
 function createMap(options) {
     vi.spyOn(Map.prototype, '_detectMissingCSS').mockImplementation(() => {});
     // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-    return new Map(Object.assign({container: DOM.create('div', '', window.document.body), testMode: true}, options));
+    return new Map({container: DOM.create('div', '', window.document.body), testMode: true, ...options});
 }
 
 test('DragRotateHandler#isActive', () => {
@@ -259,6 +259,113 @@ test('DragRotateHandler does not pitch if given pitchWithRotate: false', () => {
     simulate.mouseup(window.document,   {buttons: 0, button: 0, ctrlKey: true});
 
     expect(spy).not.toHaveBeenCalled();
+
+    map.remove();
+});
+
+test('DragRotateHandler does not pitch after disablePitch() but still rotates', () => {
+    const map = createMap();
+
+    // Prevent inertial rotation.
+    vi.spyOn(browser, 'now').mockImplementation(() => 0);
+
+    map.dragRotate.disablePitch();
+
+    const pitchstart = vi.fn();
+    const pitch      = vi.fn();
+    const pitchend   = vi.fn();
+    const rotatestart = vi.fn();
+    const rotate      = vi.fn();
+    const rotateend   = vi.fn();
+
+    map.on('pitchstart',  pitchstart);
+    map.on('pitch',       pitch);
+    map.on('pitchend',    pitchend);
+    map.on('rotatestart', rotatestart);
+    map.on('rotate',      rotate);
+    map.on('rotateend',   rotateend);
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousedown(map.getCanvas(), {buttons: 1, button: 0, ctrlKey: true});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousemove(window.document, {buttons: 1, ctrlKey: true, clientX: 10, clientY: 10});
+    map._renderTaskQueue.run();
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mouseup(window.document,   {buttons: 0, button: 0, ctrlKey: true});
+    map._renderTaskQueue.run();
+
+    expect(pitchstart).not.toHaveBeenCalled();
+    expect(pitch).not.toHaveBeenCalled();
+    expect(pitchend).not.toHaveBeenCalled();
+    expect(rotatestart).toHaveBeenCalledTimes(1);
+    expect(rotate).toHaveBeenCalledTimes(1);
+    expect(rotateend).toHaveBeenCalledTimes(1);
+
+    // dragRotate is still considered enabled because rotation works.
+    expect(map.dragRotate.isEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('DragRotateHandler enablePitch() restores pitch after disablePitch()', () => {
+    const map = createMap();
+
+    // Prevent inertial rotation.
+    vi.spyOn(browser, 'now').mockImplementation(() => 0);
+
+    map.dragRotate.disablePitch();
+    map.dragRotate.enablePitch();
+
+    const pitchstart = vi.fn();
+    const pitch      = vi.fn();
+    const pitchend   = vi.fn();
+
+    map.on('pitchstart', pitchstart);
+    map.on('pitch',      pitch);
+    map.on('pitchend',   pitchend);
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousedown(map.getCanvas(), {buttons: 1, button: 0, ctrlKey: true});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousemove(map.getCanvas(), {buttons: 1, ctrlKey: true, clientX: 10, clientY: -10});
+    map._renderTaskQueue.run();
+    expect(pitchstart).toHaveBeenCalledTimes(1);
+    expect(pitch).toHaveBeenCalledTimes(1);
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mouseup(map.getCanvas(),   {buttons: 0, button: 0, ctrlKey: true});
+    map._renderTaskQueue.run();
+    expect(pitchend).toHaveBeenCalledTimes(1);
+
+    map.remove();
+});
+
+test('DragRotateHandler disablePitch() persists across enable()/disable() cycles', () => {
+    const map = createMap();
+
+    map.dragRotate.disablePitch();
+    map.dragRotate.disable();
+    map.dragRotate.enable();
+
+    const pitchstart = vi.fn();
+    const pitch      = vi.fn();
+    const pitchend   = vi.fn();
+
+    map.on('pitchstart', pitchstart);
+    map.on('pitch',      pitch);
+    map.on('pitchend',   pitchend);
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousedown(map.getCanvas(), {buttons: 1, button: 0, ctrlKey: true});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousemove(map.getCanvas(), {buttons: 1, ctrlKey: true, clientX: 10, clientY: -10});
+    map._renderTaskQueue.run();
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mouseup(map.getCanvas(),   {buttons: 0, button: 0, ctrlKey: true});
+
+    expect(pitchstart).not.toHaveBeenCalled();
+    expect(pitch).not.toHaveBeenCalled();
+    expect(pitchend).not.toHaveBeenCalled();
 
     map.remove();
 });
@@ -888,6 +995,255 @@ test('DragRotateHandler does not begin rotation on spurious mousemove events', (
     expect(rotatestart).not.toHaveBeenCalled();
     expect(rotate).not.toHaveBeenCalled();
     expect(rotateend).not.toHaveBeenCalled();
+
+    map.remove();
+});
+
+test('DragRotateHandler isPitchEnabled reflects disablePitch/enablePitch', () => {
+    const map = createMap();
+    expect(map.dragRotate.isPitchEnabled()).toEqual(true);
+
+    map.dragRotate.disablePitch();
+    expect(map.dragRotate.isPitchEnabled()).toEqual(false);
+
+    map.dragRotate.enablePitch();
+    expect(map.dragRotate.isPitchEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('DragRotateHandler isRotationEnabled reflects disable/enable independent of pitch', () => {
+    const map = createMap();
+    expect(map.dragRotate.isRotationEnabled()).toEqual(true);
+
+    map.dragRotate.disable();
+    expect(map.dragRotate.isRotationEnabled()).toEqual(false);
+
+    map.dragRotate.enable();
+    expect(map.dragRotate.isRotationEnabled()).toEqual(true);
+
+    // disabling pitch alone should not affect rotate
+    map.dragRotate.disablePitch();
+    expect(map.dragRotate.isRotationEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('DragRotateHandler disableRotation() disables rotation but leaves pitch enabled', () => {
+    const map = createMap();
+
+    map.dragRotate.disableRotation();
+    expect(map.dragRotate.isRotationEnabled()).toEqual(false);
+    expect(map.dragRotate.isPitchEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('DragRotateHandler enableRotation() restores rotation after disableRotation()', () => {
+    const map = createMap();
+
+    map.dragRotate.disableRotation();
+    map.dragRotate.enableRotation();
+    expect(map.dragRotate.isRotationEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('DragRotateHandler disableRotation() persists across enable()/disable() cycles', () => {
+    const map = createMap();
+
+    map.dragRotate.disableRotation();
+    map.dragRotate.disable();
+    map.dragRotate.enable();
+    expect(map.dragRotate.isRotationEnabled()).toEqual(false);
+    expect(map.dragRotate.isPitchEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('DragRotateHandler isEnabled reflects rotation and pitch independently when pitchWithRotate is true', () => {
+    const map = createMap();
+
+    expect(map.dragRotate.isEnabled()).toEqual(true);
+
+    // rotation disabled but pitch still enabled -> overall still enabled
+    map.dragRotate.disableRotation();
+    expect(map.dragRotate.isEnabled()).toEqual(true);
+
+    // pitch also disabled -> overall disabled
+    map.dragRotate.disablePitch();
+    expect(map.dragRotate.isEnabled()).toEqual(false);
+
+    // restoring rotation alone re-enables the interaction
+    map.dragRotate.enableRotation();
+    expect(map.dragRotate.isEnabled()).toEqual(true);
+
+    map.remove();
+});
+
+test('DragRotateHandler isEnabled ignores pitch state when pitchWithRotate is false', () => {
+    const map = createMap({pitchWithRotate: false});
+
+    expect(map.dragRotate.isEnabled()).toEqual(true);
+
+    map.dragRotate.disableRotation();
+    expect(map.dragRotate.isEnabled()).toEqual(false);
+
+    map.remove();
+});
+
+test('DragRotateHandler isPitchEnabled reflects pitchWithRotate: false even when not explicitly disabled', () => {
+    const map = createMap({pitchWithRotate: false});
+
+    // _pitchDisabled defaults to false, but the underlying mousePitch handler
+    // is never enabled when pitchWithRotate is false, so isPitchEnabled must
+    // reflect the actual handler state, not just the disabled flag.
+    expect(map.dragRotate.isPitchEnabled()).toBeFalsy();
+
+    map.remove();
+});
+
+test('DragRotateHandler enablePitch() restores pitch while rotation is disabled (GLJS-1934)', () => {
+    const map = createMap();
+
+    // Prevent inertial rotation.
+    vi.spyOn(browser, 'now').mockImplementation(() => 0);
+
+    // Disable pitch first so re-enabling it is meaningful, then disable
+    // rotation on top of that -- this is the exact sequence from GLJS-1934.
+    map.dragRotate.disablePitch();
+    map.dragRotate.disableRotation();
+    map.dragRotate.enablePitch();
+
+    expect(map.dragRotate.isPitchEnabled()).toEqual(true);
+    expect(map.dragRotate.isRotationEnabled()).toEqual(false);
+
+    const pitchstart = vi.fn();
+    const pitch      = vi.fn();
+    const pitchend   = vi.fn();
+    const rotatestart = vi.fn();
+    const rotate      = vi.fn();
+    const rotateend   = vi.fn();
+
+    map.on('pitchstart',  pitchstart);
+    map.on('pitch',       pitch);
+    map.on('pitchend',    pitchend);
+    map.on('rotatestart', rotatestart);
+    map.on('rotate',      rotate);
+    map.on('rotateend',   rotateend);
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousedown(map.getCanvas(), {buttons: 1, button: 0, ctrlKey: true});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousemove(map.getCanvas(), {buttons: 1, ctrlKey: true, clientX: 10, clientY: -10});
+    map._renderTaskQueue.run();
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mouseup(map.getCanvas(),   {buttons: 0, button: 0, ctrlKey: true});
+    map._renderTaskQueue.run();
+
+    expect(pitchstart).toHaveBeenCalledTimes(1);
+    expect(pitch).toHaveBeenCalledTimes(1);
+    expect(pitchend).toHaveBeenCalledTimes(1);
+    expect(rotatestart).not.toHaveBeenCalled();
+    expect(rotate).not.toHaveBeenCalled();
+    expect(rotateend).not.toHaveBeenCalled();
+
+    map.remove();
+});
+
+test('DragRotateHandler enableRotation() restores rotation while pitch is disabled', () => {
+    const map = createMap();
+
+    // Prevent inertial rotation.
+    vi.spyOn(browser, 'now').mockImplementation(() => 0);
+
+    map.dragRotate.disablePitch();
+    map.dragRotate.enableRotation();
+
+    expect(map.dragRotate.isRotationEnabled()).toEqual(true);
+    expect(map.dragRotate.isPitchEnabled()).toEqual(false);
+
+    const pitchstart = vi.fn();
+    const pitch      = vi.fn();
+    const pitchend   = vi.fn();
+    const rotatestart = vi.fn();
+    const rotate      = vi.fn();
+    const rotateend   = vi.fn();
+
+    map.on('pitchstart',  pitchstart);
+    map.on('pitch',       pitch);
+    map.on('pitchend',    pitchend);
+    map.on('rotatestart', rotatestart);
+    map.on('rotate',      rotate);
+    map.on('rotateend',   rotateend);
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousedown(map.getCanvas(), {buttons: 1, button: 0, ctrlKey: true});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousemove(map.getCanvas(), {buttons: 1, ctrlKey: true, clientX: 10, clientY: -10});
+    map._renderTaskQueue.run();
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mouseup(map.getCanvas(),   {buttons: 0, button: 0, ctrlKey: true});
+    map._renderTaskQueue.run();
+
+    expect(rotatestart).toHaveBeenCalledTimes(1);
+    expect(rotate).toHaveBeenCalledTimes(1);
+    expect(rotateend).toHaveBeenCalledTimes(1);
+    expect(pitchstart).not.toHaveBeenCalled();
+    expect(pitch).not.toHaveBeenCalled();
+    expect(pitchend).not.toHaveBeenCalled();
+
+    map.remove();
+});
+
+test('DragRotateHandler enablePitch() does not also re-enable rotation', () => {
+    const map = createMap();
+
+    map.dragRotate.disableRotation();
+    map.dragRotate.enablePitch();
+
+    expect(map.dragRotate.isRotationEnabled()).toEqual(false);
+
+    map.remove();
+});
+
+test('DragRotateHandler enablePitch() is still a no-op with pitchWithRotate: false', () => {
+    const map = createMap({pitchWithRotate: false});
+
+    // Prevent inertial rotation.
+    vi.spyOn(browser, 'now').mockImplementation(() => 0);
+
+    map.dragRotate.disableRotation();
+    map.dragRotate.enablePitch();
+
+    expect(map.dragRotate.isPitchEnabled()).toBeFalsy();
+
+    const spy = vi.fn();
+    map.on('pitchstart', spy);
+    map.on('pitch',      spy);
+    map.on('pitchend',   spy);
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousedown(map.getCanvas(), {buttons: 1, button: 0, ctrlKey: true});
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mousemove(map.getCanvas(), {buttons: 1, ctrlKey: true, clientX: 10, clientY: -10});
+    map._renderTaskQueue.run();
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+    simulate.mouseup(map.getCanvas(),   {buttons: 0, button: 0, ctrlKey: true});
+    map._renderTaskQueue.run();
+
+    expect(spy).not.toHaveBeenCalled();
+
+    map.remove();
+});
+
+test('DragRotateHandler enablePitch() re-enables pitch after a full disable(), matching enableRotation()', () => {
+    const map = createMap();
+
+    map.dragRotate.disable();
+    map.dragRotate.enablePitch();
+
+    expect(map.dragRotate.isPitchEnabled()).toEqual(true);
 
     map.remove();
 });

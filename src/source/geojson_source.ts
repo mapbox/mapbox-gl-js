@@ -3,17 +3,18 @@ import EXTENT from '../style-spec/data/extent';
 import {ResourceType} from '../util/ajax';
 import browser from '../util/browser';
 import {makeFQID} from '../util/fqid';
+import {HD, prepareHD} from '../../modules/hd_main';
 
 import type {ISource, SourceEvents} from './source';
 import type {Map as MapboxMap} from '../ui/map';
 import type Dispatcher from '../util/dispatcher';
 import type Tile from './tile';
 import type Actor from '../util/actor';
+import type {WorkerInbox} from '../util/actor_messages';
 import type {Callback} from '../types/callback';
-import type {Cancelable} from '../types/cancelable';
 import type {RequestParameters} from '../util/ajax';
 import type {MapSourceDataEvent} from '../ui/events';
-import type {GeoJSONWorkerOptions, LoadGeoJSONResult} from './geojson_worker_source';
+import type {GeoJSONWorkerOptions} from './geojson_worker_source';
 import type {GeoJSONSourceSpecification, PromoteIdSpecification} from '../style-spec/types';
 import type {WorkerSourceVectorTileRequest, WorkerSourceVectorTileResult} from './worker_source';
 
@@ -73,7 +74,7 @@ export type LoadGeoJSONRequest = GeoJSONWorkerOptions & {
 class GeoJSONSource extends Evented<SourceEvents> implements ISource {
     type: 'geojson';
     id: string;
-    scope: string;
+    scope!: string;
     minzoom: number;
     maxzoom: number;
     tileSize: number;
@@ -94,14 +95,17 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
     _data: GeoJSON.GeoJSON | string;
     _options: GeoJSONSourceSpecification;
     workerOptions: GeoJSONWorkerOptions;
-    map: MapboxMap;
-    actor: Actor;
+    map!: MapboxMap;
+    actor: Actor<WorkerInbox>;
     _loaded: boolean;
-    _coalesce: boolean | null | undefined;
+    // Updates requested while a worker load is in flight, sent in order once it finishes
+    _queuedUpdates: Array<{data: GeoJSON.GeoJSON | string; append: boolean}> = [];
     _metadataFired: boolean | null | undefined;
     _collectResourceTiming: boolean;
-    _pendingLoad: Cancelable | null | undefined;
-    _partialReload: boolean;
+    _pendingLoad: AbortController | null | undefined;
+    _partialReload!: boolean;
+    _tileRequestSeq: number = 0;
+    _tileAppliedSeq: WeakMap<Tile, number> = new WeakMap();
 
     hasTile: undefined;
     prepare: undefined;
@@ -133,8 +137,8 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
         this.actor = dispatcher.getActor();
         this.setEventedParent(eventedParent);
 
-        this._data = options.data;
-        this._options = Object.assign({}, options);
+        this._data = options.data!;
+        this._options = {...options};
 
         this._collectResourceTiming = options.collectResourceTiming;
 
@@ -150,7 +154,7 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
         // so that it can load/parse/index the geojson data
         // extending with `options.workerOptions` helps to make it easy for
         // third-party sources to hack/reuse GeoJSONSource.
-        this.workerOptions = Object.assign({
+        this.workerOptions = {
             source: this.id,
             scope: this.scope,
             cluster: options.cluster || false,
@@ -172,8 +176,9 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
             },
             clusterProperties: options.clusterProperties,
             filter: options.filter,
-            dynamic: options.dynamic
-        }, options.workerOptions);
+            dynamic: options.dynamic,
+            ...options.workerOptions
+        } as GeoJSONWorkerOptions;
     }
 
     onAdd(map: MapboxMap) {
@@ -210,6 +215,7 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
      */
     setData(data: GeoJSON.GeoJSON | string): this {
         this._data = data;
+        // eslint-disable-next-line @typescript-eslint/no-floating-promises
         this._updateWorkerData();
         return this;
     }
@@ -252,17 +258,8 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
                 return this.fire(new ErrorEvent(new Error("Data to update should be a feature or a feature collection.")));
             }
         }
-        // if there's a pending load, accummulate feature updates
-        if (this._coalesce && typeof data !== 'string' && typeof this._data !== 'string' && this._data.type === 'FeatureCollection') {
-            // merge features by ID to avoid accummulating duplicate features to update
-            const featuresById = new Map();
-            for (const feature of this._data.features) featuresById.set(feature.id, feature);
-            for (const feature of data.features) featuresById.set(feature.id, feature);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            this._data.features = [...featuresById.values()];
-        } else {
-            this._data = data;
-        }
+        this._data = data;
+        // eslint-disable-next-line @typescript-eslint/no-floating-promises
         this._updateWorkerData(true);
         return this;
     }
@@ -299,7 +296,9 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
      * });
      */
     getClusterExpansionZoom(clusterId: number, callback: Callback<number>): this {
-        this.actor.send('geojson.getClusterExpansionZoom', {clusterId, source: this.id, scope: this.scope}, callback);
+        this.actor.send('geojson.getClusterExpansionZoom', {clusterId, source: this.id, scope: this.scope})
+            .then(data => callback(null, data))
+            .catch(err => callback(err as Error));
         return this;
     }
 
@@ -327,7 +326,9 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
      * });
      */
     getClusterChildren(clusterId: number, callback: Callback<Array<GeoJSON.Feature>>): this {
-        this.actor.send('geojson.getClusterChildren', {clusterId, source: this.id, scope: this.scope}, callback);
+        this.actor.send('geojson.getClusterChildren', {clusterId, source: this.id, scope: this.scope})
+            .then(data => callback(null, data))
+            .catch(err => callback(err as Error));
         return this;
     }
 
@@ -369,7 +370,9 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
             clusterId,
             limit,
             offset
-        }, callback);
+        })
+            .then(data => callback(null, data))
+            .catch(err => callback(err as Error));
         return this;
     }
 
@@ -378,55 +381,89 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
      * handles loading the geojson data and preparing to serve it up as tiles,
      * using geojson-vt or supercluster as appropriate.
      */
-    _updateWorkerData(append: boolean = false) {
-        // if there's an earlier loadData to finish, wait until it finishes and then do another update
+    async _updateWorkerData(append: boolean = false, data: GeoJSON.GeoJSON | string = this._data) {
+        // if there's an earlier loadData to finish, queue this update to be sent once it finishes
         if (this._pendingLoad) {
-            this._coalesce = true;
+            const last = this._queuedUpdates.at(-1);
+            if (!append) {
+                // replacing the data makes any update queued before it redundant
+                this._queuedUpdates = [{data, append}];
+            } else if (last && last.append && typeof last.data !== 'string' && typeof data !== 'string' &&
+                last.data.type === 'FeatureCollection' && data.type === 'FeatureCollection') {
+                // merge features by ID to avoid accumulating duplicate features to update
+                const featuresById = new Map<GeoJSON.Feature['id'], GeoJSON.Feature>();
+                for (const feature of last.data.features) featuresById.set(feature.id, feature);
+                for (const feature of data.features) featuresById.set(feature.id, feature);
+                last.data = {type: 'FeatureCollection', features: [...featuresById.values()]};
+            } else {
+                this._queuedUpdates.push({data, append});
+            }
             return;
         }
 
         this.fire(new Event('dataloading', {dataType: 'source'}));
 
         this._loaded = false;
-        const options: LoadGeoJSONRequest = Object.assign({append}, this.workerOptions);
+        const options: LoadGeoJSONRequest = {append, ...this.workerOptions};
 
         options.scope = this.scope;
-        const data = this._data;
-        if (typeof data === 'string') {
-            options.request = this.map._requestManager.transformRequest(browser.resolveURL(data), ResourceType.Source);
-            options.request.collectResourceTiming = this._collectResourceTiming;
-        } else {
-            options.data = JSON.stringify(data);
-        }
 
-        // target {this.type}.loadData rather than literally geojson.loadData,
-        // so that other geojson-like source types can easily reuse this
-        // implementation
-        this._pendingLoad = this.actor.send(`${this.type}.loadData`, options, (err, result: LoadGeoJSONResult) => {
-            this._loaded = true;
-            this._pendingLoad = null;
+        // Register _pendingLoad before any await, so a same-tick _updateWorkerData is queued.
+        const controller = new AbortController();
+        this._pendingLoad = controller;
 
-            if (err) {
-                this.fire(new ErrorEvent(err));
-
-            } else {
-                // although GeoJSON sources contain no metadata, we fire this event at first
-                // to let the SourceCache know its ok to start requesting tiles.
-                const data: MapSourceDataEvent = {dataType: 'source', sourceDataType: this._metadataFired ? 'content' : 'metadata'};
-                if (this._collectResourceTiming && result && result.resourceTiming && result.resourceTiming[this.id]) {
-                    data.resourceTiming = result.resourceTiming[this.id];
+        try {
+            if (typeof data === 'string') {
+                options.request = await this.map._requestManager.transformRequest(browser.resolveURL(data), ResourceType.Source, controller.signal);
+                if (controller.signal.aborted) {
+                    this._pendingLoad = null;
+                    this._queuedUpdates = [];
+                    return;
                 }
-                if (append) this._partialReload = true;
-                this.fire(new Event('data', data));
-                this._partialReload = false;
-                this._metadataFired = true;
+                options.request.collectResourceTiming = this._collectResourceTiming;
+            } else {
+                options.data = JSON.stringify(data);
             }
 
-            if (this._coalesce) {
-                this._updateWorkerData(append);
-                this._coalesce = false;
+            // The runtime type is `${this.type}.loadData` so geojson-like source types can reuse
+            // this path, but every variant returns a LoadGeoJSONResult-shaped reply.
+            const result = await this.actor.send(`${this.type}.loadData`, options, {signal: controller.signal});
+            this._loaded = true;
+            // although GeoJSON sources contain no metadata, we fire this event at first
+            // to let the SourceCache know its ok to start requesting tiles.
+            const dataEvent: MapSourceDataEvent = {dataType: 'source', sourceDataType: this._metadataFired ? 'content' : 'metadata'};
+            const geojsonResult = result;
+            if (this._collectResourceTiming && geojsonResult && geojsonResult.resourceTiming && geojsonResult.resourceTiming[this.id]) {
+                dataEvent.resourceTiming = geojsonResult.resourceTiming[this.id];
             }
-        });
+            if (append) this._partialReload = true;
+            this.fire(new Event('data', dataEvent));
+            this._partialReload = false;
+            this._metadataFired = true;
+        } catch (err) {
+            if (controller.signal.aborted) {
+                this._pendingLoad = null;
+                // the load was cancelled (e.g. source removed); drop any queued updates
+                this._queuedUpdates = [];
+                return;
+            }
+            this._loaded = true;
+            this.fire(new ErrorEvent(err as Error));
+        } finally {
+            // The source stays busy until its events have fired, so a setData/updateData made by a listener
+            // is queued behind the updates already waiting rather than overtaking them.
+            if (this._pendingLoad === controller) {
+                this._pendingLoad = null;
+                const next = this._queuedUpdates.shift();
+                if (controller.signal.aborted) {
+                    // the source was removed by a listener; drop the queued updates
+                    this._queuedUpdates = [];
+                } else if (next) {
+                    // eslint-disable-next-line @typescript-eslint/no-floating-promises
+                    this._updateWorkerData(next.append, next.data);
+                }
+            }
+        }
     }
 
     loaded(): boolean {
@@ -435,7 +472,12 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
 
     reload() {
         const fqid = makeFQID(this.id, this.scope);
-        this.map.style.clearSource(fqid);
+        this.map.style!.clearSource(fqid);
+        // A load in flight already ends with a 'data' event that reloads the tiles. Resending `_data` as
+        // a replacement would also clear any queued updates, and on a dynamic source `_data` may only be
+        // the latest updateData delta.
+        if (this._pendingLoad) return;
+        // eslint-disable-next-line @typescript-eslint/no-floating-promises
         this._updateWorkerData();
     }
 
@@ -459,23 +501,32 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
             scope: this.scope,
             pixelRatio: browser.devicePixelRatio,
             showCollisionBoxes: this.map.showCollisionBoxes,
+            showElevationIdDebug: this.map.painter ? this.map.painter._debugParams.showElevationIdDebug : false,
             promoteId: this.promoteId,
+            globalPlacement: this.map._placementAlgorithm === 'global',
             brightness: this.map.style ? (this.map.style.getBrightness() || 0.0) : 0.0,
-            extraShadowCaster: tile.isExtraShadowCaster,
+            extraShadowCaster: tile.isExtraShadowCaster!,
             scaleFactor: this.map.getScaleFactor(),
             partial,
             worldview: this.map.getWorldview(),
-            indoor: this.map.indoor ? this.map.indoor.getIndoorTileOptions(this.id, this.scope) : null
+            indoor: this.map.getIndoorTileOptions(this.id, this.scope)
         };
 
-        tile.request = this.actor.send(message, params, (err, data: WorkerSourceVectorTileResult) => {
+        // A setData/updateData can reload a tile while an earlier request for it is still in flight,
+        // and the worker may reply out of order. Each request is numbered so a reply older than the
+        // one already applied to the tile is dropped instead of overwriting newer data.
+        const seq = ++this._tileRequestSeq;
+        const superseded = () => (this._tileAppliedSeq.get(tile) || 0) > seq;
+
+        const done = (err: Error | null | undefined, data?: WorkerSourceVectorTileResult) => {
             if (partial && !data) {
                 // if we did a partial reload and the tile didn't change, do nothing and treat the tile as loaded
                 tile.state = 'loaded';
                 return callback(null);
             }
 
-            delete tile.request;
+            if (superseded()) return;
+            if (tile.request === request) delete tile.request;
             tile.destroy(false);
 
             if (tile.aborted) {
@@ -486,36 +537,57 @@ class GeoJSONSource extends Evented<SourceEvents> implements ISource {
                 return callback(err);
             }
 
-            tile.loadVectorData(data, this.map.painter, message === 'reloadTile');
+            this._tileAppliedSeq.set(tile, seq);
 
-            return callback(null);
-        }, undefined, message === 'loadTile');
+            // Same HD gate as vector_tile_source.done(): await the HD module before
+            // deserializing a tile that carries extension classes (elevated roads etc.),
+            // otherwise `loadVectorData` would hit the unregistered-class throw.
+            if (data && data.containsHdExt && !HD.loaded) {
+                const finishLoad = () => {
+                    if (tile.aborted || superseded()) return callback(null);
+                    if (!HD.loaded) return callback(new Error('HD module failed to load'));
+                    tile.loadVectorData(data, this.map.painter, message === 'reloadTile');
+                    callback(null);
+                };
+                prepareHD().then(finishLoad, finishLoad);
+                return;
+            }
+
+            tile.loadVectorData(data, this.map.painter, message === 'reloadTile');
+            callback(null);
+        };
+
+        // An in-flight request isn't cancelled here: when reloads come faster than replies (e.g. setData
+        // every frame), cancelling would drop every reply and the tile would never update.
+        const request = this.actor.sendCancelable(message, params, {}, done as Callback<unknown>);
+        tile.request = request;
     }
 
     abortTile(tile: Tile) {
         if (tile.request) {
-            tile.request.cancel();
+            tile.request.abort();
             delete tile.request;
         }
         tile.aborted = true;
     }
 
     unloadTile(tile: Tile, _?: Callback<undefined> | null) {
-        this.actor.send('removeTile', {uid: tile.uid, type: this.type, source: this.id, scope: this.scope});
+        this.actor.notify('removeTile', {uid: tile.uid, type: this.type, source: this.id, scope: this.scope});
         tile.destroy();
     }
 
     onRemove(_: MapboxMap) {
         if (this._pendingLoad) {
-            this._pendingLoad.cancel();
+            this._pendingLoad.abort();
         }
     }
 
     serialize(): GeoJSONSourceSpecification {
-        return Object.assign({}, this._options, {
+        return {
+            ...this._options,
             type: this.type,
             data: this._data
-        });
+        };
     }
 
     hasTransition(): boolean {

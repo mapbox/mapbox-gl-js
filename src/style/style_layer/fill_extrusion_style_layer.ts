@@ -1,5 +1,5 @@
 import StyleLayer from '../style_layer';
-import FillExtrusionBucket, {ELEVATION_SCALE, ELEVATION_OFFSET, fillExtrusionHeightLift, resampleFillExtrusionPolygonsForGlobe} from '../../data/bucket/fill_extrusion_bucket';
+import FillExtrusionBucket, {ELEVATION_SCALE, ELEVATION_OFFSET, fillExtrusionHeightLift, resampleFillExtrusionPolygonsForGlobe, HIDDEN_BY_CLIP} from '../../data/bucket/fill_extrusion_bucket';
 import {polygonIntersectsPolygon, polygonIntersectsMultiPolygon} from '../../util/intersection_tests';
 import {translateDistance, tilespaceTranslate} from '../query_utils';
 import {getLayoutProperties, getPaintProperties} from './fill_extrusion_style_layer_properties';
@@ -7,8 +7,9 @@ import Point from '@mapbox/point-geometry';
 import {vec3, vec4} from 'gl-matrix';
 import EXTENT from '../../style-spec/data/extent';
 import {Point3D} from '../../util/line_clipping';
+import Color from '../../style-spec/util/color';
 
-import type {Layout, Transitionable, Transitioning, PossiblyEvaluated, ConfigOptions} from '../properties';
+import type {PossiblyEvaluated, ConfigOptions} from '../properties';
 import type {CanonicalTileID} from '../../source/tile_id';
 import type {FeatureState} from '../../style-spec/expression/index';
 import type {BucketParameters} from '../../data/bucket';
@@ -23,14 +24,10 @@ import type {LUT} from "../../../src/util/lut";
 import type {ProgramName} from '../../../src/render/program';
 
 class FillExtrusionStyleLayer extends StyleLayer {
-    override type: 'fill-extrusion';
+    override type!: 'fill-extrusion';
 
-    override _unevaluatedLayout: Layout<LayoutProps>;
-    override layout: PossiblyEvaluated<LayoutProps>;
-
-    override _transitionablePaint: Transitionable<PaintProps>;
-    override _transitioningPaint: Transitioning<PaintProps>;
-    override paint: PossiblyEvaluated<PaintProps>;
+    override layout!: PossiblyEvaluated<LayoutProps>;
+    override paint!: PossiblyEvaluated<PaintProps>;
 
     constructor(layer: LayerSpecification, scope: string, lut: LUT | null, options?: ConfigOptions | null) {
         const properties = {
@@ -41,7 +38,7 @@ class FillExtrusionStyleLayer extends StyleLayer {
         this._stats = {numRenderedVerticesInShadowPass: 0, numRenderedVerticesInTransparentPass: 0};
     }
 
-    createBucket(parameters: BucketParameters<FillExtrusionStyleLayer>): FillExtrusionBucket {
+    override createBucket(parameters: BucketParameters<this>): FillExtrusionBucket {
         return new FillExtrusionBucket(parameters);
     }
 
@@ -51,6 +48,19 @@ class FillExtrusionStyleLayer extends StyleLayer {
 
     override is3D(terrainEnabled?: boolean): boolean {
         return true;
+    }
+
+    override hasBlended3DDepthPrepass(): boolean {
+        const opacity = this.paint.get('fill-extrusion-opacity');
+        if (opacity <= 0 || opacity >= 1) return false;
+        return this.paint.get('fill-extrusion-color').constantOr(Color.white).a !== 0;
+    }
+
+    override isPlacementAffectedByPaintChanges(prev: unknown): boolean {
+        const prevPaint = prev as this['paint'];
+        // Symbols with symbol-z-elevate are raised onto the building height scaled by these properties (see BuildingIndex).
+        return this.paint.get('fill-extrusion-vertical-scale') !== prevPaint.get('fill-extrusion-vertical-scale') ||
+            (this.paint.get('fill-extrusion-opacity') > 0) !== (prevPaint.get('fill-extrusion-opacity') > 0);
     }
 
     override hasShadowPass(): boolean {
@@ -94,14 +104,18 @@ class FillExtrusionStyleLayer extends StyleLayer {
         const terrainVisible = elevationHelper && transform.elevation;
         const exaggeration = transform.elevation ? transform.elevation.exaggeration() : 1;
         const bucket = queryGeometry.tile.getBucket(this);
-        if (terrainVisible && bucket instanceof FillExtrusionBucket) {
-            const centroidVertexArray = bucket.centroidVertexArray;
+        if (bucket instanceof FillExtrusionBucket) {
+            const centroidData = bucket.centroidData.find(d => layoutVertexArrayOffset >= d.vertexArrayOffset && layoutVertexArrayOffset < d.vertexArrayOffset + d.vertexCount);
+            if (centroidData && (centroidData.flags & HIDDEN_BY_CLIP)) return false;
+            if (terrainVisible) {
+                const centroidVertexArray = bucket.centroidVertexArray;
 
-            // See FillExtrusionBucket#encodeCentroid(), centroid is inserted at vertexOffset + 1
-            const centroidOffset = layoutVertexArrayOffset + 1;
-            if (centroidOffset < centroidVertexArray.length) {
-                centroid[0] = centroidVertexArray.geta_centroid_pos0(centroidOffset);
-                centroid[1] = centroidVertexArray.geta_centroid_pos1(centroidOffset);
+                // See FillExtrusionBucket#encodeCentroid(), centroid is inserted at vertexOffset + 1
+                const centroidOffset = layoutVertexArrayOffset + 1;
+                if (centroidOffset < centroidVertexArray.length) {
+                    centroid[0] = centroidVertexArray.geta_centroid_pos0(centroidOffset);
+                    centroid[1] = centroidVertexArray.geta_centroid_pos1(centroidOffset);
+                }
             }
         }
 
@@ -122,8 +136,7 @@ class FillExtrusionStyleLayer extends StyleLayer {
 
         const screenQuery = queryGeometry.queryGeometry;
         const projectedQueryGeometry = screenQuery.isPointQuery() ? screenQuery.screenBounds : screenQuery.screenGeometry;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        return checkIntersection(projectedBase, projectedTop, projectedQueryGeometry);
+        return checkIntersection(projectedBase!, projectedTop!, projectedQueryGeometry);
     }
 }
 
@@ -144,7 +157,7 @@ export function getIntersectionDistance(projectedQueryGeometry: Array<Point>, pr
         //
         // Check whether points are coincident and use other points if they are.
         let i = 0;
-        const a = projectedFace[i++];
+        const a = projectedFace[i++]!;
         let b: Point3D | undefined;
         while (!b || a.equals(b)) {
             b = projectedFace[i++];
@@ -158,8 +171,8 @@ export function getIntersectionDistance(projectedQueryGeometry: Array<Point>, pr
             const p = projectedQueryGeometry[0];
 
             const ab = b.sub(a);
-            const ac = c.sub(a);
-            const ap = p.sub(a);
+            const ac = c!.sub(a);
+            const ap = p!.sub(a);
 
             const dotABAB = dot(ab, ab);
 
@@ -175,7 +188,7 @@ export function getIntersectionDistance(projectedQueryGeometry: Array<Point>, pr
             const u = 1 - v - w;
 
             // Use the barycentric weighting along with the original triangle z coordinates to get the point of intersection.
-            const distance = a.z * u + b.z * v + c.z * w;
+            const distance = a.z * u + b.z * v + c!.z * w;
 
             if (isFinite(distance)) return distance;
         }
@@ -200,17 +213,17 @@ export function checkIntersection(projectedBase: Array<Array<Point3D>>, projecte
     let closestDistance = Infinity;
 
     if (polygonIntersectsMultiPolygon(projectedQueryGeometry, projectedTop)) {
-        closestDistance = getIntersectionDistance(projectedQueryGeometry, projectedTop[0]);
+        closestDistance = getIntersectionDistance(projectedQueryGeometry, projectedTop[0]!);
     }
 
     for (let r = 0; r < projectedTop.length; r++) {
-        const ringTop = projectedTop[r];
+        const ringTop = projectedTop[r]!;
         const ringBase = projectedBase[r];
         for (let p = 0; p < ringTop.length - 1; p++) {
-            const topA = ringTop[p];
-            const topB = ringTop[p + 1];
-            const baseA = ringBase[p];
-            const baseB = ringBase[p + 1];
+            const topA = ringTop[p]!;
+            const topB = ringTop[p + 1]!;
+            const baseA = ringBase![p]!;
+            const baseB = ringBase![p + 1]!;
             const face = [topA, topB, baseB, baseA, topA];
             if (polygonIntersectsPolygon(projectedQueryGeometry, face)) {
                 closestDistance = Math.min(closestDistance, getIntersectionDistance(projectedQueryGeometry, face));
@@ -316,14 +329,14 @@ function projectExtrusion2D(geometry: Array<Array<Point>>, zBase: number, zTop: 
     const projectedBase = [];
     const projectedTop = [];
 
-    const baseXZ = m[8] * zBase;
-    const baseYZ = m[9] * zBase;
-    const baseZZ = m[10] * zBase;
-    const baseWZ = m[11] * zBase;
-    const topXZ = m[8] * zTop;
-    const topYZ = m[9] * zTop;
-    const topZZ = m[10] * zTop;
-    const topWZ = m[11] * zTop;
+    const baseXZ = m[8]! * zBase;
+    const baseYZ = m[9]! * zBase;
+    const baseZZ = m[10]! * zBase;
+    const baseWZ = m[11]! * zBase;
+    const topXZ = m[8]! * zTop;
+    const topYZ = m[9]! * zTop;
+    const topZZ = m[10]! * zTop;
+    const topWZ = m[11]! * zTop;
 
     for (const r of geometry) {
         const ringBase = [];
@@ -332,10 +345,10 @@ function projectExtrusion2D(geometry: Array<Array<Point>>, zBase: number, zTop: 
             const x = p.x + translation.x;
             const y = p.y + translation.y;
 
-            const sX = m[0] * x + m[4] * y + m[12];
-            const sY = m[1] * x + m[5] * y + m[13];
-            const sZ = m[2] * x + m[6] * y + m[14];
-            const sW = m[3] * x + m[7] * y + m[15];
+            const sX = m[0]! * x + m[4]! * y + m[12]!;
+            const sY = m[1]! * x + m[5]! * y + m[13]!;
+            const sZ = m[2]! * x + m[6]! * y + m[14]!;
+            const sW = m[3]! * x + m[7]! * y + m[15]!;
 
             const baseX = sX + baseXZ;
             const baseY = sY + baseYZ;
@@ -382,7 +395,7 @@ function projectExtrusion3D(geometry: Array<Array<Point>>, zBase: number, zTop: 
             v[1] = y;
             v[2] = heightOffset.base;
             v[3] = 1;
-            vec4.transformMat4(v as [number, number, number, number], v as [number, number, number, number], m);
+            vec4.transformMat4(v, v, m);
             v[3] = Math.max(v[3], 0.00001);
             const base = new Point3D(v[0] / v[3], v[1] / v[3], v[2] / v[3]);
 
@@ -390,7 +403,7 @@ function projectExtrusion3D(geometry: Array<Array<Point>>, zBase: number, zTop: 
             v[1] = y;
             v[2] = heightOffset.top;
             v[3] = 1;
-            vec4.transformMat4(v as [number, number, number, number], v as [number, number, number, number], m);
+            vec4.transformMat4(v, v, m);
             v[3] = Math.max(v[3], 0.00001);
             const top = new Point3D(v[0] / v[3], v[1] / v[3], v[2] / v[3]);
 

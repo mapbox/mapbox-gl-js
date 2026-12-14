@@ -3,12 +3,15 @@
   "metadata": {
     "test": {
       "height": 512,
-      "allowed": 0.008,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4283"],
       "operations": [
         ["wait"],
         ["setPaintProperty", "extrusion", "fill-extrusion-ambient-occlusion-intensity", 0.001],
         ["setPaintProperty", "extrusion-pattern", "fill-extrusion-ambient-occlusion-intensity", 0.001],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.008}
       ]
     }
   },

@@ -1,0 +1,37 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "strictFunctionTypes": false,
+    "strictNullChecks": false,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "types": ["node", "geojson"]
+  },
+  "references": [
+    { "path": "./tsconfig.browser.json" }
+  ],
+  "include": [
+    "./build/**/*",
+    "./test/**/*",
+    "./src/types/globals.d.ts",
+    "./*.config.*",
+    "./src/style-spec/test.js",
+    "./src/style-spec/rollup.config.js",
+    "./internal/scripts/**/*",
+    "./plugins/**/rollup.config.ts",
+    "./plugins/*/vitest.config.ts"
+  ],
+  "exclude": [
+    "./test/release/**/*",
+    "./test/integration/render-tests/**/*",
+    "./test/integration/query-tests/**/*",
+    "./test/integration/csp-tests/**/*",
+    "./test/integration/image/**/*",
+    "./test/integration/tiles/**/*",
+    "./test/integration/lib/operation-handlers.js",
+    "./test/bundlers/*/**/*",
+    "./test/build/typings/**/*",
+    "./test/build/style-spec.test.js"
+  ]
+}

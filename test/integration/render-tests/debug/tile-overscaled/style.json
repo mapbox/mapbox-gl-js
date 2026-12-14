@@ -3,8 +3,7 @@
   "metadata": {
     "test": {
       "debug": true,
-      "height": 256,
-      "allowed": 0.0039
+      "height": 256
     }
   },
   "center": [

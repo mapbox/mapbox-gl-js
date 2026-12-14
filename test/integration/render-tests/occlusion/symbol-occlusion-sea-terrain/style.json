@@ -1,0 +1,56 @@
+{
+  "description": "An icon with symbol-elevation-reference sea over terrain, with nothing in front of it, should be drawn at full opacity.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 64,
+      "width": 64,
+      "operations": [
+        ["waitFrameReady", 30]
+      ],
+      "ignore-metrics": [
+        {"platform-tag-contains": "", "reason": "flaky: occlusion query draw calls in the last frame depend on the frame count"}
+      ]
+    }
+  },
+  "center": [-113.2697514325975, 35.962383122262054],
+  "zoom": 12,
+  "pitch": 60,
+  "terrain": {
+    "source": "rgbterrain"
+  },
+  "sources": {
+    "rgbterrain": {
+      "type": "raster-dem",
+      "tiles": ["local://tiles/{z}-{x}-{y}.terrain.png"],
+      "maxzoom": 12,
+      "tileSize": 256
+    },
+    "point": {
+      "type": "geojson",
+      "data": {"type": "Point", "coordinates": [-113.2697514325975, 35.962383122262054]}
+    }
+  },
+  "sprite": "local://sprites/sprite",
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {"background-color": "lightgray"}
+    },
+    {
+      "id": "symbols",
+      "type": "symbol",
+      "source": "point",
+      "layout": {
+        "icon-image": "rocket-12",
+        "symbol-placement": "point",
+        "symbol-elevation-reference": "sea"
+      },
+      "paint": {
+        "icon-occlusion-opacity": 0.15,
+        "symbol-z-offset": 1500
+      }
+    }
+  ]
+}

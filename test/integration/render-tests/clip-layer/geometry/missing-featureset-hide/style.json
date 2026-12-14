@@ -1,0 +1,136 @@
+{
+  "description": "A clip layer whose clip-layer-geometry references a featureset its import doesn't publish has no polygons, so clip-layer-fallback applies: with hide, both extrusions are hidden.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4548"],
+      "skip-test": [
+        {
+          "platform-tag-contains": "native",
+          "reason": "not implemented in gl-native yet - MAPSNAT-4548"
+        }
+      ],
+      "width": 64,
+      "height": 64
+    }
+  },
+  "zoom": 2,
+  "center": [
+    0,
+    0
+  ],
+  "sources": {
+    "zones": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.5,
+                    -1
+                  ],
+                  [
+                    -1.5,
+                    -1
+                  ],
+                  [
+                    -1.5,
+                    1
+                  ],
+                  [
+                    -3.5,
+                    1
+                  ],
+                  [
+                    -3.5,
+                    -1
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    1.5,
+                    -1
+                  ],
+                  [
+                    3.5,
+                    -1
+                  ],
+                  [
+                    3.5,
+                    1
+                  ],
+                  [
+                    1.5,
+                    1
+                  ],
+                  [
+                    1.5,
+                    -1
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "zones",
+      "type": "fill-extrusion",
+      "source": "zones",
+      "paint": {
+        "fill-extrusion-color": "red",
+        "fill-extrusion-height": 10
+      }
+    },
+    {
+      "id": "eraser",
+      "type": "clip",
+      "layout": {
+        "clip-layer-geometry": {
+          "featuresetId": "water",
+          "importId": "basemap"
+        },
+        "clip-layer-layers": [
+          "zones"
+        ]
+      }
+    }
+  ],
+  "imports": [
+    {
+      "id": "basemap",
+      "url": "",
+      "data": {
+        "version": 8,
+        "sources": {},
+        "layers": []
+      }
+    }
+  ]
+}

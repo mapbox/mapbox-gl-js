@@ -1,4 +1,4 @@
-import assert from 'assert';
+import assert from '../../util/assert';
 import {isValue, typeOf, Color} from '../values';
 import Formatted from '../types/formatted';
 
@@ -67,7 +67,7 @@ class Literal implements Expression {
                 typeof this.value === 'string' ||
                 typeof this.value === 'number' ||
                 typeof this.value === 'boolean');
-            return this.value as SerializedExpression;
+            return this.value;
         }
     }
 }

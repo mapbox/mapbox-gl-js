@@ -19,6 +19,15 @@ const map = new mapboxgl.Map({
 
 const transformRequest: mapboxgl.RequestTransformFunction = (url: string, resourceType?: mapboxgl.ResourceType): mapboxgl.RequestParameters => {return {url}};
 
+// An async transform observing the abort signal is assignable.
+const asyncTransformRequest: mapboxgl.RequestTransformFunction = async (url: string, resourceType?: mapboxgl.ResourceType, options?: {signal?: AbortSignal}): Promise<mapboxgl.RequestParameters> => {
+    options && options.signal;
+    return {url};
+};
+
+// @ts-expect-error — a transform returning a non-RequestParameters value does not compile.
+const badTransformRequest: mapboxgl.RequestTransformFunction = (url: string): string => url;
+
 //
 // Events
 //
@@ -59,6 +68,27 @@ map.on('touchstart', 'layerId', (event) => {
     event.originalEvent satisfies TouchEvent;
 
     event.preventDefault();
+});
+
+map.on('zoom', (event) => {
+    event.originalEvent satisfies WheelEvent | TouchEvent | MouseEvent | KeyboardEvent | undefined;
+});
+
+map.on('pitch', (event) => {
+    event.originalEvent satisfies MouseEvent | TouchEvent | KeyboardEvent | FocusEvent | undefined;
+    new FocusEvent('blur') satisfies typeof event.originalEvent;
+});
+
+map.on('zoomend', (event) => {
+    new FocusEvent('blur') satisfies typeof event.originalEvent;
+});
+
+map.on('pitchend', (event) => {
+    new FocusEvent('blur') satisfies typeof event.originalEvent;
+});
+
+map.on('pitchstart', (event) => {
+    new FocusEvent('blur') satisfies typeof event.originalEvent;
 });
 
 // Custom events
@@ -189,6 +219,18 @@ if (image) {
 map.addSource('urban-areas', {
     'type': 'geojson',
     'data': 'https://docs.mapbox.com/mapbox-gl-js/assets/ne_50m_urban_areas.geojson'
+});
+
+map.addSource('canvas-source', {
+    type: 'canvas',
+    canvas: 'myCanvas',
+    animate: true,
+    coordinates: [
+        [-76.54, 39.18],
+        [-76.52, 39.18],
+        [-76.52, 39.17],
+        [-76.54, 39.17]
+    ]
 });
 
 map.addSource('points', {
@@ -416,6 +458,49 @@ map.getPaintProperty('id', 'background-opacity') satisfies NonNullable<mapboxgl.
 map.getPaintProperty('id', 'background-color-transition') satisfies mapboxgl.TransitionSpecification | undefined;
 
 //
+// Layer Properties (unified getter/setter)
+//
+
+// setLayerProperty — paint property
+map.setLayerProperty('id', 'background-color', '#f08');
+// @ts-expect-error
+map.setLayerProperty('id', 'background-kolor', '#f08');
+// @ts-expect-error
+map.setLayerProperty('id', 'background-color', 42);
+
+// setLayerProperty — layout property
+map.setLayerProperty('id', 'visibility', 'visible');
+// @ts-expect-error
+map.setLayerProperty('id', 'visibility', 'viseble');
+
+// setLayerProperty — root-level properties
+map.setLayerProperty('id', 'minzoom', 3);
+map.setLayerProperty('id', 'maxzoom', 12);
+map.setLayerProperty('id', 'slot', 'middle');
+map.setLayerProperty('id', 'filter', ['==', ['get', 'type'], 'road']);
+// @ts-expect-error
+map.setLayerProperty('id', 'minzoom', 'three');
+// @ts-expect-error — source and source-layer are not mutable via setLayerProperty
+map.setLayerProperty('id', 'source', 'new-source');
+// @ts-expect-error
+map.setLayerProperty('id', 'source-layer', 'new-layer');
+
+// getLayerProperty — paint property
+map.getLayerProperty('id', 'background-color') satisfies NonNullable<mapboxgl.BackgroundLayerSpecification['paint']>['background-color'] | null | undefined;
+
+// getLayerProperty — layout property
+map.getLayerProperty('id', 'visibility') satisfies NonNullable<mapboxgl.SymbolLayerSpecification['layout']>['visibility'] | null | undefined;
+
+// getLayerProperty — root-level properties
+map.getLayerProperty('id', 'minzoom') satisfies number | null | undefined;
+map.getLayerProperty('id', 'maxzoom') satisfies number | null | undefined;
+map.getLayerProperty('id', 'slot') satisfies string | null | undefined;
+map.getLayerProperty('id', 'filter') satisfies mapboxgl.FilterSpecification | null | undefined;
+
+// @ts-expect-error — unknown property name
+map.getLayerProperty('id', 'background-kolor');
+
+//
 // Add Custom Layer
 //
 
@@ -532,6 +617,11 @@ if (feature5.id) {
 
 const feature6 = features6[0];
 map.removeFeatureState(feature6);
+
+// resetFeatureStates
+map.resetFeatureStates({featuresetId: 'poi', importId: 'basemap'}) satisfies mapboxgl.Map;
+map.resetFeatureStates({featuresetId: 'poi'}) satisfies mapboxgl.Map;
+map.resetFeatureStates({layerId: 'buildings'}) satisfies mapboxgl.Map;
 
 //
 // EasingOptions, CameraOptions, AnimationOptions

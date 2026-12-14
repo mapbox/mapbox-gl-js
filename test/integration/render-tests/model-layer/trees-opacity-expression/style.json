@@ -4,7 +4,10 @@
     "test": {
       "height": 512,
       "width": 512,
-      "allowed": 0.00025
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00025},
+        {"platform-tag-contains": "swiftshader", "threshold": 0.00028}
+      ]
     }
   },
   "sources": {

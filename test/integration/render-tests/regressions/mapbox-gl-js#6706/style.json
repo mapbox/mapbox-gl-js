@@ -1,10 +1,10 @@
 {
+  "description": "Tests that runtime styling can set -transition properties.",
   "version": 8,
   "metadata": {
     "test": {
       "height": 64,
       "width": 64,
-      "description": "Tests that runtime styling can set -transition properties.",
       "operations": [
         [
           "setPaintProperty",
@@ -28,6 +28,10 @@
           "wait",
           250
         ]
+      ],
+      "tickets": ["https://github.com/mapbox/mapbox-gl-native/issues/10619"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "runner-limitation: the native runner does not support transition tests - mapbox/mapbox-gl-native#10619"}
       ]
     }
   },

@@ -8,6 +8,16 @@ export interface Expression {
     readonly type: Type;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     value?: any;
+    /**
+     * Set by expressions whose feature-dependence can't be derived from their children
+     * (e.g. `within`, `distance`, `config`); `isFeatureConstant` returns it without recursing.
+     */
+    readonly featureConstant?: boolean;
+    /**
+     * Set by expressions whose global dependencies can't be derived from their children (e.g. `config`);
+     * a `GlobalDependency` bitmask that `getGlobalDependencies` uses in place of the expression's own flags.
+     */
+    readonly globalDependencies?: number;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     evaluate: (ctx: EvaluationContext) => any;
     eachChild: (fn: (arg1: Expression) => void) => void;
@@ -19,7 +29,7 @@ export interface Expression {
     serialize: () => SerializedExpression;
 }
 
-export type ExpressionParser = (args: ReadonlyArray<unknown>, context: ParsingContext) => Expression | void;
+export type ExpressionParser = (args: ReadonlyArray<unknown>, context: ParsingContext) => Expression | null | void;
 
 export type ExpressionRegistration = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -4,7 +4,13 @@
     "test": {
       "height": 512,
       "width": 512,
-      "allowed": 0.0015
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-1681"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: nested import fix - MAPSNAT-1681"}
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.0015}
+      ]
     }
   },
   "center": [

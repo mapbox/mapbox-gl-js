@@ -1,0 +1,25 @@
+[
+  {
+    "message": "layers[4].layout.clip-layer-geometry: layer \"missing\" not found",
+    "line": 36
+  },
+  {
+    "message": "layers[5].layout.clip-layer-geometry: layer \"water-line\" must be a \"fill\" layer",
+    "line": 41
+  },
+  {
+    "message": "layers[6].layout.clip-layer-geometry: import \"missing\" not found",
+    "line": 46
+  },
+  {
+    "message": "layers[7]: a clip layer with \"clip-layer-geometry\" must not set \"source\"",
+    "line": 51
+  },
+  {
+    "message": "layers[8]: missing required property \"source\"",
+    "line": 54
+  },
+  {
+    "message": "layers[9].layout.clip-layer-geometry: string or object expected, null found"
+  }
+]

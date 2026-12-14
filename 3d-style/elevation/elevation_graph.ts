@@ -1,5 +1,5 @@
 import {register} from '../../src/util/web_worker_transfer';
-import assert from 'assert';
+import assert from '../../src/style-spec/util/assert';
 import EXTENT from '../../src/style-spec/data/extent';
 
 import type Point from "@mapbox/point-geometry";
@@ -19,33 +19,9 @@ export interface ElevationPortalEdge {
     vab: vec2;                              // b - a
     length: number;
     // the same as edge hash (order independent two endpoints coordinates hash)
-    hash: bigint;
+    hash: number;
     isTunnel: boolean;
     type: ElevationPortalType;
-}
-
-export type LeveledPolygon = {
-    geometry: Point[][];
-    zLevel: number;
-};
-
-export class ElevationPolygons {
-    polygons: Map<number, Array<LeveledPolygon>> = new Map();
-
-    add(key: number, ...values: LeveledPolygon[]) {
-        const poly = this.polygons.get(key);
-        if (!poly) {
-            this.polygons.set(key, values);
-        } else {
-            poly.push(...values);
-        }
-    }
-
-    merge(elevationPolygons: ElevationPolygons) {
-        for (const [key, value] of elevationPolygons.polygons) {
-            this.add(key, ...value);
-        }
-    }
 }
 
 export class ElevationPortalGraph {
@@ -100,19 +76,19 @@ export class ElevationPortalGraph {
         do {
             end++;
 
-            if (end === portals.length || portals[begin].hash !== portals[end].hash) {
+            if (end === portals.length || portals[begin]!.hash !== portals[end]!.hash) {
                 assert(end - begin <= 2);
 
                 if (end - begin === 2) {
                     // This edge is shared by two polygons and a portal should be created.
                     // (More than two shared edges is undefined behavior.)
                     if (out < begin) {
-                        portals[out] = portals[begin];
-                        portals[begin] = null;
+                        portals[out] = portals[begin]!;
+                        portals[begin] = null!;
                     }
 
-                    const outPortal = portals[out];
-                    const endPortal = portals[end - 1];
+                    const outPortal = portals[out]!;
+                    const endPortal = portals[end - 1]!;
 
                     outPortal.type = outPortal.isTunnel !== endPortal.isTunnel ? 'tunnel' : 'polygon';
                     outPortal.connection = {a: outPortal.connection.a, b: endPortal.connection.a};
@@ -136,4 +112,3 @@ export class ElevationPortalGraph {
 }
 
 register(ElevationPortalGraph, 'ElevationPortalGraph');
-register(ElevationPolygons, "ElevationPolygons");

@@ -3,7 +3,8 @@
   "metadata": {
     "test": {
       "height": 128,
-      "width": 64
+      "width": 64,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4287"]
     }
   },
   "zoom": 11.7,

@@ -2,13 +2,17 @@
   "version": 8,
   "metadata": {
     "test": {
-      "allowed": 0.000506,
+      
       "height": 256,
       "width": 256,
       "operations": [
         ["wait"],
         ["setPaintProperty", "building", "building-facade-emissive-chance", 0.6],
         ["wait"]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.000506},
+        {"platform-tag-contains": "swiftshader", "threshold": 0.00065}
       ]
     }
   },

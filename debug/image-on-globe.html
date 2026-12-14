@@ -4,6 +4,9 @@
     <meta charset="utf-8">
     <title>Add a raster image to a map layer</title>
     <meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no">
+    <meta name="description" content="An `image` source over the globe with a slider on `raster-elevation`.">
+    <meta name="mapbox:role" content="feature">
+    <meta name="mapbox:in-release-testing" content="true">
     <style>
         body { margin: 0; padding: 0; }
         #map { position: absolute; top: 0; bottom: 0; width: 100%; }
@@ -14,14 +17,13 @@
 <body>
 <div id="map"></div>
 
-<script src="../dist/mapbox-gl-dev.js"></script>
 <script type="module">
+    import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
     import {Pane} from 'https://esm.sh/tweakpane@4';
     import {getAccessToken} from './access_token_generated.js';
 
-    mapboxgl.accessToken = getAccessToken();
-
     const map = new mapboxgl.Map({
+        accessToken: getAccessToken(),
         container: 'map',
         style: 'mapbox://styles/mapbox/standard',
         hash: true,

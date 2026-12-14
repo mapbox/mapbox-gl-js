@@ -1,12 +1,11 @@
 {
+  "description": "Check highly exaggerated terrain wireframe overlay",
   "version": 8,
   "metadata": {
     "test": {
       "height": 256,
       "width": 256,
-      "description": "Check highly exaggerated terrain wireframe overlay",
       "showTerrainWireframe": true,
-      "allowed": 0.041,
       "operations": [
         ["wait"],
         ["setTerrain", null],
@@ -16,6 +15,9 @@
           "exaggeration": 30.0
         }],
         ["wait", 500]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.041}
       ]
     }
   },

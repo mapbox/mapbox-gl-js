@@ -83,7 +83,8 @@
         [
           "wait"
         ]
-      ]
+      ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4283"]
     }
   },
   "pitch": 60,

@@ -12,15 +12,16 @@ import SegmentVector from '../segment';
 import {ProgramConfigurationSet} from '../program_configuration';
 import {TriangleIndexArray} from '../index_array_type';
 import EXTENT from '../../style-spec/data/extent';
+import {lerp} from '../../style-spec/util/lerp';
 import earcut from 'earcut';
 import {VectorTileFeature} from '@mapbox/vector-tile';
 const vectorTileFeatureTypes = VectorTileFeature.types;
 import classifyRings from '../../util/classify_rings';
-import assert from 'assert';
+import assert from '../../style-spec/util/assert';
 const EARCUT_MAX_RINGS = 500;
 import {register} from '../../util/web_worker_transfer';
 import {hasPattern, addPatternDependencies} from './pattern_bucket_features';
-import loadGeometry from '../load_geometry';
+import {loadRenderGeometry} from '../load_geometry';
 import toEvaluationFeature from '../evaluation_feature';
 import EvaluationParameters from '../../style/evaluation_parameters';
 import Point from '@mapbox/point-geometry';
@@ -38,6 +39,7 @@ import type {Elevation} from '../../terrain/elevation';
 import type {FillExtrusionGroundRadiusLayoutArray} from '../array_types';
 import type {Frustum} from '../../util/primitives';
 import type {Region, ReplacementSource} from '../../../3d-style/source/replacement_source';
+import type {ActiveClip, LayerClipping, TileClipping} from '../../../3d-style/source/clip_index';
 import type {Feature, GlobalProperties} from "../../style-spec/expression";
 import type {ClippedPolygon} from '../../util/polygon_clipping';
 import type {vec3} from 'gl-matrix';
@@ -58,7 +60,7 @@ import type {SpritePositions} from '../../util/image';
 import type {ProjectionSpecification} from '../../style-spec/types';
 import type {TileTransform} from '../../geo/projection/tile_transform';
 import type {VectorTileLayer} from '@mapbox/vector-tile';
-import type {TileFootprint} from '../../../3d-style/util/conflation';
+import type {Footprint, TileFootprint} from '../../../3d-style/util/conflation';
 import type {WallGeometry} from '../../geo/line_geometry';
 import type {TypedStyleLayer} from '../../style/style_layer/typed_style_layer';
 import type {ImageId} from '../../style-spec/expression/types/image_id';
@@ -81,6 +83,8 @@ export const fillExtrusionGroundDataDrivenProperties: Array<string> = [
 const FACTOR = Math.pow(2, 13);
 const TANGENT_CUTOFF = 4;
 const NORM = Math.pow(2, 15) - 1;
+// Corner quad segment length, in tile units.
+const CORNER_SEGMENT_LENGTH = 1;
 
 const QUAD_VERTS = 4;
 const QUAD_TRIS = 2;
@@ -90,7 +94,11 @@ const QUAD_TRIS = 2;
 const TILE_REGIONS = 4;
 
 const HIDDEN_CENTROID: Point = new Point(0, 1);
+// Hidden by replacement is used when we use landmarks
 export const HIDDEN_BY_REPLACEMENT: number = 0x80000000;
+// Hidden by clip is used when fill extrusions are clipped by a clip layer. It's always set together
+// with HIDDEN_BY_REPLACEMENT, so only queries need to check it.
+export const HIDDEN_BY_CLIP: number = 0x40000000;
 
 // Also declared in _prelude_terrain.vertex.glsl
 // Used to scale most likely elevation values to fit well in an uint16
@@ -147,12 +155,69 @@ class FootprintSegment {
     vertexCount: number;
     indexOffset: number;
     indexCount: number;
-    ringIndices: Array<number>;
+    ringIndices!: Array<number>;
     constructor() {
         this.vertexOffset = 0;
         this.vertexCount = 0;
         this.indexOffset = 0;
         this.indexCount = 0;
+    }
+}
+
+type SerializedFootprintSegmentArray = {scalars: Uint32Array; rings: Array<Array<number>>};
+
+// Array-like container for `FootprintSegment` that transfers the 4 fixed
+// scalar fields as one Uint32Array instead of walking each FootprintSegment
+// through the generic serializer. `ringIndices` stays as a nested Array —
+// typical lengths are 1–2 entries per segment, and structured clone handles
+// small arrays natively much cheaper than our generic walker would.
+class FootprintSegmentArray {
+    data: Array<FootprintSegment>;
+
+    constructor() {
+        this.data = [];
+    }
+
+    get length(): number { return this.data.length; }
+    push(s: FootprintSegment): void { this.data.push(s); }
+    get(i: number): FootprintSegment { return this.data[i]!; }
+
+    static serialize(input: FootprintSegmentArray, transferables: Set<ArrayBuffer>): SerializedFootprintSegmentArray {
+        const n = input.data.length;
+        const scalars = new Uint32Array(n * 4);
+        const rings: Array<Array<number>> = [];
+        rings.length = n;
+        for (let i = 0; i < n; i++) {
+            const s = input.data[i]!;
+            const o = i * 4;
+            scalars[o]     = s.vertexOffset;
+            scalars[o + 1] = s.vertexCount;
+            scalars[o + 2] = s.indexOffset;
+            scalars[o + 3] = s.indexCount;
+            rings[i] = s.ringIndices;
+        }
+        if (transferables) transferables.add(scalars.buffer);
+        return {scalars, rings};
+    }
+
+    static deserialize(s: SerializedFootprintSegmentArray): FootprintSegmentArray {
+        const {scalars, rings} = s;
+        const n = scalars.length / 4;
+        const arr = new FootprintSegmentArray();
+        const data: Array<FootprintSegment> = [];
+        data.length = n;
+        arr.data = data;
+        for (let i = 0; i < n; i++) {
+            const o = i * 4;
+            const fs = new FootprintSegment();
+            fs.vertexOffset = scalars[o]!;
+            fs.vertexCount = scalars[o + 1]!;
+            fs.indexOffset = scalars[o + 2]!;
+            fs.indexCount = scalars[o + 3]!;
+            fs.ringIndices = rings[i]!;
+            arr.data[i] = fs;
+        }
+        return arr;
     }
 }
 
@@ -175,6 +240,7 @@ export class PartData {
     max: Point;
     height: number;
     buildingId: number;
+    groupCentroidPos: Point;
 
     constructor() {
         this.centroidXY = new Point(0, 0);
@@ -191,10 +257,101 @@ export class PartData {
         this.max = new Point(-Number.MAX_VALUE, -Number.MAX_VALUE);
         this.height = 0;
         this.buildingId = 0;
+        this.groupCentroidPos = new Point(0, 0);
+    }
+}
+
+// Fixed stride for PartData packed into PartDataArray's backing buffer.
+//  0-1 centroidXY.x/.y   2-3 min.x/.y       4-5 max.x/.y       6-7 groupCentroidPos.x/.y
+//  8   vertexArrayOffset 9   vertexCount    10  groundVertexArrayOffset 11 groundVertexCount
+//  12  footprintSegLen   13  height         14  buildingId
+// `flags` is always 0 at transfer time (only mutated on main during replacement).
+// `footprintSegIdx` is reconstructed on deserialize as a running sum of
+// `footprintSegLen` (centroids' segment ranges form a contiguous partition of
+// the bucket's footprintSegments array).
+const PART_DATA_STRIDE = 15;
+
+type SerializedPartDataArray = {buffer: Float64Array};
+
+// Array-like container for PartData whose transfer packs every instance into
+// one contiguous Float64Array rather than letting the generic walker visit
+// each PartData and its four nested Point objects.
+export class PartDataArray {
+    data: Array<PartData>;
+    // Populated by deserialize(); hot main-thread scans (getHeightAtTileCoord)
+    // read immutable fields (min, max, height) straight out of this buffer
+    // without touching the PartData/Point objects.
+    buffer: Float64Array | null;
+
+    constructor() {
+        this.data = [];
+        this.buffer = null;
     }
 
-    span(): Point {
-        return new Point(this.max.x - this.min.x, this.max.y - this.min.y);
+    get length(): number { return this.data.length; }
+    push(p: PartData): void { this.data.push(p); }
+    get(i: number): PartData { return this.data[i]!; }
+    find(fn: (p: PartData) => boolean): PartData | undefined { return this.data.find(fn); }
+    [Symbol.iterator](): IterableIterator<PartData> { return this.data[Symbol.iterator](); }
+
+    static serialize(input: PartDataArray, transferables: Set<ArrayBuffer>): SerializedPartDataArray {
+        const n = input.data.length;
+        const buffer = new Float64Array(n * PART_DATA_STRIDE);
+        for (let i = 0; i < n; i++) {
+            const p = input.data[i]!;
+            const o = i * PART_DATA_STRIDE;
+            buffer[o]      = p.centroidXY.x;
+            buffer[o + 1]  = p.centroidXY.y;
+            buffer[o + 2]  = p.min.x;
+            buffer[o + 3]  = p.min.y;
+            buffer[o + 4]  = p.max.x;
+            buffer[o + 5]  = p.max.y;
+            buffer[o + 6]  = p.groupCentroidPos.x;
+            buffer[o + 7]  = p.groupCentroidPos.y;
+            buffer[o + 8]  = p.vertexArrayOffset;
+            buffer[o + 9]  = p.vertexCount;
+            buffer[o + 10] = p.groundVertexArrayOffset;
+            buffer[o + 11] = p.groundVertexCount;
+            buffer[o + 12] = p.footprintSegLen;
+            buffer[o + 13] = p.height;
+            buffer[o + 14] = p.buildingId;
+        }
+        if (transferables) transferables.add(buffer.buffer);
+        return {buffer};
+    }
+
+    static deserialize(s: SerializedPartDataArray): PartDataArray {
+        const buf = s.buffer;
+        const n = buf.length / PART_DATA_STRIDE;
+        const arr = new PartDataArray();
+        arr.buffer = buf;
+        const data: Array<PartData> = [];
+        data.length = n;
+        arr.data = data;
+        let footprintSegCursor = 0;
+        for (let i = 0; i < n; i++) {
+            const o = i * PART_DATA_STRIDE;
+            const p = new PartData();
+            p.centroidXY = new Point(buf[o]!, buf[o + 1]!);
+            p.min = new Point(buf[o + 2]!, buf[o + 3]!);
+            p.max = new Point(buf[o + 4]!, buf[o + 5]!);
+            p.groupCentroidPos = new Point(buf[o + 6]!, buf[o + 7]!);
+            p.vertexArrayOffset = buf[o + 8]!;
+            p.vertexCount = buf[o + 9]!;
+            p.groundVertexArrayOffset = buf[o + 10]!;
+            p.groundVertexCount = buf[o + 11]!;
+            p.footprintSegLen = buf[o + 12]!;
+            p.height = buf[o + 13]!;
+            p.buildingId = buf[o + 14]!;
+            // flags is always 0 at transfer time (set via constructor) and
+            // gets mutated on the main thread during replacement.
+            // footprintSegIdx is reconstructed as a running cursor into
+            // the bucket's contiguous footprintSegments array.
+            p.footprintSegIdx = footprintSegCursor;
+            footprintSegCursor += p.footprintSegLen;
+            arr.data[i] = p;
+        }
+        return arr;
     }
 }
 
@@ -205,6 +362,7 @@ class BorderCentroidData {
     accCount: number;
     borders: Array<[number, number]> | null | undefined; // Array<[min, max]>
     centroidDataIndex: number;
+    buildingId: number | undefined;
 
     constructor() {
         this.acc = new Point(0, 0);
@@ -279,7 +437,7 @@ class BorderCentroidData {
                 [Number.MAX_VALUE, -Number.MAX_VALUE]
             ];
         }
-        const b = this.borders[index];
+        const b = this.borders[index]!;
         if (i < b[0]) b[0] = i;
         if (i > b[1]) b[1] = i;
     }
@@ -330,6 +488,25 @@ function getAngularOffsetFactor(na: Point, nb: Point): number {
     return factor;
 }
 
+// Only on the open side of the corner; on the other side the quad would fold and leak glow.
+function needsCornerQuad(factor: number, radiusSign: number, pb: Point, bounds: [Point, Point]): boolean {
+    return Math.abs(factor) >= NORM && radiusSign * factor > 0 && !pointOutsideBounds(pb, bounds);
+}
+
+function countCornerQuads(polyline: Array<Point>, bounds: [Point, Point], radiusSign: number): number {
+    const n = polyline.length;
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+        const pa = polyline[i === 0 ? n - 1 : i - 1];
+        const pb = polyline[i]!;
+        const pc = polyline[i === n - 1 ? 0 : i + 1];
+        const na = pb.sub(pa!)._perp()._unit();
+        const nb = pc!.sub(pb)._perp()._unit();
+        if (needsCornerQuad(getAngularOffsetFactor(na, nb), radiusSign, pb, bounds)) count++;
+    }
+    return count;
+}
+
 const borderCheck = [
     (a: Point): boolean => { return a.x < 0; }, // left
     (a: Point): boolean => { return a.x > EXTENT; }, // right
@@ -354,7 +531,7 @@ function getTileRegions(pa: Point, pb: Point, na: Point, maxRadius: number) {
     const points = [pa, pb, c, d];
     for (let i = 0; i < TILE_REGIONS; i++) {
         for (const point of points) {
-            if (borderCheck[i](point)) {
+            if (borderCheck[i]!(point)) {
                 regions.push(i);
                 break;
             }
@@ -370,17 +547,17 @@ type GroundQuad = {
 
 export class GroundEffect {
     vertexArray: FillExtrusionGroundLayoutArray;
-    vertexBuffer: VertexBuffer;
+    vertexBuffer!: VertexBuffer;
 
     hiddenByLandmarkVertexArray: FillExtrusionHiddenByLandmarkArray;
-    hiddenByLandmarkVertexBuffer: VertexBuffer;
-    _needsHiddenByLandmarkUpdate: boolean;
+    hiddenByLandmarkVertexBuffer!: VertexBuffer;
+    _needsHiddenByLandmarkUpdate!: boolean;
 
     indexArray: TriangleIndexArray;
-    indexBuffer: IndexBuffer;
+    indexBuffer!: IndexBuffer;
 
-    groundRadiusArray: FillExtrusionGroundRadiusLayoutArray = null;
-    groundRadiusBuffer: VertexBuffer = null;
+    groundRadiusArray: FillExtrusionGroundRadiusLayoutArray | null = null;
+    groundRadiusBuffer: VertexBuffer | null = null;
 
     _segments: SegmentVector;
 
@@ -390,6 +567,7 @@ export class GroundEffect {
     _segmentToRegionTriCounts: {
         [key: number]: Array<number>;
     };
+    _numGroundQuads: number;
     regionSegments: {
         [key: number]: SegmentVector | null | undefined;
     };
@@ -409,12 +587,13 @@ export class GroundEffect {
         this._segmentToGroundQuads[0] = [];
         this._segmentToRegionTriCounts = {};
         this._segmentToRegionTriCounts[0] = [0, 0, 0, 0, 0];
+        this._numGroundQuads = 0;
         this.regionSegments = {};
         this.regionSegments[4] = new SegmentVector();
     }
 
     getDefaultSegment(): SegmentVector {
-        return this.regionSegments[4];
+        return this.regionSegments[4]!;
     }
 
     hasData(): boolean { return this.vertexArray.length !== 0; }
@@ -423,9 +602,10 @@ export class GroundEffect {
         const n = polyline.length;
         if (n > 2) {
             let sid = Math.max(0, this._segments.get().length - 1);
-            const numNewVerts = n * 4;
+            const radiusSign = Math.sign(maxRadius);
+            const numNewVerts = (n + countCornerQuads(polyline, bounds, radiusSign)) * QUAD_VERTS;
             const numExistingVerts = this.vertexArray.length;
-            const numExistingTris = this._segmentToGroundQuads[sid].length * QUAD_TRIS;
+            const numExistingTris = this._numGroundQuads * QUAD_TRIS;
             const segment = this._segments._prepareSegment(numNewVerts, numExistingVerts, numExistingTris);
             const newSegmentAdded = sid !== this._segments.get().length - 1;
             if (newSegmentAdded) {
@@ -436,25 +616,29 @@ export class GroundEffect {
             let prevFactor: number;
             {
                 const pa = polyline[n - 1];
-                const pb = polyline[0];
+                const pb = polyline[0]!;
                 const pc = polyline[1];
-                const na = pb.sub(pa)._perp()._unit();
-                const nb = pc.sub(pb)._perp()._unit();
+                const na = pb.sub(pa!)._perp()._unit();
+                const nb = pc!.sub(pb)._perp()._unit();
                 prevFactor = getAngularOffsetFactor(na, nb);
             }
             for (let i = 0; i < n; i++) {
                 const j = i === n - 1 ? 0 : i + 1;
                 const k = j === n - 1 ? 0 : j + 1;
 
-                const pa = polyline[i];
-                const pb = polyline[j];
+                const pa = polyline[i]!;
+                const pb = polyline[j]!;
                 const pc = polyline[k];
 
                 const na = pb.sub(pa)._perp()._unit();
-                const nb = pc.sub(pb)._perp()._unit();
+                const nb = pc!.sub(pb)._perp()._unit();
                 const factor = getAngularOffsetFactor(na, nb);
                 const a0 = prevFactor;
                 const a1 = factor;
+
+                if (needsCornerQuad(factor, radiusSign, pb, bounds)) {
+                    this._addCornerQuad(pb, na, nb, radiusSign, maxRadius, segment, sid);
+                }
 
                 if (isEdgeOutsideBounds(pa, pb, bounds) ||
                     (roundedEdges && pointOutsideBounds(pa, bounds) && pointOutsideBounds(pb, bounds))) {
@@ -471,18 +655,44 @@ export class GroundEffect {
                 addGroundVertex(this.vertexArray, pa, pb, 0, 0, a1);
                 segment.vertexLength += QUAD_VERTS;
 
-                // When a tile belongs to more than one region it needs to be duplicated for that region.
                 const regions = getTileRegions(pa, pb, na, maxRadius); // Note: mutates na
-                for (const rid of regions) {
-                    this._segmentToGroundQuads[sid].push({
-                        id: idx,
-                        region: rid
-                    });
-                    this._segmentToRegionTriCounts[sid][rid] += QUAD_TRIS;
-                    segment.primitiveLength += QUAD_TRIS;
-                }
+                this._addQuadToRegions(idx, regions, segment, sid);
                 prevFactor = factor;
             }
+        }
+    }
+
+    // Fills the gap at a sharp corner `pb` with one quad on a tiny segment.
+    _addCornerQuad(pb: Point, na: Point, nb: Point, radiusSign: number, maxRadius: number, segment: Segment, sid: number) {
+        const dir = new Point(na.y + nb.y, -(na.x + nb.x));
+        if (dir.mag() < 1e-6) return; // edges point in opposite directions
+        // Vertex packing truncates pb, so start from the same point.
+        const p = new Point(Math.trunc(pb.x), Math.trunc(pb.y));
+        const q = p.add(dir._unit()._mult(CORNER_SEGMENT_LENGTH))._round();
+        // The radius sign makes the quad always fan open.
+        const factor = radiusSign * NORM;
+
+        const idx = segment.vertexLength;
+        addGroundVertex(this.vertexArray, p, q, 1, 1, factor);
+        addGroundVertex(this.vertexArray, p, q, 1, 0, factor);
+        addGroundVertex(this.vertexArray, p, q, 0, 1, factor);
+        addGroundVertex(this.vertexArray, p, q, 0, 0, factor);
+        segment.vertexLength += QUAD_VERTS;
+
+        // The quad's far edge reaches TANGENT_CUTOFF * radius past each end.
+        const spread = q.sub(p)._unit()._mult(TANGENT_CUTOFF * maxRadius);
+        const normal = q.sub(p)._perp()._unit();
+        const regions = getTileRegions(p.sub(spread), q.add(spread), normal, maxRadius); // Note: mutates normal
+        this._addQuadToRegions(idx, regions, segment, sid);
+    }
+
+    // When a tile belongs to more than one region the quad is drawn once per region.
+    _addQuadToRegions(idx: number, regions: Array<number>, segment: Segment, sid: number) {
+        for (const rid of regions) {
+            this._segmentToGroundQuads[sid]!.push({id: idx, region: rid});
+            this._segmentToRegionTriCounts[sid]![rid]! += QUAD_TRIS;
+            segment.primitiveLength += QUAD_TRIS;
+            this._numGroundQuads++;
         }
     }
 
@@ -497,16 +707,16 @@ export class GroundEffect {
         const numSegments = segments.length;
         for (let i = 0; i < numSegments; i++) {
             const groundQuads = this._segmentToGroundQuads[i];
-            groundQuads.sort((a: GroundQuad, b: GroundQuad) => {
+            groundQuads!.sort((a: GroundQuad, b: GroundQuad) => {
                 return a.region - b.region;
             });
         }
 
         // Populate the index array.
         for (let i = 0; i < numSegments; i++) {
-            const groundQuads = this._segmentToGroundQuads[i];
-            const segment = segments[i];
-            const regionTriCounts = this._segmentToRegionTriCounts[i];
+            const groundQuads = this._segmentToGroundQuads[i]!;
+            const segment = segments[i]!;
+            const regionTriCounts = this._segmentToRegionTriCounts[i]!;
 
             const totalTriCount = regionTriCounts.reduce((acc: number, a: number) => { return acc + a; }, 0);
             assert(segment.primitiveLength === totalTriCount);
@@ -514,7 +724,7 @@ export class GroundEffect {
             // For each segment create 5 additional segments each representing a region.
             let regionTriCountOffset = 0;
             for (let k = 0; k <= TILE_REGIONS; k++) {
-                const triCount = regionTriCounts[k];
+                const triCount = regionTriCounts[k]!;
                 assert(triCount % QUAD_TRIS === 0);
 
                 if (triCount !== 0) {
@@ -539,17 +749,17 @@ export class GroundEffect {
             }
             for (let j = 0; j < groundQuads.length; j++) {
                 const groundQuad = groundQuads[j];
-                const idx = groundQuad.id;
+                const idx = groundQuad!.id;
                 this.indexArray.emplaceBack(idx, idx + 1, idx + 3);
                 this.indexArray.emplaceBack(idx, idx + 3, idx + 2);
             }
         }
 
         // Free up memory as we no longer need these.
-        this._segmentToGroundQuads = null;
-        this._segmentToRegionTriCounts = null;
+        this._segmentToGroundQuads = null!;
+        this._segmentToRegionTriCounts = null!;
         this._segments.destroy();
-        this._segments = null;
+        this._segments = null!;
     }
 
     addPaintPropertiesData(feature: Feature, index: number, imagePositions: SpritePositions, availableImages: ImageId[], canonical: CanonicalTileID, brightness?: number | null, worldview?: string) {
@@ -651,57 +861,61 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
     index: number;
     zoom: number;
     canonical: CanonicalTileID;
-    overscaling: number;
     layers: Array<FillExtrusionStyleLayer>;
     layerIds: Array<string>;
-    stateDependentLayers: Array<FillExtrusionStyleLayer>;
+    stateDependentLayers!: Array<FillExtrusionStyleLayer>;
     stateDependentLayerIds: Array<string>;
     pixelRatio: number;
 
     layoutVertexArray: FillExtrusionLayoutArray;
-    layoutVertexBuffer: VertexBuffer;
+    layoutVertexBuffer!: VertexBuffer;
 
     centroidVertexArray: FillExtrusionCentroidArray;
-    centroidVertexBuffer: VertexBuffer;
+    centroidVertexBuffer!: VertexBuffer;
 
     wallVertexArray: FillExtrusionWallArray;
-    wallVertexBuffer: VertexBuffer;
+    wallVertexBuffer!: VertexBuffer;
 
     layoutVertexExtArray: FillExtrusionExtArray | null | undefined;
     layoutVertexExtBuffer: VertexBuffer | null | undefined;
 
     indexArray: TriangleIndexArray;
-    indexBuffer: IndexBuffer;
+    indexBuffer!: IndexBuffer;
 
-    footprintSegments: Array<FootprintSegment>;
+    footprintSegments: FootprintSegmentArray;
     footprintVertices: PosArray;
     footprintIndices: TriangleIndexArray;
 
     hasPattern: boolean;
     edgeRadius: number;
-    wallMode: boolean;
+    wallMode!: boolean;
     programConfigurations: ProgramConfigurationSet<FillExtrusionStyleLayer>;
     segments: SegmentVector;
-    uploaded: boolean;
-    features: Array<{featureId: number, feature: BucketFeature}>;
+    uploaded!: boolean;
+    features!: Array<{featureId: number, feature: BucketFeature}>;
 
-    featuresOnBorder: Array<BorderCentroidData>;
-    borderFeatureIndices: Array<Array<number>>;
-    centroidData: Array<PartData>;
+    featuresOnBorder!: Array<BorderCentroidData>;
+    borderFeatureIndices!: Array<Array<number>>;
+    centroidData: PartDataArray;
+    // centroidData indices sorted by buildingId, built on first use on the main thread for border stitching
+    partsByBuildingId: Uint32Array | undefined;
+    buildingGroups: Map<number, {accX: number, accY: number, accCount: number, mergedMin: Point, mergedMax: Point, partIndices: Array<number>}>;
     // borders / borderDoneWithNeighborZ: 0 - left, 1, right, 2 - top, 3 - bottom
-    borderDoneWithNeighborZ: Array<number>;
-    selfDEMTileTimestamp: number;
-    borderDEMTileTimestamp: Array<number>;
-    needsCentroidUpdate: boolean;
-    tileToMeter: number; // cache conversion.
+    borderDoneWithNeighborZ!: Array<number>;
+    selfDEMTileTimestamp!: number;
+    borderDEMTileTimestamp!: Array<number>;
+    needsCentroidUpdate!: boolean;
+    tileToMeter!: number; // cache conversion.
     projection: ProjectionSpecification;
     activeReplacements: Array<Region>;
     replacementUpdateTime: number;
+    activeTileClipping: TileClipping | null;
+    activeClips: ReadonlyArray<ActiveClip> | null;
+    clipVersion: number;
 
     groundEffect: GroundEffect;
-    partLookup: {
-        [_: number]: PartData | null | undefined;
-    };
+    // filled on the main thread by getHeightAtTileCoord, so it's created there and never transferred
+    partLookup: Map<number, PartData | null> | undefined;
 
     maxHeight: number;
 
@@ -714,7 +928,6 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
     constructor(options: BucketParameters<FillExtrusionStyleLayer>) {
         this.zoom = options.zoom;
         this.canonical = options.canonical;
-        this.overscaling = options.overscaling;
         this.layers = options.layers;
         this.pixelRatio = options.pixelRatio;
         this.layerIds = this.layers.map(layer => layer.fqid);
@@ -724,10 +937,13 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         this.projection = options.projection;
         this.activeReplacements = [];
         this.replacementUpdateTime = 0;
-        this.centroidData = [];
+        this.activeTileClipping = null;
+        this.activeClips = null;
+        this.clipVersion = 0;
+        this.centroidData = new PartDataArray();
         this.footprintIndices = new TriangleIndexArray();
         this.footprintVertices = new PosArray();
-        this.footprintSegments = [];
+        this.footprintSegments = new FootprintSegmentArray();
 
         this.layoutVertexArray = new FillExtrusionLayoutArray();
         this.centroidVertexArray = new FillExtrusionCentroidArray();
@@ -741,11 +957,11 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         this.stateDependentLayerIds = this.layers.filter((l) => l.isStateDependent()).map((l) => l.id);
         this.groundEffect = new GroundEffect(options);
         this.maxHeight = 0;
-        this.partLookup = {};
         this.triangleSubSegments = [];
         this.polygonSegments = [];
+        this.buildingGroups = new Map();
 
-        this.worldview = options.worldview;
+        this.worldview = options.worldview!;
         this.hasAppearances = null;
     }
 
@@ -753,6 +969,10 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
     }
 
     updateAppearances(_canonical?: CanonicalTileID, _featureState?: FeatureStates, _availableImages?: Array<ImageId>, _globalProperties?: GlobalProperties) {
+        return {
+            hasLayoutChanges: false,
+            hasUboChanges: false
+        };
     }
 
     populate(features: Array<IndexedFeature>, options: PopulateParameters, canonical: CanonicalTileID, tileTransform: TileTransform) {
@@ -765,65 +985,44 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         this.borderDEMTileTimestamp = [Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE];
         this.tileToMeter = tileToMeter(canonical);
 
-        this.edgeRadius = this.layers[0].layout.get('fill-extrusion-edge-radius') / this.tileToMeter;
-        this.wallMode = this.layers[0].paint.get('fill-extrusion-line-width').constantOr(1.0) !== 0.0;
+        this.edgeRadius = this.layers[0]!.layout.get('fill-extrusion-edge-radius') / this.tileToMeter;
+        this.wallMode = this.layers[0]!.paint.get('fill-extrusion-line-width').constantOr(1.0) !== 0.0;
+        const globalProperties = new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors});
         for (const {feature, id, index, sourceLayerIndex} of features) {
-            const needGeometry = this.layers[0]._featureFilter.needGeometry;
+            const needGeometry = this.layers[0]!._featureFilter.needGeometry;
             const evaluationFeature = toEvaluationFeature(feature, needGeometry);
 
-            if (!this.layers[0]._featureFilter.filter(new EvaluationParameters(this.zoom, {worldview: this.worldview, activeFloors: options.activeFloors}), evaluationFeature, canonical))
+            if (!this.layers[0]!._featureFilter.filter(globalProperties, evaluationFeature, canonical))
                 continue;
             const bucketFeature: BucketFeature = {
                 id,
                 sourceLayerIndex,
                 index,
-                geometry: needGeometry ? evaluationFeature.geometry : loadGeometry(feature, canonical, tileTransform),
+                geometry: loadRenderGeometry(feature, evaluationFeature, needGeometry, canonical, tileTransform),
                 properties: feature.properties,
                 type: feature.type,
                 patterns: {}
             };
 
-            const vertexArrayOffset = this.layoutVertexArray.length;
-            const featureIsPolygon = vectorTileFeatureTypes[bucketFeature.type] === 'Polygon';
             if (this.hasPattern) {
-                this.features.push({featureId: feature.id, feature: addPatternDependencies('fill-extrusion', this.layers, bucketFeature, this.zoom, this.pixelRatio, options)});
+                this.features.push({featureId: feature.id!, feature: addPatternDependencies('fill-extrusion', this.layers, bucketFeature, this.zoom, this.pixelRatio, options)});
             } else {
-                if (this.wallMode) {
-                    for (const polygon of bucketFeature.geometry) {
-                        for (const line of dropBufferConnectionLines(polygon, featureIsPolygon)) {
-                            this.addFeature(feature.id, bucketFeature, [line], index, canonical, {}, options.availableImages, tileTransform, options.brightness);
-                        }
-                    }
-                } else {
-                    this.addFeature(feature.id, bucketFeature, bucketFeature.geometry, index, canonical, {}, options.availableImages, tileTransform, options.brightness);
-                }
+                this.addFeatureParts(feature.id!, bucketFeature, options, canonical, {}, options.availableImages, tileTransform, options.brightness);
             }
-
-            options.featureIndex.insert(feature, bucketFeature.geometry, index, sourceLayerIndex, this.index, vertexArrayOffset);
         }
+        this._finalizeBuildingGroups();
         this.sortBorders();
         if (this.projection.name === "mercator") {
             this.splitToSubtiles();
         }
         this.groundEffect.prepareBorderSegments();
-        // Clear polygon segment array
-        this.polygonSegments.length = 0;
     }
 
     addFeatures(options: PopulateParameters, canonical: CanonicalTileID, imagePositions: SpritePositions, availableImages: ImageId[], tileTransform: TileTransform, brightness?: number | null) {
         for (const {featureId, feature} of this.features) {
-            const featureIsPolygon = vectorTileFeatureTypes[feature.type] === 'Polygon';
-            const {geometry} = feature;
-            if (this.wallMode) {
-                for (const polygon of geometry) {
-                    for (const line of dropBufferConnectionLines(polygon, featureIsPolygon)) {
-                        this.addFeature(featureId, feature, [line], feature.index, canonical, imagePositions, availableImages, tileTransform, brightness);
-                    }
-                }
-            } else {
-                this.addFeature(featureId, feature, geometry, feature.index, canonical, imagePositions, availableImages, tileTransform, brightness);
-            }
+            this.addFeatureParts(featureId, feature, options, canonical, imagePositions, availableImages, tileTransform, brightness);
         }
+        this._finalizeBuildingGroups();
         this.sortBorders();
         if (this.projection.name === "mercator") {
             this.splitToSubtiles();
@@ -833,6 +1032,11 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
     update(states: FeatureStates, vtLayer: VectorTileLayer, availableImages: ImageId[], imagePositions: SpritePositions, layers: ReadonlyArray<TypedStyleLayer>, isBrightnessChanged: boolean, brightness?: number | null) {
         this.programConfigurations.updatePaintArrays(states, vtLayer, layers, availableImages, imagePositions, isBrightnessChanged, brightness, this.worldview);
         this.groundEffect.update(states, vtLayer, layers, availableImages, imagePositions, isBrightnessChanged, brightness, this.worldview);
+    }
+
+    updateExpressions(layers: ReadonlyArray<TypedStyleLayer>) {
+        this.programConfigurations.updateExpressions(layers);
+        this.groundEffect.programConfigurations.updateExpressions(layers);
     }
 
     isEmpty(): boolean {
@@ -883,15 +1087,35 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         if (this.layoutVertexExtBuffer) {
             this.layoutVertexExtBuffer.destroy();
         }
+        this.wallVertexBuffer.destroy();
         this.groundEffect.destroy();
         this.indexBuffer.destroy();
         this.programConfigurations.destroy();
         this.segments.destroy();
+        new SegmentVector(this.triangleSubSegments.map(s => s.segment)).destroy();
+    }
+
+    addFeatureParts(featureId: number, feature: BucketFeature, options: PopulateParameters, canonical: CanonicalTileID, imagePositions: SpritePositions, availableImages: ImageId[], tileTransform: TileTransform, brightness?: number | null) {
+        const vertexArrayOffset = this.layoutVertexArray.length;
+        if (this.wallMode) {
+            const featureIsPolygon = vectorTileFeatureTypes[feature.type] === 'Polygon';
+            for (const polygon of feature.geometry) {
+                for (const line of dropBufferConnectionLines(polygon, featureIsPolygon)) {
+                    this.addFeature(featureId, feature, [line], feature.index, canonical, imagePositions, availableImages, tileTransform, brightness);
+                }
+            }
+        } else {
+            this.addFeature(featureId, feature, feature.geometry, feature.index, canonical, imagePositions, availableImages, tileTransform, brightness);
+        }
+        // Features clipped away from this tile have no part data and are rendered (and queried) by a neighbor tile.
+        if (this.layoutVertexArray.length > vertexArrayOffset) {
+            options.featureIndex.insert(feature.geometry, feature.index, feature.sourceLayerIndex, this.index, vertexArrayOffset);
+        }
     }
 
     addFeature(featureId: number, feature: BucketFeature, geometry: Array<Array<Point>>, index: number, canonical: CanonicalTileID, imagePositions: SpritePositions, availableImages: ImageId[], tileTransform: TileTransform, brightness?: number | null) {
 
-        const floodLightRadius = this.layers[0].paint.get('fill-extrusion-flood-light-ground-radius').evaluate(feature, {});
+        const floodLightRadius = this.layers[0]!.paint.get('fill-extrusion-flood-light-ground-radius').evaluate(feature, {});
         const maxRadius = floodLightRadius / this.tileToMeter;
 
         const tileBounds: [Point, Point] = [new Point(0, 0), new Point(EXTENT, EXTENT)];
@@ -904,14 +1128,15 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         borderCentroidData.centroidDataIndex = this.centroidData.length;
         const centroid = new PartData();
         centroid.buildingId = featureId;
-        if (feature.properties && feature.properties.hasOwnProperty('building_id')) {
-            centroid.buildingId = feature.properties['building_id'] as number;
+        if (feature.properties && Object.hasOwn(feature.properties, 'building_id')) {
+            centroid.buildingId = Number(feature.properties['building_id']);
         }
+        borderCentroidData.buildingId = centroid.buildingId;
 
-        const base = this.layers[0].paint.get('fill-extrusion-base').evaluate(feature, {}, canonical);
+        const base = this.layers[0]!.paint.get('fill-extrusion-base').evaluate(feature, {}, canonical);
         const onGround = base <= 0;
 
-        const height = this.layers[0].paint.get('fill-extrusion-height').evaluate(feature, {}, canonical);
+        const height = this.layers[0]!.paint.get('fill-extrusion-height').evaluate(feature, {}, canonical);
         centroid.height = height;
         centroid.vertexArrayOffset = this.layoutVertexArray.length;
         centroid.groundVertexArrayOffset = this.groundEffect.vertexArray.length;
@@ -920,7 +1145,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
             this.layoutVertexExtArray = new FillExtrusionExtArray();
         }
 
-        let wallGeometry: WallGeometry;
+        let wallGeometry!: WallGeometry;
         if (this.wallMode) {
             if (isGlobe) {
                 warnOnce('Non zero fill-extrusion-line-width is not yet supported on globe.');
@@ -931,7 +1156,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                 assert(false);
                 return;
             }
-            wallGeometry = createLineWallGeometry(geometry[0]);
+            wallGeometry = createLineWallGeometry(geometry[0]!);
             geometry = [wallGeometry.geometry];
         }
         const isPointOnInnerWall = (index: number, polygon: Array<Point>) => {
@@ -941,8 +1166,8 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         const polygons = this.wallMode ? [geometry] : classifyRings(geometry, EARCUT_MAX_RINGS);
 
         for (let i = polygons.length - 1; i >= 0; i--) {
-            const polygon = polygons[i];
-            if (polygon.length === 0 || isEntirelyOutside(polygon[0])) {
+            const polygon = polygons[i]!;
+            if (polygon.length === 0 || isEntirelyOutside(polygon[0]!)) {
                 polygons.splice(i, 1);
             }
         }
@@ -967,11 +1192,13 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         }
 
         const edgeRadius = isPolygon ? this.edgeRadius : 0;
-        const optimiseGround = edgeRadius > 0 && this.zoom < 17;
+        // Ground geometry comes from the roof outline, or from the rounded wall corners at high zooms.
+        const roofGround = onGround && (edgeRadius === 0 || this.zoom < 17);
+        const wallGround = onGround && edgeRadius > 0 && this.zoom >= 17;
 
         const isDuplicate = (coords: Array<Point>, a: Point) => {
             if (coords.length === 0) return false;
-            const b = coords[coords.length - 1];
+            const b = coords.at(-1)!;
             return a.x === b.x && a.y === b.y;
         };
 
@@ -982,7 +1209,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
             let numVertices = 0;
             for (const ring of polygon) {
                 // make sure the ring closes
-                if (isPolygon && !ring[0].equals(ring[ring.length - 1])) ring.push(ring[0]);
+                if (isPolygon && !ring[0]!.equals(ring.at(-1)!)) ring.push(ring[0]!);
                 numVertices += (isPolygon ? (ring.length - 1) : ring.length);
             }
 
@@ -1012,7 +1239,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
 
                 // First we offset (inset) the top vertices (i.e the vertices that make up the roof).
                 for (let r = 0; r < polygon.length; r++) {
-                    const ring = polygon[r];
+                    const ring = polygon[r]!;
                     if (ring.length && r !== 0) {
                         holeIndices.push(flattened.length / 2);
                     }
@@ -1026,7 +1253,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                     {
                         const p0 = ring[0];
                         const p1 = ring[1];
-                        na = p1.sub(p0)._perp()._unit();
+                        na = p1!.sub(p0!)._perp()._unit();
                     }
 
                     // Store index to the end of this ring, we substract one because we don't add the last point to the
@@ -1034,15 +1261,15 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                     fpSegment.ringIndices.push(ring.length - 1);
 
                     for (let i = 1; i < ring.length; i++) {
-                        const p1 = ring[i];
+                        const p1 = ring[i]!;
                         const p2 = ring[i === ring.length - 1 ? 1 : i + 1];
 
                         const q = p1.clone();
 
                         if (edgeRadius) {
-                            nb = p2.sub(p1)._perp()._unit();
-                            const nm = na.add(nb)._unit();
-                            const cosHalfAngle = na.x * nm.x + na.y * nm.y;
+                            nb = getEdgeNormal(p1, p2!, na);
+                            const nm = getBisector(na, nb);
+                            const cosHalfAngle = getCosHalfAngle(na, nb);
                             const offset = edgeRadius * Math.min(4, 1 / cosHalfAngle);
                             q.x += offset * nm.x;
                             q.y += offset * nm.y;
@@ -1051,7 +1278,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                             na = nb;
                         }
 
-                        if (onGround && (edgeRadius === 0 || optimiseGround) && !isDuplicate(groundPolyline, q)) {
+                        if (roofGround && !isDuplicate(groundPolyline, q)) {
                             groundPolyline.push(q);
                         }
 
@@ -1059,7 +1286,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                         if (this.wallMode) {
                             const isInside = isPointOnInnerWall(i, ring);
                             const joinNormal = wallGeometry.joinNormals[i];
-                            addWallVertex(this.wallVertexArray, joinNormal, !isInside);
+                            addWallVertex(this.wallVertexArray, joinNormal!, !isInside);
                         }
 
                         segment.vertexLength++;
@@ -1073,54 +1300,44 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                             const array = this.layoutVertexExtArray;
                             const projectedP = projection.projectTilePoint(q.x, q.y, canonical);
                             const n = projection.upVector(canonical, q.x, q.y);
-                            addGlobeExtVertex(array, projectedP, n);
+                            addGlobeExtVertex(array!, projectedP, n);
                         }
                     }
 
-                    if (onGround && (edgeRadius === 0 || optimiseGround)) {
-                        if (groundPolyline.length !== 0 && isDuplicate(groundPolyline, groundPolyline[0])) {
+                    if (roofGround) {
+                        if (groundPolyline.length !== 0 && isDuplicate(groundPolyline, groundPolyline[0]!)) {
                             groundPolyline.pop();
                         }
                         this.groundEffect.addData(groundPolyline, bounds, maxRadius);
                     }
                 }
 
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
                 const indices = this.wallMode ? wallGeometry.indices : earcut(flattened, holeIndices);
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 assert(indices.length % 3 === 0);
 
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 for (let j = 0; j < indices.length; j += 3) {
                     this.footprintIndices.emplaceBack(
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-                        fpSegment.vertexOffset + indices[j + 0],
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-                        fpSegment.vertexOffset + indices[j + 1],
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-                        fpSegment.vertexOffset + indices[j + 2]);
+                        fpSegment.vertexOffset + indices[j + 0]!,
+                        fpSegment.vertexOffset + indices[j + 1]!,
+                        fpSegment.vertexOffset + indices[j + 2]!);
 
                     // clockwise winding order.
                     this.indexArray.emplaceBack(
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-                        topIndex + indices[j],
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-                        topIndex + indices[j + 2],
-                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
-                        topIndex + indices[j + 1]);
+                        topIndex + indices[j]!,
+                        topIndex + indices[j + 2]!,
+                        topIndex + indices[j + 1]!);
                     segment.primitiveLength++;
                 }
 
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 fpSegment.indexCount += indices.length;
                 fpSegment.vertexCount += this.footprintVertices.length - fpSegment.vertexOffset;
             }
 
             for (let r = 0; r < polygon.length; r++) {
-                const ring = polygon[r];
-                borderCentroidData.startRing(centroid, ring[0]);
-                let isPrevCornerConcave = ring.length > 4 && isAOConcaveAngle(ring[ring.length - 2], ring[0], ring[1]);
-                let offsetPrev = edgeRadius ? getRoundedEdgeOffset(ring[ring.length - 2], ring[0], ring[1], edgeRadius) : 0;
+                const ring = polygon[r]!;
+                borderCentroidData.startRing(centroid, ring[0]!);
+                let isPrevCornerConcave = ring.length > 4 && isAOConcaveAngle(ring[ring.length - 2]!, ring[0]!, ring[1]!);
+                let offsetPrev = edgeRadius ? getRoundedEdgeOffset(ring[ring.length - 2]!, ring[0]!, ring[1]!, edgeRadius) : 0;
 
                 // Geometry used by ground flood light and AO.
                 const groundPolyline: Array<Point> = [];
@@ -1133,13 +1350,13 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                 {
                     const p0 = ring[0];
                     const p1 = ring[1];
-                    na = p1.sub(p0)._perp()._unit();
+                    na = p1!.sub(p0!)._perp()._unit();
                 }
                 let cap = true;
                 for (let i = 1, edgeDistance = 0; i < ring.length; i++) {
-                    let p0 = ring[i - 1];
-                    let p1 = ring[i];
-                    const p2 = ring[i === ring.length - 1 ? 1 : i + 1];
+                    let p0 = ring[i - 1]!;
+                    let p1 = ring[i]!;
+                    const p2 = ring[i === ring.length - 1 ? 1 : i + 1]!;
 
                     borderCentroidData.appendEdge(centroid, p1, p0);
 
@@ -1178,20 +1395,20 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                     // (drawing isn't exact but hopefully gets the point across).
 
                     if (edgeRadius) {
-                        nb = p2.sub(p1)._perp()._unit();
+                        nb = getEdgeNormal(p1, p2, na);
 
                         const cosHalfAngle = getCosHalfAngle(na, nb);
                         let offsetNext = _getRoundedEdgeOffset(p0, p1, p2, cosHalfAngle, edgeRadius);
 
                         if (isNaN(offsetNext)) offsetNext = 0;
-                        const nEdge = p1.sub(p0)._unit();
+                        const nEdge = getEdgeDirection(p0, p1, new Point(0, 0));
                         p0 = p0.add(nEdge.mult(offsetPrev))._round();
                         p1 = p1.add(nEdge.mult(-offsetNext))._round();
                         offsetPrev = offsetNext;
 
                         na = nb;
 
-                        if (onGround && this.zoom >= 17) {
+                        if (wallGround) {
                             if (!isDuplicate(groundPolyline, p0)) groundPolyline.push(p0);
                             if (!isDuplicate(groundPolyline, p1)) groundPolyline.push(p1);
                         }
@@ -1206,7 +1423,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                     addVertex(this.layoutVertexArray, p0.x, p0.y, nxRatio, nySign, 0, 1, encodedEdgeDistance);
                     if (this.wallMode) {
                         const isInside = isPointOnInnerWall(i - 1, ring);
-                        const joinNormal = wallGeometry.joinNormals[i - 1];
+                        const joinNormal = wallGeometry.joinNormals[i - 1]!;
                         addWallVertex(this.wallVertexArray, joinNormal, isInside);
                         addWallVertex(this.wallVertexArray, joinNormal, isInside);
                     }
@@ -1219,7 +1436,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                     addVertex(this.layoutVertexArray, p1.x, p1.y, nxRatio, nySign, 0, 1, encodedEdgeDistance);
                     if (this.wallMode) {
                         const isInside = isPointOnInnerWall(i, ring);
-                        const joinNormal = wallGeometry.joinNormals[i];
+                        const joinNormal = wallGeometry.joinNormals[i]!;
                         addWallVertex(this.wallVertexArray, joinNormal, isInside);
                         addWallVertex(this.wallVertexArray, joinNormal, isInside);
                     }
@@ -1250,7 +1467,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                         }
 
                         // Make sure to fill in the gap in the corner only when both corresponding edges are in tile bounds.
-                        if (!isEdgeOutsideBounds(p2, ring[i], bounds)) {
+                        if (!isEdgeOutsideBounds(p2, ring[i]!, bounds)) {
                             const l = i === ring.length - 1 ? kFirst : segment.vertexLength;
 
                             // vertical side chamfer i.e. the space between consecutive walls.
@@ -1266,7 +1483,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                     }
 
                     if (isGlobe) {
-                        const array = this.layoutVertexExtArray;
+                        const array = this.layoutVertexExtArray!;
 
                         const projectedP0 = projection.projectTilePoint(p0.x, p0.y, canonical);
                         const projectedP1 = projection.projectTilePoint(p1.x, p1.y, canonical);
@@ -1281,11 +1498,11 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                     }
                 }
                 if (isPolygon) topIndex += (ring.length - 1);
-                if (onGround && edgeRadius && this.zoom >= 17) {
-                    if (groundPolyline.length !== 0 && isDuplicate(groundPolyline, groundPolyline[0])) {
+                if (wallGround) {
+                    if (groundPolyline.length !== 0 && isDuplicate(groundPolyline, groundPolyline[0]!)) {
                         groundPolyline.pop();
                     }
-                    this.groundEffect.addData(groundPolyline, bounds, maxRadius, edgeRadius > 0);
+                    this.groundEffect.addData(groundPolyline, bounds, maxRadius, true);
                 }
             }
             this.footprintSegments.push(fpSegment);
@@ -1304,7 +1521,31 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         }
 
         // hiddenCentroid {0, 1}: it is initially hidden as borders are processed later.
-        centroid.centroidXY = borderCentroidData.borders ? HIDDEN_CENTROID : this.encodeCentroid(borderCentroidData, centroid);
+        centroid.centroidXY = borderCentroidData.borders ? HIDDEN_CENTROID : this.encodeCentroid(borderCentroidData.centroid(), centroid.min, centroid.max);
+
+        // Pass 1 of two-pass centroid grouping: accumulate building group data.
+        if (feature.properties && Object.hasOwn(feature.properties, 'building_id')) {
+            const bid = centroid.buildingId;
+            let group = this.buildingGroups.get(bid);
+            if (!group) {
+                group = {
+                    accX: 0, accY: 0, accCount: 0,
+                    mergedMin: new Point(Number.MAX_VALUE, Number.MAX_VALUE),
+                    mergedMax: new Point(-Number.MAX_VALUE, -Number.MAX_VALUE),
+                    partIndices: []
+                };
+                this.buildingGroups.set(bid, group);
+            }
+            group.accX += borderCentroidData.acc.x;
+            group.accY += borderCentroidData.acc.y;
+            group.accCount += borderCentroidData.accCount;
+            group.mergedMin.x = Math.min(group.mergedMin.x, centroid.min.x);
+            group.mergedMin.y = Math.min(group.mergedMin.y, centroid.min.y);
+            group.mergedMax.x = Math.max(group.mergedMax.x, centroid.max.x);
+            group.mergedMax.y = Math.max(group.mergedMax.y, centroid.max.y);
+            group.partIndices.push(this.centroidData.length);
+        }
+
         this.centroidData.push(centroid);
 
         if (borderCentroidData.borders) {
@@ -1314,8 +1555,8 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
             this.featuresOnBorder.push(borderCentroidData);
             const borderIndex = this.featuresOnBorder.length - 1;
             for (let i = 0; i < borderCentroidData.borders.length; i++) {
-                if (borderCentroidData.borders[i][0] !== Number.MAX_VALUE) {
-                    this.borderFeatureIndices[i].push(borderIndex);
+                if (borderCentroidData.borders[i]![0] !== Number.MAX_VALUE) {
+                    this.borderFeatureIndices[i]!.push(borderIndex);
                 }
             }
         }
@@ -1326,10 +1567,41 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         this.maxHeight = Math.max(this.maxHeight, height);
     }
 
+    // Pass 2 of two-pass centroid grouping: finalize shared centroids for building groups.
+    // All parts with the same building_id get an identical centroid computed from the
+    // union of all their geometries.
+    _finalizeBuildingGroups() {
+        for (const [, group] of this.buildingGroups) {
+            if (group.partIndices.length === 0) continue;
+
+            // Compute the shared centroid from accumulated data
+            const sharedBorderData = new BorderCentroidData();
+            sharedBorderData.acc = new Point(group.accX, group.accY);
+            sharedBorderData.accCount = group.accCount;
+
+            const groupCentroid = sharedBorderData.centroid();
+            const sharedCentroidXY = this.encodeCentroid(groupCentroid, group.mergedMin, group.mergedMax);
+
+            // Write the shared centroid to all non-border parts of this building
+            for (const idx of group.partIndices) {
+                const part = this.centroidData.get(idx);
+                // Don't overwrite border parts (they keep HIDDEN_CENTROID until border stitching)
+                if (part.centroidXY.x !== HIDDEN_CENTROID.x || part.centroidXY.y !== HIDDEN_CENTROID.y) {
+                    part.centroidXY = sharedCentroidXY;
+                }
+                // Update min/max to the merged bounding box so span is consistent
+                part.min = group.mergedMin;
+                part.max = group.mergedMax;
+                part.groupCentroidPos = groupCentroid;
+            }
+        }
+        this.buildingGroups.clear();
+    }
+
     sortBorders() {
         for (let i = 0; i < this.borderFeatureIndices.length; i++) {
             const borders = this.borderFeatureIndices[i];
-            borders.sort((a, b) => this.featuresOnBorder[a].borders[i][0] - this.featuresOnBorder[b].borders[i][0]);
+            borders!.sort((a, b) => this.featuresOnBorder[a]!.borders![i]![0] - this.featuresOnBorder[b]!.borders![i]![0]);
         }
     }
 
@@ -1345,71 +1617,49 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         const segmentedFeatures: Array<SegmentedFeature> = [];
 
         for (let centroidIdx = 0; centroidIdx < this.centroidData.length; centroidIdx++) {
-            const part = this.centroidData[centroidIdx];
+            const part = this.centroidData.get(centroidIdx);
             const right = +((part.min.x + part.max.x) > EXTENT);
             const bottom = +((part.min.y + part.max.y) > EXTENT);
             const subtile = bottom * 2 + (right ^ bottom);
             for (let i = 0; i < part.polygonSegLen; i++) {
                 const polySegIdx = part.polygonSegIdx + i;
-                segmentedFeatures.push({centroidIdx, subtile, polygonSegmentIdx: polySegIdx, triangleSegmentIdx: this.polygonSegments[polySegIdx].triangleSegIdx});
+                segmentedFeatures.push({centroidIdx, subtile, polygonSegmentIdx: polySegIdx, triangleSegmentIdx: this.polygonSegments[polySegIdx]!.triangleSegIdx});
             }
         }
         // Sort features based on their subtile index. Triangles can't be moved across
         // orignal segment boundaries due to different baseVertex values.
         const sortedTriangles = new TriangleIndexArray();
         segmentedFeatures.sort((a, b) => a.triangleSegmentIdx === b.triangleSegmentIdx ? a.subtile - b.subtile : a.triangleSegmentIdx - b.triangleSegmentIdx);
-        let segmentIdx = 0;
-        let segmentBeginIndex = 0;
-        let segmentEndIndex = 0;
-        for (const segmentedFeature of segmentedFeatures) {
-            if (segmentedFeature.triangleSegmentIdx !== segmentIdx) {
-                break;
-            }
-            segmentEndIndex++;
-        }
 
-        const segmentedFeaturesEndIndex = segmentedFeatures.length;
-
-        while (segmentBeginIndex !== segmentedFeatures.length) {
-            segmentIdx = segmentedFeatures[segmentBeginIndex].triangleSegmentIdx;
+        let segmentBegin = 0;
+        while (segmentBegin < segmentedFeatures.length) {
+            const segmentEnd = findTriangleSegmentEnd(segmentedFeatures, segmentBegin);
+            const segmentIdx = segmentedFeatures[segmentBegin]!.triangleSegmentIdx;
             // For each feature of this triangle segment (as in all triangles in `Segments[triSegIdx]`),
             // find the number of triangles in each subtile and construct new segments for rendering
-            let subTileIdx = 0;
-            let featuresBeginIndex = segmentBeginIndex;
-            let featuresEndIndex = segmentBeginIndex;
-
-            for (let seg = featuresBeginIndex; seg < segmentEndIndex; seg++) {
-                if (segmentedFeatures[seg].subtile !== subTileIdx) {
-                    break;
-                }
-                featuresEndIndex++;
-            }
-            while (featuresBeginIndex !== segmentEndIndex) {
-                const featuresBegin = segmentedFeatures[featuresBeginIndex];
-                subTileIdx = featuresBegin.subtile;
-                const subtileMin = this.centroidData[featuresBegin.centroidIdx].min.clone();
-                const subtileMax = this.centroidData[featuresBegin.centroidIdx].max.clone();
+            let featuresBegin = segmentBegin;
+            while (featuresBegin < segmentEnd) {
+                const featuresEnd = findSubtileEnd(segmentedFeatures, featuresBegin, segmentEnd);
+                const first = segmentedFeatures[featuresBegin]!;
+                const subtileMin = this.centroidData.get(first.centroidIdx).min.clone();
+                const subtileMax = this.centroidData.get(first.centroidIdx).max.clone();
 
                 // Add triangles of this subtile and construct a segment for rendering
                 const segment: Segment = {
-                    vertexOffset: this.segments.segments[segmentIdx].vertexOffset,
+                    vertexOffset: this.segments.segments[segmentIdx]!.vertexOffset,
                     primitiveOffset: sortedTriangles.length,
-                    vertexLength: this.segments.segments[segmentIdx].vertexLength,
+                    vertexLength: this.segments.segments[segmentIdx]!.vertexLength,
                     primitiveLength: 0,
                     sortKey: undefined,
                     vaos: {}
                 };
 
-                for (let featureIdx = featuresBeginIndex; featureIdx < featuresEndIndex; featureIdx++) {
-
-                    const feature = segmentedFeatures[featureIdx];
-                    const data = this.polygonSegments[feature.polygonSegmentIdx];
-                    const centroidMin = this.centroidData[feature.centroidIdx].min;
-                    const centroidMax = this.centroidData[feature.centroidIdx].max;
-                    const iArray = this.indexArray.uint16;
-                    for (let i = data.triangleArrayOffset; i < data.triangleArrayOffset + data.triangleCount; i++) {
-                        sortedTriangles.emplaceBack(iArray[i * 3], iArray[i * 3 + 1], iArray[i * 3 + 2]);
-                    }
+                for (let featureIdx = featuresBegin; featureIdx < featuresEnd; featureIdx++) {
+                    const feature = segmentedFeatures[featureIdx]!;
+                    const data = this.polygonSegments[feature.polygonSegmentIdx]!;
+                    const centroidMin = this.centroidData.get(feature.centroidIdx).min;
+                    const centroidMax = this.centroidData.get(feature.centroidIdx).max;
+                    appendTriangles(sortedTriangles, this.indexArray, data.triangleArrayOffset, data.triangleCount);
                     segment.primitiveLength += data.triangleCount;
                     subtileMin.x = Math.min(subtileMin.x, centroidMin.x);
                     subtileMin.y = Math.min(subtileMin.y, centroidMin.y);
@@ -1419,22 +1669,9 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                 if (segment.primitiveLength > 0) {
                     this.triangleSubSegments.push({segment, min: subtileMin, max: subtileMax});
                 }
-                featuresBeginIndex = featuresEndIndex;
-                for (let seg = featuresBeginIndex; seg < segmentEndIndex; seg++) {
-                    if (segmentedFeatures[seg].subtile !== segmentedFeatures[featuresBeginIndex].subtile) {
-                        break;
-                    }
-                    featuresEndIndex++;
-                }
+                featuresBegin = featuresEnd;
             }
-
-            segmentBeginIndex = segmentEndIndex;
-            for (let seg = segmentBeginIndex; seg < segmentedFeaturesEndIndex; seg++) {
-                if (segmentedFeatures[seg].triangleSegmentIdx !== segmentedFeatures[segmentBeginIndex].triangleSegmentIdx) {
-                    break;
-                }
-                segmentEndIndex++;
-            }
+            segmentBegin = segmentEnd;
         }
         sortedTriangles._trim();
         this.indexArray = sortedTriangles;
@@ -1479,7 +1716,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         const tileMax = [((id.canonical.x + 1) / tiles) + id.wrap, ((id.canonical.y + 1) / tiles)];
 
         const mix = (a: Array<number>, b: Array<number>, c: Array<number>): Array<number> => {
-            return [(a[0] * (1 - c[0])) + (b[0] * c[0]), (a[1] * (1 - c[1])) + (b[1] * c[1])];
+            return [lerp(a[0]!, b[0]!, c[0]!), lerp(a[1]!, b[1]!, c[1]!)];
         };
         const fracMin = [];
         const fracMax = [];
@@ -1490,11 +1727,9 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
             fracMin[1] = subSegment.min.y / EXTENT;
             fracMax[0] = subSegment.max.x / EXTENT;
             fracMax[1] = subSegment.max.y / EXTENT;
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             const aabbMin = mix(tileMin, tileMax, fracMin);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             const aabbMax = mix(tileMin, tileMax, fracMax);
-            const aabb = new Aabb([aabbMin[0], aabbMin[1], minZ], [aabbMax[0], aabbMax[1], maxZ]);
+            const aabb = new Aabb([aabbMin[0]!, aabbMin[1]!, minZ], [aabbMax[0]!, aabbMax[1]!, maxZ]);
             if (aabb.intersectsPrecise(frustum) === 0) {
                 if (activeSegment) {
                     outSegments.segments.push(activeSegment);
@@ -1515,7 +1750,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                     vertexLength: renderSegment.vertexLength,
                     primitiveOffset: renderSegment.primitiveOffset,
                     sortKey: undefined,
-                    vaos: {}
+                    vaos: renderSegment.vaos
                 };
             } else {
                 activeSegment.vertexLength += renderSegment.vertexLength;
@@ -1533,13 +1768,13 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
     // ---------------------------------------------
     //     0     0    Default, no flat roof.
     //     0     1    Hide, used to hide parts of buildings on border while expecting the other side to get loaded
-    //    >0     0    Elevation encoded to uint16 word
-    //    >0    >0    Encoded centroid position and x & y span
-    encodeCentroid(borderCentroidData: BorderCentroidData, data: PartData): Point {
-        const c = borderCentroidData.centroid();
-        const span = data.span();
-        const spanX = Math.min(7, Math.round(span.x * this.tileToMeter / 10));
-        const spanY = Math.min(7, Math.round(span.y * this.tileToMeter / 10));
+    //    >0     0         Elevation encoded to uint16 word
+    //    >0    >0 y&7!=7  Encoded centroid position and x & y span
+    //    >0    >0 y&7==7  Border elevation + position (for front-cutoff across tiles)
+    encodeCentroid(c: Point, min: Point, max: Point): Point {
+        const spanX = Math.min(7, Math.round((max.x - min.x) * this.tileToMeter / 10));
+        // Cap spanY at 6: value 7 is reserved as marker for border elevation+position encoding
+        const spanY = Math.min(6, Math.round((max.y - min.y) * this.tileToMeter / 10));
         return new Point((clamp(c.x, 1, EXTENT - 1) << 3) | spanX, (clamp(c.y, 1, EXTENT - 1) << 3) | spanY);
     }
 
@@ -1547,28 +1782,59 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
     // It is used only for synchronous lowering of splits as the centroid (not the size information in split parts) is consistent.
     encodeBorderCentroid(borderCentroidData: BorderCentroidData): Point {
         assert(borderCentroidData.borders);
-        if (!borderCentroidData.borders) return new Point(0, 0);
         const b = borderCentroidData.borders;
         const notOnBorder = Number.MAX_VALUE;
         const span = 0x6; // any non zero value since span in this is not used in shader
         assert(borderCentroidData.intersectsCount() === 1);
-        if (b[0][0] !== notOnBorder || b[1][0] !== notOnBorder) {
-            const x = (b[0][0] !== notOnBorder ? 0 : (0x1FFF << 3)) | span;
-            const index = b[0][0] !== notOnBorder ? 0 : 1;
-            return new Point(x, (((((b[index][0] + b[index][1]) / 2) | 0) << 3) | span));
+        if (b[0]![0] !== notOnBorder || b[1]![0] !== notOnBorder) {
+            const x = (b[0]![0] !== notOnBorder ? 0 : (0x1FFF << 3)) | span;
+            const index = b[0]![0] !== notOnBorder ? 0 : 1;
+            return new Point(x, (((((b[index]![0] + b[index]![1]) / 2) | 0) << 3) | span));
         } else {
-            assert(b[2][0] !== notOnBorder || b[3][0] !== notOnBorder);
-            const y = (b[2][0] !== notOnBorder ? 0 : (0x1FFF << 3)) | span;
-            const index = b[2][0] !== notOnBorder ? 2 : 3;
-            return new Point((((((b[index][0] + b[index][1]) / 2) | 0) << 3) | span), y);
+            assert(b[2]![0] !== notOnBorder || b[3]![0] !== notOnBorder);
+            const y = (b[2]![0] !== notOnBorder ? 0 : (0x1FFF << 3)) | span;
+            const index = b[2]![0] !== notOnBorder ? 2 : 3;
+            return new Point((((((b[index]![0] + b[index]![1]) / 2) | 0) << 3) | span), y);
         }
     }
 
-    showCentroid(borderCentroidData: BorderCentroidData) {
-        const c = this.centroidData[borderCentroidData.centroidDataIndex];
-        c.flags &= ~HIDDEN_BY_REPLACEMENT;
-        c.centroidXY.x = 0;
-        c.centroidXY.y = 0;
+    // sets the centroid of every part of a building, e.g. hidden border children that weren't matched directly
+    setBuildingCentroid(buildingId: number, centroidXY: Point) {
+        const data = this.centroidData.data;
+        if (!this.partsByBuildingId) {
+            // NaN ids (no numeric id before transfer) are left out: they'd break the sort and never match
+            const all = new Uint32Array(data.length);
+            let n = 0;
+            for (let i = 0; i < data.length; i++) if (!isNaN(data[i]!.buildingId)) all[n++] = i;
+            this.partsByBuildingId = all.subarray(0, n).sort((a, b) => data[a]!.buildingId - data[b]!.buildingId);
+        }
+        const order = this.partsByBuildingId;
+        let lo = 0, hi = order.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (data[order[mid]!]!.buildingId < buildingId) lo = mid + 1;
+            else hi = mid;
+        }
+        for (let k = lo; k < order.length && data[order[k]!]!.buildingId === buildingId; k++) {
+            data[order[k]!]!.centroidXY = centroidXY;
+            this.writeCentroidToBuffer(data[order[k]!]!);
+        }
+    }
+
+    showCentroid(borderCentroidData: BorderCentroidData, borderJoin: 'keep' | 'discard') {
+        const c = this.centroidData.get(borderCentroidData.centroidDataIndex);
+        // A piece on a tile corner is joined on one border and can be unmatched on the other, when
+        // the diagonal tile has no piece of this building. The unmatched pass must not throw away
+        // the reference point the join established, or that quarter of the building loses the
+        // shared position the other quarters cut off against. y&7==7 is the border encoding,
+        // which only a join writes. A neighbour at another zoom cannot be joined at all, so
+        // there the encoding is stale and must go.
+        if (borderJoin === 'keep' && (c.centroidXY.y & 7) === 7) {
+            this.writeCentroidToBuffer(c);
+            return;
+        }
+        const pos = c.groupCentroidPos;
+        c.centroidXY = pos.x !== 0 || pos.y !== 0 ? this.encodeCentroid(pos, c.min, c.max) : new Point(0, 0);
         this.writeCentroidToBuffer(c);
     }
 
@@ -1603,96 +1869,65 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         }
     }
 
-    updateReplacement(coord: OverscaledTileID, source: ReplacementSource, layerIndex: number) {
+    // Hides features replaced by landmarks or procedural buildings (when a replacement source is given), and
+    // features touching polygons of the clips affecting this layer
+    updateReplacement(coord: OverscaledTileID, source: ReplacementSource | null, clipping: LayerClipping | null) {
         const perfStartTime = PerformanceUtils.now();
+        let changed = false;
+
         // Replacement has to be re-checked if the source has been updated since last time
-        if (source.updateTime === this.replacementUpdateTime) {
+        if (source && source.updateTime !== this.replacementUpdateTime) {
+            this.replacementUpdateTime = source.updateTime;
+
+            // Check if replacements have changed
+            const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped());
+            if (!regionsEquals(this.activeReplacements, newReplacements)) {
+                this.activeReplacements = newReplacements;
+                changed = true;
+            }
+        }
+
+        // Clipping has to be re-checked when the clips, their polygons or their coverage changed
+        const clips = clipping ? clipping.clips : null;
+        const clipVersion = clipping ? clipping.clipIndex.getVersion(clips) : 0;
+        if (clips !== this.activeClips || clipVersion !== this.clipVersion) {
+            this.activeClips = clips;
+            this.clipVersion = clipVersion;
+            this.activeTileClipping = clipping ? clipping.clipIndex.getTileClipping(clips, coord.toUnwrapped()) : null;
+            changed = true;
+        }
+
+        if (!changed) {
             return;
         }
-        this.replacementUpdateTime = source.updateTime;
-
-        // Check if replacements have changed
-        const newReplacements = source.getReplacementRegionsForTile(coord.toUnwrapped());
-        if (regionsEquals(this.activeReplacements, newReplacements)) {
-            return;
-        }
-
-        this.activeReplacements = newReplacements;
 
         if (this.centroidVertexArray.length === 0) {
             this.createCentroidsBuffer();
         } else {
             for (const centroid of this.centroidData) {
-                centroid.flags &= ~HIDDEN_BY_REPLACEMENT;
+                centroid.flags &= ~(HIDDEN_BY_REPLACEMENT | HIDDEN_BY_CLIP);
             }
         }
 
         const transformedVertices: Array<Point> = [];
 
-        // Hide all centroids that are overlapping with footprints from the replacement source
-        for (const region of this.activeReplacements) {
-            if ((region.order < layerIndex)) continue; // fill-extrusions always get removed. This will be separated (similar to symbol and model) in future.
-
-            // Apply slight padding to fill extrusion footprints. This reduces false positives where two adjacent lines
-            // would be reported overlapping due to limited precision (16 bit) of tile units.
-            const padding = Math.max(1.0, Math.pow(2.0, region.footprintTileId.canonical.z - coord.canonical.z));
-
-            if (region.footprint.buildingIds) {
-                for (const centroid of this.centroidData) {
-                    if (centroid.flags & HIDDEN_BY_REPLACEMENT) {
-                        continue;
-                    }
-                    if (region.min.x > centroid.max.x || centroid.min.x > region.max.x) {
-                        continue;
-                    } else if (region.min.y > centroid.max.y || centroid.min.y > region.max.y) {
-                        continue;
-                    }
-                    if (region.footprint.buildingIds.has(centroid.buildingId)) {
-                        centroid.flags |= HIDDEN_BY_REPLACEMENT;
-                    }
-                }
-            } else {
-                for (const centroid of this.centroidData) {
-                    if (centroid.flags & HIDDEN_BY_REPLACEMENT) {
-                        continue;
-                    }
-
-                    // Perform a quick aabb-aabb check to determine
-                    // whether a more precise check is required
-                    if (region.min.x > centroid.max.x || centroid.min.x > region.max.x) {
-                        continue;
-                    } else if (region.min.y > centroid.max.y || centroid.min.y > region.max.y) {
-                        continue;
-                    }
-
-                    for (let i = 0; i < centroid.footprintSegLen; i++) {
-                        const seg = this.footprintSegments[centroid.footprintSegIdx + i];
-
-                        // Transform vertices to footprint's coordinate space
-                        transformedVertices.length = 0;
-
-                        transformFootprintVertices(
-                                this.footprintVertices,
-                                seg.vertexOffset,
-                                seg.vertexCount,
-                                region.footprintTileId.canonical,
-                                coord.canonical,
-                                transformedVertices);
-
-                        if (footprintTrianglesIntersect(
-                                region.footprint,
-                                transformedVertices,
-                                this.footprintIndices.uint16,
-                                seg.indexOffset,
-                                seg.indexCount,
-                                -seg.vertexOffset,
-                                -padding)) {
-                            centroid.flags |= HIDDEN_BY_REPLACEMENT;
-                            break;
-                        }
-                    }
+        // Clipped features are flagged as such, which also excludes them from queries
+        const tileClipping = this.activeTileClipping;
+        if (tileClipping) {
+            for (const region of tileClipping.excludeRegions) {
+                this._hideCentroidsOverlapping(coord, region, HIDDEN_BY_CLIP | HIDDEN_BY_REPLACEMENT, transformedVertices);
+            }
+            for (const centroid of this.centroidData) {
+                if (centroid.flags & HIDDEN_BY_CLIP) continue;
+                if (tileClipping.isCenterClipped((centroid.min.x + centroid.max.x) / 2, (centroid.min.y + centroid.max.y) / 2)) {
+                    centroid.flags |= HIDDEN_BY_CLIP | HIDDEN_BY_REPLACEMENT;
                 }
             }
+        }
+
+        // Fill-extrusions are always replaced by landmarks and procedural buildings, regardless of order
+        for (const region of this.activeReplacements) {
+            this._hideCentroidsOverlapping(coord, region, HIDDEN_BY_REPLACEMENT, transformedVertices);
         }
 
         for (const centroid of this.centroidData) {
@@ -1704,18 +1939,82 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         PerformanceUtils.measureWithDetails(PerformanceUtils.GROUP_COMMON, "FillExtrusionBucket.updateReplacement", "FillExtrusion", perfStartTime);
     }
 
+    // Hides all centroids that are overlapping with a footprint
+    _hideCentroidsOverlapping(coord: OverscaledTileID, region: {min: Point; max: Point; footprint: Footprint; footprintTileId: UnwrappedTileID}, flags: number, transformedVertices: Array<Point>) {
+        // Apply slight padding to fill extrusion footprints. This reduces false positives where two adjacent lines
+        // would be reported overlapping due to limited precision (16 bit) of tile units.
+        const padding = Math.max(1.0, Math.pow(2.0, region.footprintTileId.canonical.z - coord.canonical.z));
+
+        if (region.footprint.buildingIds) {
+            for (const centroid of this.centroidData) {
+                if (centroid.flags & HIDDEN_BY_REPLACEMENT) {
+                    continue;
+                }
+                if (region.min.x > centroid.max.x || centroid.min.x > region.max.x) {
+                    continue;
+                } else if (region.min.y > centroid.max.y || centroid.min.y > region.max.y) {
+                    continue;
+                }
+                if (region.footprint.buildingIds.has(centroid.buildingId)) {
+                    centroid.flags |= flags;
+                }
+            }
+        } else {
+            for (const centroid of this.centroidData) {
+                if (centroid.flags & HIDDEN_BY_REPLACEMENT) {
+                    continue;
+                }
+
+                // Perform a quick aabb-aabb check to determine
+                // whether a more precise check is required
+                if (region.min.x > centroid.max.x || centroid.min.x > region.max.x) {
+                    continue;
+                } else if (region.min.y > centroid.max.y || centroid.min.y > region.max.y) {
+                    continue;
+                }
+
+                for (let i = 0; i < centroid.footprintSegLen; i++) {
+                    const seg = this.footprintSegments.get(centroid.footprintSegIdx + i);
+
+                    // Transform vertices to footprint's coordinate space
+                    transformedVertices.length = 0;
+
+                    transformFootprintVertices(
+                            this.footprintVertices,
+                            seg.vertexOffset,
+                            seg.vertexCount,
+                            region.footprintTileId.canonical,
+                            coord.canonical,
+                            transformedVertices);
+
+                    if (footprintTrianglesIntersect(
+                            region.footprint,
+                            transformedVertices,
+                            this.footprintIndices.uint16,
+                            seg.indexOffset,
+                            seg.indexCount,
+                            -seg.vertexOffset,
+                            -padding)) {
+                        centroid.flags |= flags;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     footprintContainsPoint(x: number, y: number, centroid: PartData): boolean {
         let c = false;
         for (let s = 0; s < centroid.footprintSegLen; s++) {
-            const seg = this.footprintSegments[centroid.footprintSegIdx + s];
+            const seg = this.footprintSegments.get(centroid.footprintSegIdx + s);
             let startRing = 0;
             for (const endRing of seg.ringIndices) {
                 for (let i = startRing, j = endRing + startRing - 1; i < endRing + startRing; j = i++) {
-                    const x1 = this.footprintVertices.int16[(i + seg.vertexOffset) * 2 + 0];
-                    const y1 = this.footprintVertices.int16[(i + seg.vertexOffset) * 2 + 1];
+                    const x1 = this.footprintVertices.int16[(i + seg.vertexOffset) * 2 + 0]!;
+                    const y1 = this.footprintVertices.int16[(i + seg.vertexOffset) * 2 + 1]!;
                     const x2 = this.footprintVertices.int16[(j + seg.vertexOffset) * 2 + 0];
-                    const y2 = this.footprintVertices.int16[(j + seg.vertexOffset) * 2 + 1];
-                    if (((y1 > y) !== (y2 > y)) && (x < ((x2 - x1) * (y - y1) / (y2 - y1) + x1))) {
+                    const y2 = this.footprintVertices.int16[(j + seg.vertexOffset) * 2 + 1]!;
+                    if (((y1 > y) !== (y2 > y)) && (x < ((x2! - x1) * (y - y1) / (y2 - y1) + x1))) {
                         c = !c;
                     }
                 }
@@ -1733,45 +2032,97 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         let hidden = true;
         assert(x > -EXTENT && y > -EXTENT && x < 2 * EXTENT && y < 2 * EXTENT);
         const lookupKey = (x + EXTENT) * 4 * EXTENT + (y + EXTENT);
-        if (this.partLookup.hasOwnProperty(lookupKey)) {
-            const centroid = this.partLookup[lookupKey];
-            return centroid ? {height: centroid.height, hidden: !!(centroid.flags & HIDDEN_BY_REPLACEMENT)} : undefined;
+        this.partLookup ??= new Map();
+        const cached = this.partLookup.get(lookupKey);
+        if (cached !== undefined) {
+            return cached ? {height: cached.height, hidden: !!(cached.flags & HIDDEN_BY_REPLACEMENT)} : undefined;
         }
-        for (const centroid of this.centroidData) {
-            // Perform a quick aabb-aabb check to determine
-            // whether a more precise check is required
-            if (x > centroid.max.x || centroid.min.x > x || y > centroid.max.y || centroid.min.y > y) {
-                continue;
-            }
+        // Hot path: scan the packed Float64Array for the aabb + height filter
+        // (those fields are immutable post-populate, so the buffer is
+        // authoritative). Only materialize the PartData for the rare hit that
+        // passes — footprintContainsPoint needs it, and `flags` can still be
+        // mutated on the main thread so we must read it from the object.
+        const buf = this.centroidData.buffer!;
+        const n = this.centroidData.length;
+        for (let i = 0; i < n; i++) {
+            const o = i * PART_DATA_STRIDE;
+            if (x > buf[o + 4]! || buf[o + 2]! > x || y > buf[o + 5]! || buf[o + 3]! > y) continue;
 
-            if (centroid.height <= height) {
-                continue;
-            }
+            const h = buf[o + 13]!;
+            if (h <= height) continue;
 
+            const centroid = this.centroidData.get(i);
             if (this.footprintContainsPoint(x, y, centroid)) {
-                height = centroid.height;
-                this.partLookup[lookupKey] = centroid;
+                height = h;
+                this.partLookup.set(lookupKey, centroid);
                 hidden = !!(centroid.flags & HIDDEN_BY_REPLACEMENT);
             }
         }
         if (height === Number.NEGATIVE_INFINITY) {
             // nothing found, cache that info too.
-            this.partLookup[lookupKey] = undefined;
+            this.partLookup.set(lookupKey, null);
             return;
         }
         return {height, hidden};
     }
 }
 
+function findTriangleSegmentEnd(features: Array<SegmentedFeature>, begin: number): number {
+    const triangleSegmentIdx = features[begin]!.triangleSegmentIdx;
+    let i = begin + 1;
+    while (i < features.length && features[i]!.triangleSegmentIdx === triangleSegmentIdx) i++;
+    return i;
+}
+
+function findSubtileEnd(features: Array<SegmentedFeature>, begin: number, end: number): number {
+    const subtile = features[begin]!.subtile;
+    let i = begin + 1;
+    while (i < end && features[i]!.subtile === subtile) i++;
+    return i;
+}
+
+function appendTriangles(dst: TriangleIndexArray, src: TriangleIndexArray, triangleOffset: number, triangleCount: number) {
+    if (triangleCount === 0) return;
+    const begin = dst.length;
+    dst.resize(begin + triangleCount);
+    dst.uint16.set(src.uint16.subarray(triangleOffset * 3, (triangleOffset + triangleCount) * 3), begin * 3);
+}
+
+// Unit vector from `from` to `to`, falling back to `fallback` when the two points coincide
+function getEdgeDirection(from: Point, to: Point, fallback: Point): Point {
+    return from.equals(to) ? fallback : to.sub(from)._unit();
+}
+
+// Normal of the edge from `from` to `to`, falling back to `fallback` when the two points coincide.
+function getEdgeNormal(from: Point, to: Point, fallback: Point): Point {
+    return from.equals(to) ? fallback : to.sub(from)._perp()._unit();
+}
+
+// Bisector of na and nb, falling back to na when they're exactly opposite
+// where the bisector would otherwise be a divide-by-zero
+function getBisector(na: Point, nb: Point): Point {
+    const sum = na.add(nb);
+    const mag = sum.mag();
+    return mag === 0 ? na : sum.div(mag);
+}
+
 function getCosHalfAngle(na: Point, nb: Point) {
-    const nm = na.add(nb)._unit();
-    const cosHalfAngle = na.x * nm.x + na.y * nm.y;
-    return cosHalfAngle;
+    const nm = getBisector(na, nb);
+    return na.x * nm.x + na.y * nm.y;
 }
 
 function getRoundedEdgeOffset(p0: Point, p1: Point, p2: Point, edgeRadius: number) {
-    const na = p1.sub(p0)._perp()._unit();
-    const nb = p2.sub(p1)._perp()._unit();
+    // p0 can coincide with p1
+    // fall back to the other edge's normal rather than dividing by zero.
+    let na: Point;
+    let nb: Point;
+    if (p0.equals(p1)) {
+        nb = getEdgeNormal(p1, p2, new Point(0, 0));
+        na = nb;
+    } else {
+        na = p1.sub(p0)._perp()._unit();
+        nb = getEdgeNormal(p1, p2, na);
+    }
     const cosHalfAngle = getCosHalfAngle(na, nb);
     return _getRoundedEdgeOffset(p0, p1, p2, cosHalfAngle, edgeRadius);
 }
@@ -1781,9 +2132,10 @@ function _getRoundedEdgeOffset(p0: Point, p1: Point, p2: Point, cosHalfAngle: nu
     return Math.min(p0.dist(p1) / 3, p1.dist(p2) / 3, edgeRadius * sinHalfAngle / cosHalfAngle);
 }
 
-register(FillExtrusionBucket, 'FillExtrusionBucket', {omit: ['layers', 'features']});
+register(FillExtrusionBucket, 'FillExtrusionBucket', {omit: ['layers', 'features', 'polygonSegments']});
 register(PartData, 'PartData');
-register(FootprintSegment, 'FootprintSegment');
+register(PartDataArray, 'PartDataArray');
+register(FootprintSegmentArray, 'FootprintSegmentArray');
 register(BorderCentroidData, 'BorderCentroidData');
 register(GroundEffect, 'GroundEffect');
 
@@ -1881,8 +2233,8 @@ function transformFootprintVertices(vertices: PosArray, offset: number, count: n
         let x = vertices.int16[(i + offset) * 2 + 0];
         let y = vertices.int16[(i + offset) * 2 + 1];
 
-        x = (x + centroidId.x * EXTENT) * zDiff - footprintId.x * EXTENT;
-        y = (y + centroidId.y * EXTENT) * zDiff - footprintId.y * EXTENT;
+        x = (x! + centroidId.x * EXTENT) * zDiff - footprintId.x * EXTENT;
+        y = (y! + centroidId.y * EXTENT) * zDiff - footprintId.y * EXTENT;
 
         out.push(new Point(x, y));
     }

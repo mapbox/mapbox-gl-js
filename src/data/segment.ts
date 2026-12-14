@@ -10,9 +10,11 @@ export type Segment = {
     primitiveOffset: number;
     vertexLength: number;
     primitiveLength: number;
+    // per layer, then per program: shadow and color passes draw the same segments with different programs
     vaos: {
-        [_: string]: VertexArrayObject;
+        [_: string]: Map<WebGLProgram, VertexArrayObject>;
     };
+    batchIndex?: number; // UBO batch index for symbol batching
 };
 
 class SegmentVector {
@@ -28,10 +30,13 @@ class SegmentVector {
         vertexArrayLength: number,
         indexArrayLength: number,
         sortKey?: number,
+        batchIndex?: number,
     ): Segment {
-        let segment: Segment = this.segments[this.segments.length - 1];
+        let segment: Segment | undefined = this.segments.at(-1);
         if (numVertices > SegmentVector.MAX_VERTEX_ARRAY_LENGTH) warnOnce(`Max vertices per segment is ${SegmentVector.MAX_VERTEX_ARRAY_LENGTH}: bucket requested ${numVertices}`);
-        if (!segment || segment.vertexLength + numVertices > SegmentVector.MAX_VERTEX_ARRAY_LENGTH || segment.sortKey !== sortKey) {
+        // Force new segment if batch index differs (for UBO batching)
+        const batchIndexDiffers = batchIndex !== undefined && segment && segment.batchIndex !== undefined && segment.batchIndex !== batchIndex;
+        if (!segment || segment.vertexLength + numVertices > SegmentVector.MAX_VERTEX_ARRAY_LENGTH || segment.sortKey !== sortKey || batchIndexDiffers) {
             segment = {
                 vertexOffset: vertexArrayLength,
                 primitiveOffset: indexArrayLength,
@@ -39,6 +44,7 @@ class SegmentVector {
                 primitiveLength: 0
             } as Segment;
             if (sortKey !== undefined) segment.sortKey = sortKey;
+            if (batchIndex !== undefined) segment.batchIndex = batchIndex;
             this.segments.push(segment);
         }
         return segment;
@@ -49,8 +55,9 @@ class SegmentVector {
         layoutVertexArray: StructArray,
         indexArray: StructArray,
         sortKey?: number,
+        batchIndex?: number,
     ): Segment {
-        return this._prepareSegment(numVertices, layoutVertexArray.length, indexArray.length, sortKey);
+        return this._prepareSegment(numVertices, layoutVertexArray.length, indexArray.length, sortKey, batchIndex);
     }
 
     get(): Array<Segment> {
@@ -60,7 +67,7 @@ class SegmentVector {
     destroy() {
         for (const segment of this.segments) {
             for (const k in segment.vaos) {
-                segment.vaos[k].destroy();
+                for (const vao of segment.vaos[k]!.values()) vao.destroy();
             }
         }
     }
@@ -80,6 +87,7 @@ class SegmentVector {
             sortKey: 0
         }]);
     }
+
 }
 
 /*

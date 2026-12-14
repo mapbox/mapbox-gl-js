@@ -1,4 +1,4 @@
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import Point from '@mapbox/point-geometry';
 import * as DOM from '../util/dom';
 import LngLat from '../geo/lng_lat';
@@ -15,6 +15,8 @@ import type Popup from './popup';
 import type {LngLatLike} from '../geo/lng_lat';
 import type {MapEventOf, MapMouseEvent, MapTouchEvent} from './events';
 import type {PointLike} from '../types/point-like';
+
+const WHITESPACE_RE = /\s+/;
 
 export type MarkerOptions = {
     element?: HTMLElement;
@@ -85,11 +87,11 @@ export default class Marker extends Evented<MarkerEvents> {
     _offset: Point;
     _element: HTMLElement;
     _popup: Popup | null | undefined;
-    _lngLat: LngLat;
+    _lngLat!: LngLat;
     _pos: Point | null | undefined;
     _color: string;
     _scale: number;
-    _defaultMarker: boolean;
+    _defaultMarker!: boolean;
     _draggable: boolean;
     _clickTolerance: number;
     _isDragging: boolean;
@@ -101,17 +103,20 @@ export default class Marker extends Evented<MarkerEvents> {
     _rotationAlignment: string;
     _originalTabIndex: string | null | undefined; // original tabindex of _element
     _fadeTimer: number | null | undefined;
-    _updateFrameId: number;
+    _updateFrameId!: number;
     _updateMoving: () => void;
     _occludedOpacity: number;
     _altitude: number;
+    _pointerEvents?: string | null;
+    _svgElement!: Element;
+    _shadowElement!: Element;
 
     constructor(options?: MarkerOptions, legacyOptions?: MarkerOptions) {
         super();
         // For backward compatibility -- the constructor used to accept the element as a
         // required first argument, before it was made optional.
         if (options instanceof HTMLElement || legacyOptions) {
-            options = Object.assign({element: options}, legacyOptions);
+            options = {element: options as HTMLElement, ...legacyOptions};
         }
 
         bindAll([
@@ -142,14 +147,15 @@ export default class Marker extends Evented<MarkerEvents> {
         this._scale = scale;
         this._draggable = draggable;
         this._clickTolerance = clickTolerance;
-        this._rotation = rotation;
-        this._rotationAlignment = rotationAlignment;
-        this._pitchAlignment = pitchAlignment;
-        this._occludedOpacity = occludedOpacity;
-        this._altitude = altitude;
+        this._rotation = rotation!;
+        this._rotationAlignment = rotationAlignment!;
+        this._pitchAlignment = pitchAlignment!;
+        this._occludedOpacity = occludedOpacity!;
+        this._altitude = altitude!;
 
         this._state = 'inactive';
         this._isDragging = false;
+        this._pointerEvents = null;
         this._updateMoving = () => this._update(true);
 
         if (!options || !options.element) {
@@ -172,11 +178,9 @@ export default class Marker extends Evented<MarkerEvents> {
         if (!this._element.hasAttribute('aria-label')) {
             this._element.setAttribute('aria-label', 'Map marker');
         }
-
         if (!this._element.hasAttribute('role')) {
             this._element.setAttribute('role', 'img');
         }
-
         this._element.classList.add('mapboxgl-marker');
         this._element.addEventListener('dragstart', (e: DragEvent) => {
             e.preventDefault();
@@ -190,8 +194,9 @@ export default class Marker extends Evented<MarkerEvents> {
             classList.remove(`mapboxgl-marker-anchor-${key}`);
         }
         classList.add(`mapboxgl-marker-anchor-${this._anchor}`);
-        const classNames = options && options.className ? options.className.trim().split(/\s+/) : [];
-        classList.add(...classNames);
+        if (options && options.className) {
+            classList.add(...options.className.trim().split(WHITESPACE_RE));
+        }
 
         this._popup = null;
     }
@@ -212,12 +217,18 @@ export default class Marker extends Evented<MarkerEvents> {
             width: `${DEFAULT_WIDTH * this._scale}px`,
             viewBox: `0 0 ${DEFAULT_WIDTH} ${DEFAULT_HEIGHT}`
         }, element);
+        this._svgElement = svg;
 
+        // Shadow gradient defs live permanently — they are invisible and zero-cost.
+        const gradient = DOM.createSVG('radialGradient', {id: 'shadowGradient'}, DOM.createSVG('defs', {}, svg));
+        DOM.createSVG('stop', {offset: '10%', 'stop-opacity': 0.4}, gradient);
+        DOM.createSVG('stop', {offset: '100%', 'stop-opacity': 0.05}, gradient);
+
+        // The shadow ellipse is the only painted shadow element; toggled by setAltitude.
+        const shadowEllipse = DOM.createSVG('ellipse', {cx: 13.5, cy: 34.8, rx: 10.5, ry: 5.25, fill: 'url(#shadowGradient)'});
+        this._shadowElement = shadowEllipse;
         if (this._altitude === 0) {
-            const gradient = DOM.createSVG('radialGradient', {id: 'shadowGradient'}, DOM.createSVG('defs', {}, svg));
-            DOM.createSVG('stop', {offset: '10%', 'stop-opacity': 0.4}, gradient);
-            DOM.createSVG('stop', {offset: '100%', 'stop-opacity': 0.05}, gradient);
-            DOM.createSVG('ellipse', {cx: 13.5, cy: 34.8, rx: 10.5, ry: 5.25, fill: 'url(#shadowGradient)'}, svg); // shadow
+            svg.insertBefore(shadowEllipse, svg.firstChild);
         }
 
         DOM.createSVG('path', { // marker shape
@@ -348,12 +359,20 @@ export default class Marker extends Evented<MarkerEvents> {
     setAltitude(altitude: number): this {
         if (altitude === this._altitude) return this;
 
-        // recreate marker if the altitude is changing from 0 to non-zero or vice versa
-        if (this._defaultMarker && ((this._altitude === 0 && altitude !== 0) || (this._altitude !== 0 && altitude === 0))) {
-            this._element = this._createDefaultMarker();
+        const previousAltitude = this._altitude;
+        this._altitude = (altitude || defaultOptions.altitude)!;
+
+        // toggle shadow ellipse when altitude crosses zero in either direction
+        // (the ground shadow is only visible at altitude 0)
+        const crossesZero = (previousAltitude === 0) !== (this._altitude === 0);
+        if (this._defaultMarker && crossesZero) {
+            if (this._altitude === 0) {
+                this._svgElement.insertBefore(this._shadowElement, this._svgElement.firstChild);
+            } else {
+                this._shadowElement.remove();
+            }
         }
 
-        this._altitude = altitude || defaultOptions.altitude;
         this._update();
         return this;
     }
@@ -531,13 +550,18 @@ export default class Marker extends Evented<MarkerEvents> {
             opacity = 0;
         } else {
             opacity = 1 - map._queryFogOpacity(mapLocation);
-            if (map.transform._terrainEnabled() && map.getTerrain() && this._behindTerrain()) {
+            if (map.transform._terrainEnabled() && map.style && map.style.hasTerrain() && this._behindTerrain()) {
                 opacity *= this._occludedOpacity;
             }
         }
 
         this._element.style.opacity = `${opacity}`;
-        this._element.style.pointerEvents = opacity > 0 ? 'auto' : 'none';
+        const currentPointerEvents = this._element.style.pointerEvents;
+        const isUnmanaged = this._pointerEvents === null ? currentPointerEvents === '' : currentPointerEvents === this._pointerEvents;
+        if (isUnmanaged) {
+            this._pointerEvents = opacity > 0 ? 'auto' : 'none';
+            this._element.style.pointerEvents = this._pointerEvents;
+        }
         if (this._popup) {
             this._popup._setOpacity(opacity);
         }
@@ -662,7 +686,7 @@ export default class Marker extends Evented<MarkerEvents> {
                 this._updateDOM();
             }
 
-            if ((map._showingGlobe() || map.getTerrain() || map.getFog()) && !this._fadeTimer) {
+            if ((map._showingGlobe() || (map.style && map.style.hasTerrain()) || map.getFog()) && !this._fadeTimer) {
 
                 this._fadeTimer = window.setTimeout(this._evaluateOpacity.bind(this), 60);
             }
@@ -892,7 +916,7 @@ export default class Marker extends Evented<MarkerEvents> {
      * marker.setRotation(45);
      */
     setRotation(rotation: number): this {
-        this._rotation = rotation || defaultOptions.rotation;
+        this._rotation = (rotation || defaultOptions.rotation)!;
         this._update();
         return this;
     }
@@ -917,7 +941,7 @@ export default class Marker extends Evented<MarkerEvents> {
      * marker.setRotationAlignment('viewport');
      */
     setRotationAlignment(alignment: string): this {
-        this._rotationAlignment = alignment || defaultOptions.rotationAlignment;
+        this._rotationAlignment = (alignment || defaultOptions.rotationAlignment)!;
         this._update();
         return this;
     }
@@ -946,7 +970,7 @@ export default class Marker extends Evented<MarkerEvents> {
      * marker.setPitchAlignment('map');
      */
     setPitchAlignment(alignment: string): this {
-        this._pitchAlignment = alignment || defaultOptions.pitchAlignment;
+        this._pitchAlignment = (alignment || defaultOptions.pitchAlignment)!;
         this._update();
         return this;
     }
@@ -975,7 +999,7 @@ export default class Marker extends Evented<MarkerEvents> {
      * marker.setOccludedOpacity(0.3);
      */
     setOccludedOpacity(opacity: number): this {
-        this._occludedOpacity = opacity || defaultOptions.occludedOpacity;
+        this._occludedOpacity = (opacity || defaultOptions.occludedOpacity)!;
         this._update();
         return this;
     }

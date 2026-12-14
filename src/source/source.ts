@@ -2,15 +2,13 @@ import {bindAll} from '../util/util';
 import vector from '../source/vector_tile_source';
 import raster from '../source/raster_tile_source';
 import rasterDem from '../source/raster_dem_tile_source';
-import rasterArray from '../source/raster_array_tile_source';
 import geojson from '../source/geojson_source';
 import video from '../source/video_source';
 import image from '../source/image_source';
 import canvas from '../source/canvas_source';
 import custom from '../source/custom_source';
-import model from '../../3d-style/source/model_source';
-import tiled3DModel from '../../3d-style/source/tiled_3d_model_source';
 
+import type {SourceRasterLayer, SourceVectorLayer} from '../types/tilejson';
 import type {CanonicalTileID, OverscaledTileID} from './tile_id';
 import type Tile from './tile';
 import type Dispatcher from '../util/dispatcher';
@@ -22,27 +20,11 @@ import type {Callback} from '../types/callback';
 import type {MapEvents} from '../ui/events';
 import type {SourceSpecification} from '../style-spec/types';
 import type {CustomSourceInterface} from '../source/custom_source';
+import type {CanvasSourceSpecification} from '../source/canvas_source';
 
 export type {Source};
 
 export type SourceEvents = Pick<MapEvents, 'data' | 'dataloading' | 'error'>;
-
-export type SourceRasterLayer = {
-    id: string;
-    maxzoom?: number;
-    minzoom?: number;
-    fields?: {
-        bands?: Array<string | number>;
-        range?: [number, number];
-    };
-};
-
-export type SourceVectorLayer = {
-    id: string;
-    source?: string;
-    maxzoom?: number;
-    minzoom?: number;
-};
 
 /**
  * The `Source` interface must be implemented by each source type, including "core" types like `vector`, `raster`,
@@ -53,7 +35,7 @@ export type SourceVectorLayer = {
  * @param {string} id The id for the source. Must not be used by any existing source.
  * @param {Object} options Source options, specific to the source type (except for `options.type`, which is always
  * required).
- * @param {string} options.type The source type, matching the value of `name` used in {@link Style#addSourceType}.
+ * @param {string} options.type The source type.
  * @param {Dispatcher} dispatcher A {@link Dispatcher} instance, which can be used to send messages to the workers.
  *
  * @fires Map.event:data Fires `data` with `{dataType: 'source', sourceDataType: 'metadata'}`
@@ -112,49 +94,40 @@ export interface ISource<T = Source['type']> extends Evented<SourceEvents> {
     readonly _clear?: () => void;
 }
 
-type SourceStatics = {
-    /*
-     * An optional URL to a script which, when run by a Worker, registers a {@link WorkerSource}
-     * implementation for this Source type by calling `self.registerWorkerSource(workerSource: WorkerSource)`.
-     */
-    workerSourceURL?: string;
-};
-
-export type SourceClass = Class<ISource> & SourceStatics;
-
-const sourceTypes: Record<Source['type'], Class<ISource>> = {
+const sourceTypes = {
     vector,
     raster,
     'raster-dem': rasterDem,
-    'raster-array': rasterArray,
     geojson,
     video,
     image,
-    model,
-    'batched-model': tiled3DModel,
     canvas,
     custom
-};
+} as Partial<Record<Source['type'], Class<ISource>>>;
 
-export type SourceType = keyof typeof sourceTypes;
+export type SourceType = Source['type'];
 
 /*
  * Creates a tiled data source instance given an options object.
  *
  * @param id
  * @param {Object} source A source definition object compliant with
- * [`mapbox-gl-style-spec`](https://www.mapbox.com/mapbox-gl-style-spec/#sources) or, for a third-party source type,
-  * with that type's requirements.
+ * [`mapbox-gl-style-spec`](https://www.mapbox.com/mapbox-gl-style-spec/#sources).
  * @param {Dispatcher} dispatcher
  * @returns {Source}
  */
 export const create = function (
     id: string,
-    specification: SourceSpecification | CustomSourceInterface<unknown>,
+    specification: SourceSpecification | CanvasSourceSpecification | CustomSourceInterface<unknown>,
     dispatcher: Dispatcher,
     eventedParent: Evented,
 ): Source {
-    const source = new sourceTypes[specification.type](id, specification, dispatcher, eventedParent) as Source;
+    const SourceType = getType(specification.type);
+    if (!SourceType) {
+        throw new Error(`Unknown source type "${specification.type}"`);
+    }
+
+    const source = new SourceType(id, specification, dispatcher, eventedParent) as Source;
 
     if (source.id !== id) {
         throw new Error(`Expected Source id to be ${id} instead of ${source.id}`);
@@ -164,14 +137,10 @@ export const create = function (
     return source;
 };
 
-export const getType = function (name: string): Class<ISource> {
-    return sourceTypes[name as Source['type']];
+export const getType = function (name: string): Class<ISource> | undefined {
+    return Object.hasOwn(sourceTypes, name) ? sourceTypes[name as Source['type']] : undefined;
 };
 
 export const setType = function (name: string, type: Class<ISource>) {
-    sourceTypes[name] = type;
+    sourceTypes[name as Source['type']] = type;
 };
-
-export interface Actor {
-    send: (type: string, data: unknown, callback: Callback<unknown>) => void;
-}

@@ -2,13 +2,16 @@
   "version": 8,
    "metadata": {
     "test": {
-      "allowed": 0.00055,
+      
       "width": 256,
       "height": 256,
       "operations": [
         ["wait"],
         ["setZoom", 17.7],
         ["wait", 10.0]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.00055}
       ]
     }
   },

@@ -1,6 +1,5 @@
 import browser from '../util/browser';
 import {Placement} from '../symbol/placement';
-import {PerformanceUtils} from '../util/performance';
 import {makeFQID} from '../util/fqid';
 
 import type Transform from '../geo/transform';
@@ -10,6 +9,10 @@ import type Tile from '../source/tile';
 import type {BucketPart} from '../symbol/placement';
 import type {FogState} from './fog_helpers';
 import type BuildingIndex from '../source/building_index';
+import type {CollisionDetector} from '../symbol/placement_algorithm';
+
+// Frame time budget (ms) for incremental placement before pausing to the next frame.
+const COLLISION_TIME_BUDGET_MS = 2;
 
 class LayerPlacement {
     _sortAcrossTiles: boolean;
@@ -33,14 +36,13 @@ class LayerPlacement {
         placement: Placement,
         showCollisionBoxes: boolean,
         styleLayer: TypedStyleLayer,
-        shouldPausePlacement: () => boolean,
-        scaleFactor: number
+        shouldPausePlacement: () => boolean
     ): boolean {
         const bucketParts = this._bucketParts;
 
         while (this._currentTileIndex < tiles.length) {
             const tile = tiles[this._currentTileIndex];
-            placement.getBucketParts(bucketParts, styleLayer, tile, this._sortAcrossTiles, scaleFactor);
+            placement.getBucketParts(bucketParts, styleLayer, tile!, this._sortAcrossTiles);
 
             this._currentTileIndex++;
             if (shouldPausePlacement()) {
@@ -50,12 +52,12 @@ class LayerPlacement {
 
         if (this._sortAcrossTiles) {
             this._sortAcrossTiles = false;
-            bucketParts.sort((a, b) => (a.sortKey) - (b.sortKey));
+            bucketParts.sort((a, b) => (a.sortKey)! - (b.sortKey)!);
         }
 
         while (this._currentPartIndex < bucketParts.length) {
             const bucketPart = bucketParts[this._currentPartIndex];
-            placement.placeLayerBucketPart(bucketPart, this._seenCrossTileIDs, showCollisionBoxes, bucketPart.symbolInstanceStart === 0, scaleFactor);
+            placement.placeLayerBucketPart(bucketPart!, this._seenCrossTileIDs, showCollisionBoxes);
             this._currentPartIndex++;
             if (shouldPausePlacement()) {
                 return true;
@@ -66,46 +68,72 @@ class LayerPlacement {
 }
 
 class PauseablePlacement {
-    placement: Placement;
-    _done: boolean;
-    _currentPlacementIndex: number;
-    _forceFullPlacement: boolean;
-    _showCollisionBoxes: boolean;
+    placement!: Placement;
+    _done!: boolean;
+    _currentPlacementIndex!: number;
+    _forceFullPlacement!: boolean;
+    _showCollisionBoxes!: boolean;
     _inProgressLayer: LayerPlacement | null | undefined;
+    _fadeDuration!: number;
+    _retiredCI: CollisionDetector | null = null;
 
-    constructor(transform: Transform, order: Array<string>,
-                forceFullPlacement: boolean,
-                showCollisionBoxes: boolean,
-                fadeDuration: number,
-                crossSourceCollisions: boolean,
-                prevPlacement?: Placement,
-                fogState?: FogState | null,
-                buildingIndex?: BuildingIndex | null
-    ) {
-        this.placement = new Placement(transform, fadeDuration, crossSourceCollisions, prevPlacement, fogState, buildingIndex);
+    startNewPlacement(
+        transform: Transform,
+        order: Array<string>,
+        showCollisionBoxes: boolean,
+        fadeDuration: number,
+        crossSourceCollisions: boolean,
+        prevPlacement?: Placement,
+        fogState?: FogState | null,
+        buildingIndex?: BuildingIndex | null,
+    ): PauseablePlacement {
+        this.placement = new Placement(transform, fadeDuration, crossSourceCollisions, prevPlacement, fogState, buildingIndex, this._retiredCI);
+        this._retiredCI = null;
         this._currentPlacementIndex = order.length - 1;
-        this._forceFullPlacement = forceFullPlacement;
+        this._forceFullPlacement = false;
         this._showCollisionBoxes = showCollisionBoxes;
+        this._fadeDuration = fadeDuration;
         this._done = false;
+        this._inProgressLayer = null;
+        return this;
+    }
+
+    requestFullPlacement(): void {
+        this._forceFullPlacement = true;
+    }
+
+    isFullPlacementRequested(): boolean {
+        return this._forceFullPlacement;
+    }
+
+    setStale(): void {
+        if (this.placement) {
+            this.placement.stale = true;
+        }
+    }
+
+    isStale(): boolean {
+        if (!this.placement) return false;
+        return this.placement.stale;
     }
 
     isDone(): boolean {
         return this._done;
     }
 
-    continuePlacement(order: Array<string>, layers: Record<string, TypedStyleLayer>, layerTiles: Record<string, Array<Tile>>, layerTilesInYOrder: Record<string, Array<Tile>>, scaleFactor: number) {
+    continuePlacement(order: Array<string>, layers: Record<string, TypedStyleLayer>, layerTiles: Record<string, Array<Tile>>, layerTilesInYOrder: Record<string, Array<Tile>>) {
         const startTime = browser.now();
 
         const shouldPausePlacement = () => {
-            const elapsedTime = browser.now() - startTime;
-            return this._forceFullPlacement ? false : elapsedTime > 2;
+            if (this.isFullPlacementRequested() || this._fadeDuration === 0) return false;
+            return (browser.now() - startTime) > COLLISION_TIME_BUDGET_MS;
         };
 
         while (this._currentPlacementIndex >= 0) {
             const layerId = order[this._currentPlacementIndex];
-            const layer = layers[layerId];
+            const layer = layers[layerId!];
             const placementZoom = this.placement.collisionIndex.transform.zoom;
-            if (layer.type === 'symbol' && layer.visibility !== 'none' &&
+            if (layer!.type === 'symbol' && layer.visibility !== 'none' &&
                 (!layer.minzoom || layer.minzoom <= placementZoom) &&
                 (!layer.maxzoom || layer.maxzoom > placementZoom)) {
 
@@ -127,10 +155,9 @@ class PauseablePlacement {
 
                 const sourceId = makeFQID(layer.source, layer.scope);
                 const sortTileByY = zOffset || sortSymbolByViewportY;
-                const pausePlacement = inProgressLayer.continuePlacement(sortTileByY ? layerTilesInYOrder[sourceId] : layerTiles[sourceId], this.placement, this._showCollisionBoxes, layer, shouldPausePlacement, scaleFactor);
+                const pausePlacement = inProgressLayer.continuePlacement((sortTileByY ? layerTilesInYOrder[sourceId] : layerTiles[sourceId])!, this.placement, this._showCollisionBoxes, layer, shouldPausePlacement);
 
                 if (pausePlacement) {
-                    PerformanceUtils.recordPlacementTime(browser.now() - startTime);
                     // We didn't finish placing all layers within 2ms,
                     // but we can keep rendering with a partial placement
                     // We'll resume here on the next frame
@@ -142,11 +169,12 @@ class PauseablePlacement {
 
             this._currentPlacementIndex--;
         }
-        PerformanceUtils.recordPlacementTime(browser.now() - startTime);
+        this._forceFullPlacement = false;
         this._done = true;
     }
 
     commit(now: number): Placement {
+        this._retiredCI = this.placement.prevPlacement ? this.placement.prevPlacement.collisionIndex : null;
         this.placement.commit(now);
         return this.placement;
     }

@@ -18,7 +18,7 @@ import {
 } from '../geo/projection/globe_constants';
 import Point from '@mapbox/point-geometry';
 import {Event, Evented} from '../util/evented';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
 import {Debug} from '../util/debug';
 import MercatorCoordinate, {
     mercatorZfromAltitude,
@@ -31,7 +31,7 @@ import {getZoomAdjustment} from '../geo/projection/adjustments';
 import type Tile from '../source/tile';
 import type Transform from '../geo/transform';
 import type HandlerManager from './handler_manager';
-import type BoxZoomHandler from './handler/box_zoom';
+import type {KeepGesture} from './handler_manager';
 import type {TaskID} from '../util/task_queue';
 import type {Callback} from '../types/callback';
 import type {MapEvents} from './events';
@@ -56,6 +56,7 @@ import type {LngLatLike, LngLatBoundsLike} from '../geo/lng_lat';
  * measured in degrees with a range between 0 and 85 degrees. For example, pitch: 0 provides the appearance
  * of looking straight down at the map, while pitch: 60 tilts the user's perspective towards the horizon.
  * Increasing the pitch value is often used to display 3D objects.
+ * @property {number} fov The desired vertical field of view in degrees, clamped to [0.01, 60]. This property is experimental.
  * @property {LngLatLike} around The location serving as the origin for a change in `zoom`, `pitch` and/or `bearing`.
  * This location will remain at the same screen position following the transform.
  * This is useful for drawing attention to a location that is not in the screen center.
@@ -84,6 +85,12 @@ export type CameraOptions = {
     zoom?: number;
     bearing?: number;
     pitch?: number;
+    /**
+     * Vertical field of view, measured in degrees. Clamped to [0.01, 60].
+     *
+     * @experimental
+     */
+    fov?: number;
     around?: LngLatLike;
     padding?: number | PaddingOptions;
     minZoom?: number;
@@ -162,7 +169,7 @@ export type ElevationBoxRaycast = {
     maxAltitude: number;
 };
 
-const freeCameraNotSupportedWarning = 'map.setFreeCameraOptions(...) and map.getFreeCameraOptions() are not yet supported for non-mercator projections.';
+const freeCameraNotSupportedWarning = 'map.setFreeCameraOptions(...) and map.getFreeCameraOptions() are supported only for the mercator and globe projections.';
 
 /**
  * Options for setting padding on calls to methods such as {@link Map#jumpTo}, {@link Map#easeTo}, {@link Map#flyTo},
@@ -197,18 +204,18 @@ class Camera extends Evented<MapEvents> {
     transform: Transform;
     _moving: boolean;
     _zooming: boolean;
-    _rotating: boolean;
-    _pitching: boolean;
-    _padding: boolean;
+    _rotating!: boolean;
+    _pitching!: boolean;
+    _padding!: boolean;
 
     _bearingSnap: number;
-    _easeStart: number;
-    _easeOptions: EasingOptions;
+    _easeStart!: number;
+    _easeOptions!: EasingOptions;
     _easeId: string | undefined;
     _respectPrefersReducedMotion: boolean;
 
-    _onEaseFrame: (_: number) => Transform | void | null | undefined;
-    _onEaseEnd: (easeId?: string) => void | null | undefined;
+    _onEaseFrame: ((_: number) => Transform | void | null | undefined) | undefined;
+    _onEaseEnd: ((easeId?: string) => void | null | undefined) | undefined;
     _easeFrameId: TaskID | null | undefined;
 
     handlers?: HandlerManager;
@@ -218,7 +225,7 @@ class Camera extends Evented<MapEvents> {
         this._moving = false;
         this._zooming = false;
         this.transform = transform;
-        this._bearingSnap = options.bearingSnap;
+        this._bearingSnap = options.bearingSnap!;
         this._respectPrefersReducedMotion = options.respectPrefersReducedMotion !== false;
 
         bindAll(['_renderFrameCallback'], this);
@@ -226,7 +233,12 @@ class Camera extends Evented<MapEvents> {
         //addAssertions(this);
     }
 
-    /** @section Camera */
+    /**
+     * @section {Camera}
+     * @method
+     * @instance
+     * @memberof Map
+     */
 
     /**
      * Returns the map's geographical centerpoint.
@@ -277,7 +289,7 @@ class Camera extends Evented<MapEvents> {
      */
     panBy(offset: PointLike, options?: AnimationOptions, eventData?: EventData): this {
         offset = Point.convert(offset).mult(-1);
-        return this.panTo(this.transform.center, Object.assign({offset}, options), eventData);
+        return this.panTo(this.transform.center, {offset, ...options}, eventData);
     }
 
     /**
@@ -298,9 +310,7 @@ class Camera extends Evented<MapEvents> {
      * @see [Example: Update a feature in realtime](https://docs.mapbox.com/mapbox-gl-js/example/live-update-feature/)
      */
     panTo(lnglat: LngLatLike, options?: AnimationOptions, eventData?: EventData): this {
-        return this.easeTo(Object.assign({
-            center: lnglat
-        }, options), eventData);
+        return this.easeTo({center: lnglat, ...options}, eventData);
     }
 
     /**
@@ -359,9 +369,7 @@ class Camera extends Evented<MapEvents> {
      * });
      */
     zoomTo(zoom: number, options?: AnimationOptions | null, eventData?: EventData): this {
-        return this.easeTo(Object.assign({
-            zoom
-        }, options), eventData);
+        return this.easeTo({zoom, ...options}, eventData);
     }
 
     /**
@@ -492,9 +500,7 @@ class Camera extends Evented<MapEvents> {
      * map.rotateTo(30, {duration: 2000});
      */
     rotateTo(bearing: number, options?: EasingOptions, eventData?: EventData): this {
-        return this.easeTo(Object.assign({
-            bearing
-        }, options), eventData);
+        return this.easeTo({bearing, ...options}, eventData);
     }
 
     /**
@@ -512,7 +518,7 @@ class Camera extends Evented<MapEvents> {
      * map.resetNorth({duration: 2000});
      */
     resetNorth(options?: EasingOptions, eventData?: EventData): this {
-        this.rotateTo(0, Object.assign({duration: 1000}, options), eventData);
+        this.rotateTo(0, {duration: 1000, ...options}, eventData);
         return this;
     }
 
@@ -531,11 +537,9 @@ class Camera extends Evented<MapEvents> {
      * map.resetNorthPitch({duration: 2000});
      */
     resetNorthPitch(options?: EasingOptions, eventData?: EventData): this {
-        this.easeTo(Object.assign({
-            bearing: 0,
+        this.easeTo({bearing: 0,
             pitch: 0,
-            duration: 1000
-        }, options), eventData);
+            duration: 1000, ...options}, eventData);
         return this;
     }
 
@@ -591,6 +595,46 @@ class Camera extends Evented<MapEvents> {
     }
 
     /**
+     * Returns the map's current vertical field of view, measured in degrees.
+     *
+     * @memberof Map#
+     * @returns {number} The map's current vertical field of view, measured in degrees.
+     * @experimental
+     * @example
+     * const verticalFieldOfView = map.getVerticalFieldOfView();
+     */
+    getVerticalFieldOfView(): number { return this.transform.fov; }
+
+    /**
+     * Sets the map's vertical field of view, measured in degrees. Equivalent to `jumpTo({fov})`.
+     *
+     * @memberof Map#
+     * @param {number} fov The vertical field of view to set, measured in degrees (0.01-60).
+     * @param {Object | null} eventData Additional properties to be added to event objects of events triggered by this method.
+     * @fires Map.event:movestart
+     * @fires Map.event:moveend
+     * @returns {Map} Returns itself to allow for method chaining.
+     * @experimental
+     * @example
+     * map.setVerticalFieldOfView(30);
+     */
+    setVerticalFieldOfView(fov: number, eventData?: EventData): this {
+        return this.jumpTo({fov}, eventData);
+    }
+
+    /**
+     * Returns the map's current horizontal field of view, measured in degrees. This value is
+     * derived from the vertical field of view and the map's aspect ratio, and is read-only.
+     *
+     * @memberof Map#
+     * @returns {number} The map's current horizontal field of view, measured in degrees.
+     * @experimental
+     * @example
+     * const horizontalFieldOfView = map.getHorizontalFieldOfView();
+     */
+    getHorizontalFieldOfView(): number { return this.transform.horizontalFov; }
+
+    /**
      * Returns a {@link CameraOptions} object for the highest zoom level
      * up to and including `Map#getMaxZoom()` that fits the bounds
      * in the viewport at the specified bearing.
@@ -624,20 +668,18 @@ class Camera extends Evented<MapEvents> {
 
     _extendPadding(padding: PaddingOptions | null | undefined | number): Required<PaddingOptions> {
         const defaultPadding = {top: 0, right: 0, bottom: 0, left: 0};
-        if (padding == null) return Object.assign({}, defaultPadding, this.transform.padding);
+        if (padding == null) return {...defaultPadding, ...this.transform.padding};
 
         if (typeof padding === 'number') {
             return {top: padding, bottom: padding, right: padding, left: padding};
         }
 
-        return Object.assign({}, defaultPadding, padding);
+        return {...defaultPadding, ...padding};
     }
 
     _extendCameraOptions(options?: CameraOptions): FullCameraOptions {
-        options = Object.assign({
-            offset: [0, 0],
-            maxZoom: this.transform.maxZoom
-        }, options);
+        options = {offset: [0, 0],
+            maxZoom: this.transform.maxZoom, ...options} as FullCameraOptions;
 
         options.padding = this._extendPadding(options.padding);
 
@@ -743,7 +785,7 @@ class Camera extends Evented<MapEvents> {
 
         const cameraPosition = vec3.add([], center, normal);
 
-        vec3.transformMat4(cameraPosition, cameraPosition, cameraToWorld);
+        vec3.transformMat4(cameraPosition, cameraPosition, cameraToWorld!);
 
         const meterPerECEF = earthRadius / GLOBE_RADIUS;
         const altitudeECEF = vec3.length(cameraPosition);
@@ -820,7 +862,12 @@ class Camera extends Evented<MapEvents> {
         return extendedAABB;
     }
 
-    /** @section Querying features */
+    /**
+     * @section {Querying features}
+     * @method
+     * @instance
+     * @memberof Map
+     */
 
     /**
      * Queries the currently loaded data for elevation at a geographical location. The elevation is returned in `meters` relative to mean sea-level.
@@ -842,7 +889,7 @@ class Camera extends Evented<MapEvents> {
     queryTerrainElevation(lnglat: LngLatLike, options?: ElevationQueryOptions | null): number | null | undefined {
         const elevation = this.transform.elevation;
         if (elevation) {
-            options = Object.assign({}, {exaggerated: true}, options);
+            options = {exaggerated: true, ...options};
             return elevation.getAtPoint(MercatorCoordinate.fromLngLat(lnglat), null, options.exaggerated);
         }
         return null;
@@ -912,7 +959,7 @@ class Camera extends Evented<MapEvents> {
         let aabb = Aabb.fromPoints(worldCoords);
 
         const worldToCamera = tr.getWorldToCameraMatrix();
-        const cameraToWorld = mat4.invert(new Float64Array(16), worldToCamera);
+        const cameraToWorld = mat4.invert(new Float64Array(16), worldToCamera)!;
 
         aabb = Aabb.applyTransform(aabb, worldToCamera);
         const extendedAabb = this._extendAABB(aabb, tr, eOptions, bearing);
@@ -1103,46 +1150,13 @@ class Camera extends Evented<MapEvents> {
      * @see [Example: Jump to a series of locations](https://docs.mapbox.com/mapbox-gl-js/example/jump-to/)
      * @see [Example: Update a feature in realtime](https://docs.mapbox.com/mapbox-gl-js/example/live-update-feature/)
      */
-    jumpTo(options: CameraOptions & {preloadOnly?: AnimationOptions['preloadOnly']}, eventData?: EventData): this {
-        this.stop();
+    jumpTo(options: CameraOptions & {preloadOnly?: AnimationOptions['preloadOnly']}, eventData: EventData = {}): this {
+        // a camera setter (setCenter/setPitch/…) called from within a 'drag'/'move' handler
+        // must not tear down the gesture the user is still performing.
+        this._stop({keepGesture: 'ifPointerDown'});
 
         const tr = options.preloadOnly ? this.transform.clone() : this.transform;
-        let zoomChanged = false,
-            bearingChanged = false,
-            pitchChanged = false;
-
-        if ('zoom' in options && tr.zoom !== +options.zoom) {
-            zoomChanged = true;
-            tr.zoom = +options.zoom;
-        }
-
-        if (options.center !== undefined) {
-            tr.center = LngLat.convert(options.center);
-        }
-
-        if ('bearing' in options && tr.bearing !== +options.bearing) {
-            bearingChanged = true;
-            tr.bearing = +options.bearing;
-        }
-
-        if ('pitch' in options && tr.pitch !== +options.pitch) {
-            pitchChanged = true;
-            tr.pitch = +options.pitch;
-        }
-
-        const padding = typeof options.padding === 'number' ?
-            this._extendPadding(options.padding) :
-            options.padding;
-
-        if (options.padding != null && !tr.isPaddingEqual(padding)) {
-            if (options.retainPadding === false) {
-                const transformForPadding = tr.clone();
-                transformForPadding.padding = padding;
-                tr.setLocationAtPoint(tr.center, transformForPadding.centerPoint);
-            } else {
-                tr.padding = padding;
-            }
-        }
+        const {zoomChanged, bearingChanged, pitchChanged} = this._applyCameraOptions(tr, options);
 
         if (options.preloadOnly) {
             this._preloadTiles(tr);
@@ -1174,9 +1188,74 @@ class Camera extends Evented<MapEvents> {
     }
 
     /**
+     * Applies camera options to the given transform with the same constraints as `jumpTo`.
+     *
+     * @private
+     */
+    _applyCameraOptions(tr: Transform, options: CameraOptions): {zoomChanged: boolean, bearingChanged: boolean, pitchChanged: boolean} {
+        let zoomChanged = false,
+            bearingChanged = false,
+            pitchChanged = false;
+
+        if ('zoom' in options && tr.zoom !== +options.zoom!) {
+            zoomChanged = true;
+            tr.zoom = +options.zoom!;
+        }
+
+        if (options.center !== undefined) {
+            tr.center = LngLat.convert(options.center);
+        }
+
+        if ('bearing' in options && tr.bearing !== +options.bearing!) {
+            bearingChanged = true;
+            tr.bearing = +options.bearing!;
+        }
+
+        if ('pitch' in options && tr.pitch !== +options.pitch!) {
+            pitchChanged = true;
+            tr.pitch = +options.pitch!;
+        }
+
+        if ('fov' in options) tr.fov = +options.fov!;
+
+        const padding = typeof options.padding === 'number' ?
+            this._extendPadding(options.padding) :
+            options.padding;
+
+        if (options.padding != null && !tr.isPaddingEqual(padding!)) {
+            if (options.retainPadding === false) {
+                const transformForPadding = tr.clone();
+                transformForPadding.padding = padding!;
+                tr.setLocationAtPoint(tr.center, transformForPadding.centerPoint);
+            } else {
+                tr.padding = padding!;
+            }
+        }
+
+        return {zoomChanged, bearingChanged, pitchChanged};
+    }
+
+    /**
+     * Returns the geographical bounds the map would show for the given camera, without moving the map.
+     * The camera is constrained the same way as in `jumpTo`. Options not specified in `camera` keep their current values.
+     * Padding and terrain are ignored: the bounds cover the full map canvas as if terrain were disabled.
+     * Returns the bounds together with the zoom level after constraints are applied.
+     *
+     * @private
+     */
+    getBoundsForCamera(camera: CameraOptions): {bounds: LngLatBounds, zoom: number} {
+        const tr = this.transform.clone();
+        // Disabling elevation also resets the center altitude, matching the camera placement with terrain off.
+        tr.elevation = null;
+        this._applyCameraOptions(tr, camera);
+        tr.updateProjectionTransition();
+        return {bounds: tr.getBounds({top: 0, bottom: 0, left: 0, right: 0}), zoom: tr.zoom};
+    }
+
+    /**
      * Returns position and orientation of the camera entity.
      *
-     * This method is not supported for projections other than mercator.
+     * This method is supported only for the mercator and globe projections.
      *
      * @memberof Map#
      * @returns {FreeCameraOptions} The camera state.
@@ -1206,7 +1285,7 @@ class Camera extends Evented<MapEvents> {
      * can be invalid if it leads to the camera being upside down, the quaternion has zero length,
      * or the pitch is over the maximum pitch limit.
      *
-     * This method is not supported for projections other than mercator.
+     * This method is supported only for the mercator and globe projections.
      *
      * @memberof Map#
      * @param {FreeCameraOptions} options `FreeCameraOptions` object.
@@ -1233,7 +1312,7 @@ class Camera extends Evented<MapEvents> {
      *
      * map.setFreeCameraOptions(camera);
      */
-    setFreeCameraOptions(options: FreeCameraOptions, eventData?: EventData): this {
+    setFreeCameraOptions(options: FreeCameraOptions, eventData: EventData = {}): this {
         const tr = this.transform;
 
         if (!tr.projection.supportsFreeCamera) {
@@ -1326,28 +1405,30 @@ class Camera extends Evented<MapEvents> {
         },
         eventData?: EventData,
     ): this {
-        this._stop(false, options.easeId);
+        this._stop({
+            easeId: options.easeId
+        });
 
-        options = Object.assign({
-            offset: [0, 0],
+        options = {offset: [0, 0],
             duration: 500,
-            easing: defaultEasing
-        }, options);
+            easing: defaultEasing, ...options};
 
         if (options.animate === false || this._prefersReducedMotion(options)) options.duration = 0;
 
-        const tr = this.transform,
+        const tr = options.preloadOnly ? this.transform.clone() : this.transform,
             startZoom = this.getZoom(),
             startBearing = this.getBearing(),
             startPitch = this.getPitch(),
             startPadding = this.getPadding(),
+            startFov = this.getVerticalFieldOfView(),
 
-            zoom = 'zoom' in options ? +options.zoom : startZoom,
-            bearing = 'bearing' in options ? this._normalizeBearing(options.bearing, startBearing) : startBearing,
-            pitch = 'pitch' in options ? +options.pitch : startPitch,
+            zoom = 'zoom' in options ? +options.zoom! : startZoom,
+            bearing = 'bearing' in options ? this._normalizeBearing(options.bearing!, startBearing) : startBearing,
+            pitch = 'pitch' in options ? +options.pitch! : startPitch,
+            fov = 'fov' in options ? +options.fov! : startFov,
             padding = this._extendPadding(options.padding);
 
-        const offsetAsPoint = Point.convert(options.offset);
+        const offsetAsPoint = Point.convert(options.offset!);
 
         let pointAtOffset: Point;
         let from: Point;
@@ -1390,6 +1471,7 @@ class Camera extends Evented<MapEvents> {
         const zoomChanged = this._zooming || (zoom !== startZoom);
         const bearingChanged = this._rotating || (startBearing !== bearing);
         const pitchChanged = this._pitching || (pitch !== startPitch);
+        const fovChanged = fov !== startFov;
         const paddingChanged = !tr.isPaddingEqual(padding);
 
         const transformForPadding = options.retainPadding === false ? tr.clone() : tr;
@@ -1403,6 +1485,9 @@ class Camera extends Evented<MapEvents> {
             }
             if (pitchChanged) {
                 tr.pitch = interpolate(startPitch, pitch, k);
+            }
+            if (fovChanged) {
+                tr.fov = interpolate(startFov, fov, k);
             }
             if (paddingChanged) {
                 transformForPadding.interpolatePadding(startPadding, padding, k);
@@ -1431,7 +1516,7 @@ class Camera extends Evented<MapEvents> {
         };
 
         if (options.preloadOnly) {
-            const predictedTransforms = this._emulate(frame, options.duration, tr);
+            const predictedTransforms = this._emulate(frame, options.duration!, tr);
             this._preloadTiles(predictedTransforms);
             return this;
         }
@@ -1449,7 +1534,7 @@ class Camera extends Evented<MapEvents> {
         this._padding = paddingChanged;
 
         this._easeId = options.easeId;
-        this._prepareEase(eventData, options.noMoveStart, currently);
+        this._prepareEase(eventData, options.noMoveStart!, currently);
 
         this._ease(frame(tr), (interruptingEaseId?: string) => {
             if (tr.cameraElevationReference === "sea") tr.recenterOnTerrain();
@@ -1459,7 +1544,7 @@ class Camera extends Evented<MapEvents> {
         return this;
     }
 
-    _prepareEase(eventData: EventData | null | undefined, noMoveStart: boolean, currently: MotionState = {}) {
+    _prepareEase(eventData: EventData = {}, noMoveStart: boolean, currently: MotionState = {}) {
         this._moving = true;
         this.transform.cameraElevationReference = "sea";
         if (this.transform._orthographicProjectionAtLowPitch && this.transform.pitch  === 0 && this.transform.projection.name !== 'globe') {
@@ -1482,7 +1567,7 @@ class Camera extends Evented<MapEvents> {
         }
     }
 
-    _fireMoveEvents(eventData?: EventData) {
+    _fireMoveEvents(eventData: EventData = {}) {
         this.fire(new Event('move', eventData));
         if (this._zooming) {
             this.fire(new Event('zoom', eventData));
@@ -1495,7 +1580,7 @@ class Camera extends Evented<MapEvents> {
         }
     }
 
-    _afterEase(eventData?: EventData, easeId?: string) {
+    _afterEase(eventData: EventData = {}, easeId?: string) {
         // if this easing is being stopped to start another easing with
         // the same id then don't fire any events to avoid extra start/stop events
         if (this._easeId && easeId && this._easeId === easeId) {
@@ -1587,7 +1672,7 @@ class Camera extends Evented<MapEvents> {
     flyTo(options: EasingOptions, eventData?: EventData): this {
         // Fall through to jumpTo if user has set prefers-reduced-motion
         if (this._prefersReducedMotion(options)) {
-            const coercedOptions = pick(options, ['center', 'zoom', 'bearing', 'pitch', 'around', 'padding', 'retainPadding']);
+            const coercedOptions = pick(options, ['center', 'zoom', 'bearing', 'pitch', 'fov', 'around', 'padding', 'retainPadding']);
             return this.jumpTo(coercedOptions, eventData);
         }
 
@@ -1601,26 +1686,27 @@ class Camera extends Evented<MapEvents> {
 
         this.stop();
 
-        options = Object.assign({
-            offset: [0, 0],
+        options = {offset: [0, 0],
             speed: 1.2,
             curve: 1.42,
-            easing: defaultEasing
-        }, options);
+            easing: defaultEasing, ...options};
 
-        const tr = this.transform,
+        const tr = options.preloadOnly ? this.transform.clone() : this.transform,
             startZoom = this.getZoom(),
             startBearing = this.getBearing(),
             startPitch = this.getPitch(),
-            startPadding = this.getPadding();
+            startPadding = this.getPadding(),
+            startFov = this.getVerticalFieldOfView();
 
-        const zoom = 'zoom' in options ? clamp(+options.zoom, tr.minZoom, tr.maxZoom) : startZoom;
-        const bearing = 'bearing' in options ? this._normalizeBearing(options.bearing, startBearing) : startBearing;
-        const pitch = 'pitch' in options ? +options.pitch : startPitch;
+        const zoom = 'zoom' in options ? clamp(+options.zoom!, tr.minZoom, tr.maxZoom) : startZoom;
+        const bearing = 'bearing' in options ? this._normalizeBearing(options.bearing!, startBearing) : startBearing;
+        const pitch = 'pitch' in options ? +options.pitch! : startPitch;
+        const fov = 'fov' in options ? +options.fov! : startFov;
+        const fovChanged = fov !== startFov;
         const padding = this._extendPadding(options.padding);
 
         const scale = tr.zoomScale(zoom - startZoom);
-        const offsetAsPoint = Point.convert(options.offset);
+        const offsetAsPoint = Point.convert(options.offset!);
         let pointAtOffset = tr.centerPoint.add(offsetAsPoint);
         const locationAtOffset = tr.pointLocation(pointAtOffset);
         const center = LngLat.convert(options.center || locationAtOffset);
@@ -1629,7 +1715,7 @@ class Camera extends Evented<MapEvents> {
         const from = tr.project(locationAtOffset);
         const delta = tr.project(center).sub(from);
 
-        let rho = options.curve;
+        let rho = options.curve!;
 
         // w₀: Initial visible span, measured in pixels at the initial scale.
         const w0 = Math.max(tr.width, tr.height),
@@ -1640,7 +1726,7 @@ class Camera extends Evented<MapEvents> {
             u1 = delta.mag();
 
         if ('minZoom' in options) {
-            const minZoom = clamp(Math.min(options.minZoom, startZoom, zoom), tr.minZoom, tr.maxZoom);
+            const minZoom = clamp(Math.min(options.minZoom!, startZoom, zoom), tr.minZoom, tr.maxZoom);
             // w<sub>m</sub>: Maximum visible span, measured in pixels with respect to the initial
             // scale.
             const wMax = w0 / tr.zoomScale(minZoom - startZoom);
@@ -1658,7 +1744,10 @@ class Camera extends Evented<MapEvents> {
          */
         function r(i: number) {
             const b = (w1 * w1 - w0 * w0 + (i ? -1 : 1) * rho2 * rho2 * u1 * u1) / (2 * (i ? w1 : w0) * rho2 * u1);
-            return Math.log(Math.sqrt(b * b + 1) - b);
+            // log(sqrt(b² + 1) - b) == -asinh(b). The subtraction loses most digits when b is large
+            // (a long flight at high zoom). The path then ends short of the target by meters, and
+            // the last frame snaps to it.
+            return -Math.asinh(b);
         }
 
         function sinh(n: number) { return (Math.exp(n) - Math.exp(-n)) / 2; }
@@ -1696,9 +1785,9 @@ class Camera extends Evented<MapEvents> {
         }
 
         if ('duration' in options) {
-            options.duration = +options.duration;
+            options.duration = +options.duration!;
         } else {
-            const V = 'screenSpeed' in options ? +options.screenSpeed / rho : +options.speed;
+            const V = 'screenSpeed' in options ? +options.screenSpeed! / rho : +options.speed!;
             options.duration = 1000 * S / V;
         }
 
@@ -1724,6 +1813,9 @@ class Camera extends Evented<MapEvents> {
             }
             if (pitchChanged) {
                 tr.pitch = interpolate(startPitch, pitch, k);
+            }
+            if (fovChanged) {
+                tr.fov = interpolate(startFov, fov, k);
             }
             if (paddingChanged) {
                 transformForPadding.interpolatePadding(startPadding, padding, k);
@@ -1776,13 +1868,30 @@ class Camera extends Evented<MapEvents> {
         return this._stop();
     }
 
-    // @ts-expect-error - No-op in the Camera class, implemented by the Map class
-    _requestRenderFrame(_callback: () => void): TaskID {}
+    // No-op in the Camera class, implemented by the Map class
+    _requestRenderFrame(_callback: () => void): TaskID | undefined { return undefined; }
 
     // No-op in the Camera class, implemented by the Map class
     _cancelRenderFrame(_: TaskID): void {}
 
-    _stop(allowGestures?: boolean, easeId?: string): this {
+    // Cancels any running camera animation.
+    // `keepGesture` controls whether to keep a gesture that is currently in progress or not:
+    // - 'never' (default behavior):
+    //      Never keep the gesture.
+    //      Used in `stop`.
+    // - 'always':
+    //      Always keep the gesture.
+    //      Used when only want to cancel any animation.
+    // - 'ifPointerDown':
+    //      Keep the gesture only if a pointer is still physically down (see `_isPointerDown` in `HandlerManager`).
+    //      Possible use case: when `jumpTo` called from inside a drag/move handler, do not kill the drag the user is still performing.
+    _stop({
+        easeId,
+        keepGesture
+    }: {
+        easeId?: string;
+        keepGesture?: KeepGesture;
+    } = {}): this {
         if (this._easeFrameId) {
             this._cancelRenderFrame(this._easeFrameId);
             this._easeFrameId = undefined;
@@ -1797,10 +1906,10 @@ class Camera extends Evented<MapEvents> {
             this._onEaseEnd = undefined;
             onEaseEnd.call(this, easeId);
         }
-        if (!allowGestures) {
-            const handlers = this.handlers;
-            if (handlers) handlers.stop(false);
-        }
+
+        const handlers = this.handlers;
+        if (handlers) handlers.stop(keepGesture);
+
         return this;
     }
 
@@ -1823,9 +1932,9 @@ class Camera extends Evented<MapEvents> {
 
     // Callback for map._requestRenderFrame
     _renderFrameCallback() {
-        const t = Math.min((browser.now() - this._easeStart) / this._easeOptions.duration, 1);
+        const t = Math.min((browser.now() - this._easeStart) / this._easeOptions.duration!, 1);
         const frame = this._onEaseFrame;
-        if (frame) frame(this._easeOptions.easing(t));
+        if (frame) frame(this._easeOptions.easing!(t));
         if (t < 1) {
             this._easeFrameId = this._requestRenderFrame(this._renderFrameCallback);
         } else {
@@ -1863,7 +1972,7 @@ class Camera extends Evented<MapEvents> {
     }
 
     // emulates frame function for some transform
-    _emulate(frame: (Transform) => (number) => Transform, duration: number, initialTransform: Transform): Array<Transform> {
+    _emulate(frame: (tr: Transform) => (k: number) => Transform, duration: number, initialTransform: Transform): Array<Transform> {
         const frameRate = 15;
         const numFrames = Math.ceil(duration * frameRate / 1000);
 
@@ -1914,6 +2023,6 @@ function addAssertions(camera: Camera) { //eslint-disable-line
     });
 }
 
-let canary; //eslint-disable-line
+let canary: string; //eslint-disable-line
 
 export default Camera;

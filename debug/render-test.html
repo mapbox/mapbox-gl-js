@@ -5,6 +5,8 @@
     <title>Mapbox GL JS debug page</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="description" content="Runs any render test in the browser, so you can watch what the test sees instead of reading its diff image.">
+    <meta name="mapbox:role" content="tool">
     <link rel="stylesheet" href="../dist/mapbox-gl.css" />
     <style>
         #map {outline: 1px solid #ccc;}
@@ -14,18 +16,20 @@
 <body>
     <div id="map"></div>
 
-    <script src="../dist/mapbox-gl-dev.js"></script>
     <script type="module">
+        import * as mapboxgl from '../dist/esm-dev/mapbox-gl.js';
         import {getAccessToken} from './access_token_generated.js';
 
-        mapboxgl.accessToken = getAccessToken();
         import {renderTestNow} from '../test/integration/lib/constants.js';
-        import {applyOperations} from '../test/integration/lib/operation-handlers.js';
         import {transformRequest as baseTransformRequest} from '../test/integration/lib/transform-request.js';
+
+        // Outside bundler we need to expose mapboxgl globally for operations script
+        globalThis.mapboxgl = mapboxgl;
+        const {applyOperations} = await import('../test/integration/lib/operation-handlers.js');
 
         function transformRequest(url, resourceTypeEnum) {
             const req = baseTransformRequest(url, resourceTypeEnum);
-            return {url: req.url.replace(location.origin, `${location.origin}/test/integration/`)};
+            return {url: req.url.replace(location.origin, `${location.origin}/test/integration`)};
         }
 
         async function fetchStyle() {
@@ -45,6 +49,7 @@
         const {
             fadeDuration = 0,
             localIdeographFontFamily = false,
+            fontstackCompositing,
             operations,
             scaleFactor = 1,
             ...options
@@ -100,17 +105,28 @@
         container.style.height = height + 'px';
 
         const map = window.map = new mapboxgl.Map({
+            accessToken: getAccessToken(),
             container,
             style,
             transformRequest,
             fadeDuration,
             localIdeographFontFamily,
+            fontstackCompositing,
             interactive: false,
             attributionControl: false,
             performanceMetricsCollection: false,
             scaleFactor,
-            spriteFormat: options.spriteFormat || 'auto',
+            maxZoom: options.maxZoom,
+            emissiveColorPrecision: options.emissiveColorPrecision,
+            placementAlgorithm: options.globalPlacement ? 'global' : options.placementAlgorithm || 'default',
         });
+
+        if (options.spriteFormat) {
+            map._spriteFormat = options.spriteFormat;
+        }
+
+        const usesGlobalPlacement = options.globalPlacement || options.placementAlgorithm === 'global';
+        map._staticMode = Boolean(usesGlobalPlacement && options.staticMode !== false);
 
         map.removeControl(map._logoControl);
 
@@ -133,9 +149,10 @@
         if (options.showTerrainWireframe) map.showTerrainWireframe = true;
         if (options.showLayers2DWireframe) map.showLayers2DWireframe = true;
         if (options.showLayers3DWireframe) map.showLayers3DWireframe = true;
+        if (options.showElevationIdDebug) map.showElevationIdDebug = true;
         if (options.showPadding) map.showPadding = true;
         if (options.collisionDebug) map.showCollisionBoxes = true;
-        if (options.fadeDuration) map._isInitialLoad = false;
+        if (fadeDuration) map._isInitialLoad = false;
         if (options.forceEmissiveFallback) {
             map.painter._forceEmissiveMode = true;
             map.painter.emissiveMode = 'mrt-fallback';

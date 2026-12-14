@@ -2,12 +2,13 @@ import latest from '../reference/latest';
 import {deepUnbundle} from '../util/unbundle_jsonlint';
 import {createExpression} from '../expression/index';
 import {isFeatureConstant} from '../expression/is_constant';
-import assert from 'assert';
+import assert from '../util/assert';
 
 import type Point from '@mapbox/point-geometry';
 import type {CanonicalTileID} from '../types/tile_id';
 import type {GlobalProperties, Feature} from '../expression/index';
 import type {FilterSpecification, ExpressionSpecification} from '../types';
+import type {StylePropertySpecification} from '../style-spec';
 import type {ConfigOptions} from '../types/config_options';
 
 export type FeatureDistanceData = {
@@ -96,9 +97,8 @@ function createFilter(filter?: FilterSpecification, scope: string = "", options:
 
     const filterExp = (filter as string[] | string | boolean);
 
-    let staticFilter = true;
+    let staticFilter: unknown = true;
     try {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         staticFilter = extractStaticFilter(filterExp);
     } catch (e) {
         console.warn(
@@ -112,13 +112,12 @@ ${JSON.stringify(filterExp, null, 2)}
     }
 
     // Compile the static component of the filter
-    let filterFunc = null;
-    let filterSpec = null;
+    let filterFunc: PropertyDescriptor['value'] = null;
+    let filterSpec: StylePropertySpecification | null = null;
     if (layerType !== 'background' && layerType !== 'sky' && layerType !== 'slot') {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         filterSpec = latest[`filter_${layerType}`];
         assert(filterSpec);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         const compiledStaticFilter = createExpression(staticFilter, filterSpec, scope, options);
 
         if (compiledStaticFilter.result === 'error') {
@@ -131,10 +130,9 @@ ${JSON.stringify(filterExp, null, 2)}
 
     // If the static component is not equal to the entire filter then we have a dynamic component
     // Compile the dynamic component separately
-    let dynamicFilterFunc = null;
+    let dynamicFilterFunc: FilterExpression | null = null;
     let needFeature = null;
     if (staticFilter !== filterExp) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         const compiledDynamicFilter = createExpression(filterExp, filterSpec, scope, options);
 
         if (compiledDynamicFilter.result === 'error') {
@@ -152,15 +150,13 @@ ${JSON.stringify(filterExp, null, 2)}
     return {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         filter: filterFunc,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         dynamicFilter: dynamicFilterFunc ? dynamicFilterFunc : undefined,
         needGeometry,
         needFeature: !!needFeature
     };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function extractStaticFilter(filter: any): any {
+function extractStaticFilter(filter: unknown): unknown {
     if (!isDynamicFilter(filter)) {
         return filter;
     }
@@ -169,7 +165,7 @@ function extractStaticFilter(filter: any): any {
     let result = deepUnbundle(filter);
 
     // 1. Union branches
-    unionDynamicBranches(result);
+    unionDynamicBranches(result as unknown[]);
 
     // 2. Collapse dynamic conditions to  `true`
     result = collapseDynamicBooleanExpressions(result);
@@ -177,19 +173,16 @@ function extractStaticFilter(filter: any): any {
     return result;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function collapseDynamicBooleanExpressions(expression: any): any {
+function collapseDynamicBooleanExpressions(expression: unknown): unknown {
     if (!Array.isArray(expression)) {
         return expression;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const collapsed = collapsedExpression(expression);
     if (collapsed === true) {
         return collapsed;
     } else {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        return collapsed.map((subExpression) => collapseDynamicBooleanExpressions(subExpression));
+        return collapsed.map((subExpression: unknown) => collapseDynamicBooleanExpressions(subExpression));
     }
 }
 
@@ -202,76 +195,51 @@ function collapseDynamicBooleanExpressions(expression: any): any {
  *
  * @param {Array<any>} filter the filter expression mutated in-place.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function unionDynamicBranches(filter: any) {
+function unionDynamicBranches(filter: unknown[]) {
+    if (!Array.isArray(filter)) return;
     let isBranchingDynamically = false;
-    const branches = [];
-
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+    const branches: unknown[] = [];
     if (filter[0] === 'case') {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         for (let i = 1; i < filter.length - 1; i += 2) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             isBranchingDynamically = isBranchingDynamically || isDynamicFilter(filter[i]);
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             branches.push(filter[i + 1]);
         }
-
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        branches.push(filter[filter.length - 1]);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        branches.push(filter.at(-1));
     } else if (filter[0] === 'match') {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         isBranchingDynamically = isBranchingDynamically || isDynamicFilter(filter[1]);
-
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         for (let i = 2; i < filter.length - 1; i += 2) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             branches.push(filter[i + 1]);
         }
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        branches.push(filter[filter.length - 1]);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        branches.push(filter.at(-1));
     } else if (filter[0] === 'step') {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         isBranchingDynamically = isBranchingDynamically || isDynamicFilter(filter[1]);
-
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         for (let i = 1; i < filter.length - 1; i += 2) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
             branches.push(filter[i + 1]);
         }
     }
 
     if (isBranchingDynamically) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         filter.length = 0;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
         filter.push('any', ...branches);
     }
 
     // traverse and recurse into children
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
     for (let i = 1; i < filter.length; i++) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        unionDynamicBranches(filter[i]);
+        unionDynamicBranches(filter[i] as unknown[]);
     }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function isDynamicFilter(filter: any): boolean {
+function isDynamicFilter(filter: unknown): boolean {
     // Base Cases
     if (!Array.isArray(filter)) {
         return false;
     }
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
     if (isRootExpressionDynamic(filter[0])) {
         return true;
     }
 
     for (let i = 1; i < filter.length; i++) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const child = filter[i];
+        const child: unknown = filter[i];
         if (isDynamicFilter(child)) {
             return true;
         }
@@ -280,12 +248,12 @@ function isDynamicFilter(filter: any): boolean {
     return false;
 }
 
-function isRootExpressionDynamic(expression: string): boolean {
+function isRootExpressionDynamic(expression: unknown): boolean {
     return expression === 'pitch' ||
         expression === 'distance-from-center';
 }
 
-const dynamicConditionExpressions = new Set([
+const dynamicConditionExpressions: ReadonlySet<unknown> = new Set([
     'in',
     '==',
     '!=',
@@ -296,14 +264,10 @@ const dynamicConditionExpressions = new Set([
     'to-boolean'
 ]);
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function collapsedExpression(expression: any): any {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
+function collapsedExpression(expression: unknown[]): true | unknown[] {
     if (dynamicConditionExpressions.has(expression[0])) {
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         for (let i = 1; i < expression.length; i++) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
             const param = expression[i];
             if (isDynamicFilter(param)) {
                 return true;
@@ -318,12 +282,10 @@ function compare(a: number, b: number) {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function geometryNeeded(filter: Array<any> | boolean) {
+function geometryNeeded(filter: unknown) {
     if (!Array.isArray(filter)) return false;
     if (filter[0] === 'within' || filter[0] === 'distance') return true;
     for (let index = 1; index < filter.length; index++) {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         if (geometryNeeded(filter[index])) return true;
     }
     return false;
@@ -332,8 +294,7 @@ function geometryNeeded(filter: Array<any> | boolean) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function convertFilter(filter?: Array<any> | null): unknown {
     if (!filter) return true;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const op = filter[0];
+    const op: unknown = filter[0];
     if (filter.length <= 1) return (op !== 'any');
     const converted =
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -347,10 +308,8 @@ function convertFilter(filter?: Array<any> | null): unknown {
         op === '>=' ? convertComparisonOp(filter[1], filter[2], op) :
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         op === 'any' ? convertDisjunctionOp(filter.slice(1)) :
-        // @ts-expect-error - TS2769 - No overload matches this call.
-        op === 'all' ? ['all'].concat(filter.slice(1).map(convertFilter)) :
-        // @ts-expect-error - TS2769 - No overload matches this call.
-        op === 'none' ? ['all'].concat(filter.slice(1).map(convertFilter).map(convertNegation)) :
+        op === 'all' ? (['all'] as unknown[]).concat(filter.slice(1).map(convertFilter)) :
+        op === 'none' ? (['all'] as unknown[]).concat(filter.slice(1).map(convertFilter).map(convertNegation)) :
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
         op === 'in' ? convertInOp(filter[1], filter.slice(2)) :
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
@@ -363,25 +322,20 @@ function convertFilter(filter?: Array<any> | null): unknown {
     return converted;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function convertComparisonOp(property: string, value: any, op: string) {
+function convertComparisonOp(property: string, value: unknown, op: string) {
     switch (property) {
     case '$type':
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-return
         return [`filter-type-${op}`, value];
     case '$id':
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-return
         return [`filter-id-${op}`, value];
     default:
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-return
         return [`filter-${op}`, property, value];
     }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function convertDisjunctionOp(filters: Array<Array<any>>) {
-// @ts-expect-error - TS2769 - No overload matches this call.
-    return ['any'].concat(filters.map(convertFilter));
+    return (['any'] as unknown[]).concat(filters.map(convertFilter));
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

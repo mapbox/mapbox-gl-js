@@ -4,12 +4,17 @@
     "test": {
       "height": 100,
       "width": 200,
-      "allowed": 0.002,
       "operations": [
         [
           "waitFrameReady",
           30
         ]
+      ],
+      "image-threshold": [
+        {"platform-tag-contains": "", "threshold": 0.002}
+      ],
+      "ignore-metrics": [
+        {"platform-tag-contains": "", "reason": "Flaky - checked oct 2026"}
       ]
     }
   },

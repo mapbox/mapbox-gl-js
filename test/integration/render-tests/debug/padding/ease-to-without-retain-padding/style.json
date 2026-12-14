@@ -19,6 +19,9 @@
           },
           ["wait"]
         ]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-implemented: retainPadding in gl-native"}
       ]
     }
   },

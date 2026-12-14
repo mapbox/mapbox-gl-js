@@ -20,6 +20,8 @@ import type {DynamicDefinesType} from './program/program_uniforms';
 
 export default drawBackground;
 
+const identityMat4 = mat4.identity(new Float32Array(16));
+
 function drawBackground(painter: Painter, sourceCache: SourceCache, layer: BackgroundStyleLayer, coords: Array<OverscaledTileID>) {
     const color = layer.paint.get('background-color');
     const ignoreLut = layer.paint.get('background-color-use-theme').constantOr('default') === 'none';
@@ -56,7 +58,7 @@ function drawBackground(painter: Painter, sourceCache: SourceCache, layer: Backg
     const programName = image ? 'backgroundPattern' : 'background';
 
     let tileIDs = coords;
-    let backgroundTiles: Record<number, Tile>;
+    let backgroundTiles!: Record<number, Tile>;
     if (!tileIDs) {
         backgroundTiles = painter.getBackgroundTiles();
         tileIDs = Object.values(backgroundTiles).map(tile => tile.tileID);
@@ -69,14 +71,15 @@ function drawBackground(painter: Painter, sourceCache: SourceCache, layer: Backg
 
     const isDraping = painter.terrain && painter.terrain.renderingToTexture;
     const defines: DynamicDefinesType[] = [];
-    if (isDraping && painter.emissiveMode === 'mrt-fallback') {
+    if (isDraping && painter.isEmissiveMrtActive()) {
         defines.push('USE_MRT1');
+        if (painter.emissiveMode === 'mrt-full-rgba') defines.push('USE_MRT1_RGBA');
     }
 
     if (isViewportPitch) {
         // Set overrideRtt to ignore 3D lights
         const program = painter.getOrCreateProgram(programName, {overrideFog: false, overrideRtt: true, defines});
-        const matrix = new Float32Array(mat4.identity([]));
+        const matrix = identityMat4;
         const tileID = new OverscaledTileID(0, 0, 0, 0, 0);
 
         const uniformValues: UniformValues<BackgroundUniformsType | BackgroundPatternUniformsType> = image ?
@@ -106,7 +109,7 @@ function drawBackground(painter: Painter, sourceCache: SourceCache, layer: Backg
 
         painter.uploadCommonUniforms(context, program, unwrappedTileID);
 
-        const {tileBoundsBuffer, tileBoundsIndexBuffer, tileBoundsSegments} = painter.getTileBoundsBuffers(tile);
+        const {tileBoundsBuffer, tileBoundsIndexBuffer, tileBoundsSegments} = painter.getTileBoundsBuffers(tile!);
 
         program.draw(painter, gl.TRIANGLES, depthMode, stencilMode, colorMode, CullFaceMode.disabled,
             uniformValues, layer.id, tileBoundsBuffer,

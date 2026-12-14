@@ -4,11 +4,16 @@
         "test": {
             "mapMode":"tile",
             "debug": "true",
-            "allowed": 0.0005,
             "operations": [
                 [ "setStyle",  "mapbox://styles/mapbox/streets-v11"]
             ],
-            "pixelRatio": 2
+            "pixelRatio": 2,
+            "skip-test": [
+                {"platform-tag-contains": "web", "reason": "not-applicable: native-only - gl-js does not support tile-mode"}
+            ],
+            "image-threshold": [
+                {"platform-tag-contains": "native", "threshold": 0.02}
+            ]
         }
     },
     "center": [-73.9959, 40.7106],

@@ -285,14 +285,55 @@ export function needsRotationInVerticalMode(char: number): boolean {
     // This proposal suggests changes that slightly differ from current web rendering behavior.
     // Since it is still in draft status, we currently adhere to web rendering results.
     // To ensure compatibility, only those commonly accepted as rotated in vertical mode are marked as such.
-    if (char === 0x3018 || char === 0x3019 || char === 0x301C) {
+    if (char === 0x3013 /* geta mark */ ||
+        char === 0x3018 /* left white tortoise shell bracket */ ||
+        char === 0x3019 /* right white tortoise shell bracket */ ||
+        char === 0x301C /* wave dash */) {
         return true;
     }
 
     // Katakana range
-    if (char === 0x30FC || char === 0x30A0) {
+    if (char === 0x30A0 /* katakana-hiragana double hyphen */ ||
+        char === 0x30FC /* katakana-hiragana prolonged sound mark */) {
         return true;
     }
+
+    // Basic directional arrows (U+2190–U+2193)
+    // ← and → were previously substituted to ↑ and ↓ via verticalize_punctuation.ts;
+    // rotation produces the same visual result (rotating ← 90° CW = ↑ appearance),
+    // so the substitution was removed in favour of handling all four here.
+    if (char >= 0x2190 /* leftwards arrow */ && char <= 0x2193 /* downwards arrow */) {
+        return true;
+    }
+
+    // General Punctuation — horizontal dashes and leaders defined in Shift JIS 2-byte code
+    // 0x2015 (HORIZONTAL BAR) is intentionally excluded here even though UAX #50 assigns it vo=R.
+    // It is the substitution target for both U+007C `|` and U+FF5C `｜` in verticalize_punctuation.ts
+    if (char === 0x2010 /* hyphen */ ||
+        char === 0x2025 /* two dot leader */) {
+        return true;
+    }
+
+    // Mathematical Operators
+    if (char === 0x2225 /* parallel to */) {
+        return true;
+    }
+
+    // Box Drawing characters — the whole block rotates so lines connect correctly in vertical labels
+    if (char >= 0x2500 /* box drawings light horizontal */ && char <= 0x254B /* box drawings heavy vertical and horizontal */) {
+        return true;
+    }
+
+    // Halfwidth and Fullwidth Forms — characters defined in Shift JIS 2-byte code that should rotate
+    if (char === 0xFF0E /* fullwidth full stop */ ||
+        char === 0xFF1D /* fullwidth equals sign */ ||
+        char === 0xFF5E /* fullwidth tilde */) {
+        return true;
+    }
+    if (char === 0xFFE3 /* fullwidth macron */) {
+        return true;
+    }
+
     return false;
 }
 
@@ -326,7 +367,7 @@ export function charInRTLScript(char: number): boolean {
         isChar['Arabic Presentation Forms-B'](char);
 }
 
-export function charInSupportedScript(char: number, canRenderRTL: boolean): boolean {
+export function charInSupportedScript(char: number): boolean {
     // This is a rough heuristic: whether we "can render" a script
     // actually depends on the properties of the font being used
     // and whether differences from the ideal rendering are considered
@@ -334,9 +375,6 @@ export function charInSupportedScript(char: number, canRenderRTL: boolean): bool
 
     // Even in Latin script, we "can't render" combinations such as the fi
     // ligature, but we don't consider that semantically significant.
-    if (!canRenderRTL && charInRTLScript(char)) {
-        return false;
-    }
     if ((char >= 0x0900 && char <= 0x0DFF) ||
         // Main blocks for Indic scripts and Sinhala
         (char >= 0x0F00 && char <= 0x109F) ||
@@ -360,9 +398,9 @@ export function stringContainsRTLText(chars: string): boolean {
     return false;
 }
 
-export function isStringInSupportedScript(chars: string, canRenderRTL: boolean): boolean {
+export function isStringInSupportedScript(chars: string): boolean {
     for (const char of chars) {
-        if (!charInSupportedScript(char.charCodeAt(0), canRenderRTL)) {
+        if (!charInSupportedScript(char.charCodeAt(0))) {
             return false;
         }
     }

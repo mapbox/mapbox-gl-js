@@ -1,12 +1,8 @@
-import {warnOnce, isWorker} from './util';
-import {isMapboxHTTPURL, hasCacheDefeatingSku} from './mapbox_url';
 import config from './config';
-import assert from 'assert';
+import assert from '../style-spec/util/assert';
+import {warnOnce, isWorker} from './util';
 import {cacheGet, cachePut} from './tile_request_cache';
-import webpSupported from './webp_supported';
-
-import type {Callback} from '../types/callback';
-import type {Cancelable} from '../types/cancelable';
+import {isMapboxHTTPURL, hasCacheDefeatingSku} from './mapbox_url';
 
 /**
  * The type of a resource.
@@ -14,7 +10,7 @@ import type {Cancelable} from '../types/cancelable';
  * @readonly
  * @enum {string}
  */
-const ResourceType = {
+export const ResourceType = {
     Unknown: 'Unknown',
     Style: 'Style',
     Source: 'Source',
@@ -27,39 +23,40 @@ const ResourceType = {
     Model: 'Model'
 } as const;
 
-export {ResourceType};
-
-if (typeof Object.freeze == 'function') {
-    Object.freeze(ResourceType);
-}
+Object.freeze(ResourceType);
 
 /**
- * A `RequestParameters` object to be returned from Map.options.transformRequest callbacks.
+ * The type of resource being requested in a {@link RequestTransformFunction}.
+ *
+ * @enum {string}
+ * @property {string} Unknown An unknown resource.
+ * @property {string} Style A style resource.
+ * @property {string} Source A source resource.
+ * @property {string} Tile A tile resource.
+ * @property {string} Glyphs A glyphs resource.
+ * @property {string} SpriteImage A sprite image resource.
+ * @property {string} SpriteJSON A sprite JSON resource.
+ * @property {string} Iconset An iconset resource.
+ * @property {string} Image An image resource.
+ * @property {string} Model A model resource.
+ * @see {@link RequestTransformFunction}
+ */
+export type ResourceType = keyof typeof ResourceType;
+
+/**
+ * A `RequestParameters` object to be returned from the {@link Map} `transformRequest` option callback.
  * @typedef {Object} RequestParameters
  * @property {string} url The URL to be requested.
- * @property {Object} headers The headers to be sent with the request.
- * @property {string} method Request method `'GET' | 'POST' | 'PUT'`.
- * @property {string} body Request body.
- * @property {string} type Response body type to be returned `'string' | 'json' | 'arrayBuffer'`.
- * @property {string} credentials `'same-origin'|'include'` Use 'include' to send cookies with cross-origin requests.
- * @property {boolean} collectResourceTiming If true, Resource Timing API information will be collected for these transformed requests and returned in a resourceTiming property of relevant data events.
- * @property {string} referrerPolicy A string representing the request's referrerPolicy. For more information and possible values, see the [Referrer-Policy HTTP header page](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy).
- * @example
- * // use transformRequest to modify requests that begin with `http://myHost`
- * const map = new Map({
- *     container: 'map',
- *     style: 'mapbox://styles/mapbox/streets-v11',
- *     transformRequest: (url, resourceType) => {
- *         if (resourceType === 'Source' && url.indexOf('http://myHost') > -1) {
- *             return {
- *                 url: url.replace('http', 'https'),
- *                 headers: {'my-custom-header': true},
- *                 credentials: 'include'  // Include cookies for cross-origin requests
- *             };
- *         }
- *     }
- * });
- *
+ * @property {Object} [headers] The headers to be sent with the request.
+ * @property {string} [method='GET'] Request method, one of `'GET' | 'POST' | 'PUT'`.
+ * @property {string} [body] Request body.
+ * @property {string} [type='string'] Response body type to be returned, one of `'string' | 'json' | 'arrayBuffer'`.
+ * @property {string} [credentials] Cross-origin credentials mode, one of `'same-origin' | 'include'`. Use `'include'` to send cookies with cross-origin requests.
+ * @property {boolean} [collectResourceTiming=false] If `true`, Resource Timing API information will be collected for these transformed requests and returned in a `resourceTiming` property of relevant `data` events.
+ * @property {boolean} [keepalive=false] If `true`, the request continues after the page is closed or navigated away.
+ * @property {string} [referrerPolicy] A string representing the request's referrerPolicy. For more information and possible values, see the [Referrer-Policy HTTP header page](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy).
+ * @see {@link RequestTransformFunction}
+ * @see {@link ResourceType}
  */
 export type RequestParameters = {
     url: string;
@@ -69,8 +66,56 @@ export type RequestParameters = {
     type?: 'string' | 'json' | 'arrayBuffer';
     credentials?: 'same-origin' | 'include';
     collectResourceTiming?: boolean;
+    keepalive?: boolean;
     referrerPolicy?: ReferrerPolicy;
 };
+
+/**
+ * A callback run before the Map makes a request for an external URL, used to rewrite the URL, attach headers, or set the credentials property for cross-origin requests.
+ * The callback may return a {@link RequestParameters} object synchronously, or a `Promise` that resolves to one when the parameters need to be computed asynchronously — useful when each request needs a credential that has to be fetched at runtime, such as a [temporary access token](https://docs.mapbox.com/api/accounts/tokens/#create-a-temporary-token).
+ *
+ * @callback RequestTransformFunction
+ * @param {string} url The URL to be requested.
+ * @param {ResourceType} [resourceType] The type of resource being requested.
+ * @param {Object} [options] Options including an `AbortSignal` that will be aborted if the request is cancelled.
+ * @param {AbortSignal} [options.signal] An `AbortSignal` that will be aborted if the request is cancelled. Pass this to any async work (e.g. a `fetch` call) inside the callback so that the work is cancelled together with the request.
+ * @returns {RequestParameters | Promise<RequestParameters>} The modified request parameters, or a `Promise` that resolves to them.
+ *
+ * @example
+ * const map = new mapboxgl.Map({
+ *     container: 'map',
+ *     style: 'mapbox://styles/mapbox/standard',
+ *     transformRequest: (url, resourceType) => {
+ *         // Use `transformRequest` to modify requests that begin with `http://myHost`.
+ *         if (resourceType === 'Source' && url.startsWith('http://myHost')) {
+ *             return {
+ *                 url: url.replace('http', 'https'),
+ *                 headers: {'my-custom-header': true},
+ *                 credentials: 'include'
+ *             };
+ *         }
+ *     }
+ * });
+ *
+ * @example
+ * let tokenCache;
+ * const map = new mapboxgl.Map({
+ *     container: 'map',
+ *     style: 'mapbox://styles/mapbox/standard',
+ *     transformRequest: async (url, resourceType, {signal}) => {
+ *         if (!tokenCache || Date.now() > new Date(tokenCache.expires).getTime()) {
+ *             const response = await fetch('https://example.com/token', {signal});
+ *             tokenCache = await response.json(); // {token, expires}
+ *         }
+ *         return {url, headers: {Authorization: `Bearer ${tokenCache.token}`}};
+ *     }
+ * });
+ *
+ * @see {@link RequestParameters}
+ * @see {@link ResourceType}
+ * @see {@link Map}
+ */
+export type RequestTransformFunction = (url: string, resourceType?: ResourceType, options?: {signal?: AbortSignal}) => RequestParameters | Promise<RequestParameters>;
 
 export type ResponseCallback<T> = (
     error?: Error | DOMException | AJAXError | null,
@@ -78,21 +123,33 @@ export type ResponseCallback<T> = (
     headers?: Headers
 ) => void;
 
+type RequestResponse<T> = {data: T; headers: Headers};
+
 export class AJAXError extends Error {
-    status: number;
     url: string;
-    constructor(message: string, status: number, url: string) {
-        if (status === 401 && isMapboxHTTPURL(url)) {
-            message += ': you may have provided an invalid Mapbox access token. See https://docs.mapbox.com/api/overview/#access-tokens-and-token-scopes';
-        }
-        super(message);
-        this.status = status;
+    status: number;
+    statusText: string;
+
+    constructor(statusText: string, status: number, url: string) {
+        super();
         this.url = url;
+        this.statusText = statusText;
+        this.status = status;
+    }
+
+    override get message(): string {
+        return this.status === 401 && isMapboxHTTPURL(this.url) ?
+            `${this.statusText}: you may have provided an invalid Mapbox access token. See https://docs.mapbox.com/api/guides/#access-tokens-and-token-scopes` :
+            this.statusText;
     }
 
     override toString(): string {
         return `${this.name}: ${this.message} (${this.status}): ${this.url}`;
     }
+}
+
+export function isHttpNotFound(err: Error | AJAXError): boolean {
+    return typeof err === 'object' && err !== null && 'status' in err && err.status === 404;
 }
 
 // Ensure that we're sending the correct referrer from blob URL worker bundles.
@@ -103,13 +160,28 @@ export const getReferrer: () => string = isWorker() ?
     () => (self as typeof self & {worker: {referrer: string}}).worker.referrer :
     () => (location.protocol === 'blob:' ? parent : self).location.href;
 
+const PROTOCOL_RE = /^\w+:/;
+const NEWLINE_RE = /[\r\n]+/;
+
 // Determines whether a URL is a file:// URL. This is obviously the case if it begins
 // with file://. Relative URLs are also file:// URLs iff the original document was loaded
 // via a file:// URL.
-const isFileURL = (url: string) => /^file:/.test(url) || (/^file:/.test(getReferrer()) && !/^\w+:/.test(url));
+const isFileURL = (url: string) => url.startsWith('file:') || (getReferrer().startsWith('file:') && !PROTOCOL_RE.test(url));
 
-function makeFetchRequest(requestParameters: RequestParameters, callback: ResponseCallback<unknown>): Cancelable {
-    const controller = new AbortController();
+async function readResponse<T>(requestParameters: RequestParameters, response: Response): Promise<RequestResponse<T>> {
+    let data: T;
+    if (requestParameters.type === 'arrayBuffer') {
+        data = await response.arrayBuffer() as unknown as T;
+    } else if (requestParameters.type === 'json') {
+        data = await response.json() as T;
+    } else {
+        data = await response.text() as unknown as T;
+    }
+
+    return {data, headers: response.headers};
+}
+
+async function makeFetchRequest<T>(requestParameters: RequestParameters, signal?: AbortSignal): Promise<RequestResponse<T>> {
     const request = new Request(requestParameters.url, {
         method: requestParameters.method || 'GET',
         body: requestParameters.body,
@@ -117,10 +189,9 @@ function makeFetchRequest(requestParameters: RequestParameters, callback: Respon
         headers: requestParameters.headers,
         referrer: getReferrer(),
         referrerPolicy: requestParameters.referrerPolicy,
-        signal: controller.signal
+        keepalive: requestParameters.keepalive,
+        signal
     });
-    let complete = false;
-    let aborted = false;
 
     const cacheIgnoringSearch = hasCacheDefeatingSku(request.url);
 
@@ -128,161 +199,135 @@ function makeFetchRequest(requestParameters: RequestParameters, callback: Respon
         request.headers.set('Accept', 'application/json');
     }
 
-    const validateOrFetch = (err?: Error | null, cachedResponse?: Response | null, responseIsFresh?: boolean | null) => {
-        if (aborted) return;
-
-        if (err) {
-            // Do fetch in case of cache error.
-            // HTTP pages in Edge trigger a security error that can be ignored.
-            if (err.message !== 'SecurityError') {
-                warnOnce(err.toString());
-            }
-        }
-
-        if (cachedResponse && responseIsFresh) {
-            return finishRequest(cachedResponse);
-        }
-
-        if (cachedResponse) {
-            // We can't do revalidation with 'If-None-Match' because then the
-            // request doesn't have simple cors headers.
-        }
-
-        const requestTime = Date.now();
-
-        fetch(request).then(response => {
-            if (response.ok) {
-                const cacheableResponse = cacheIgnoringSearch ? response.clone() : null;
-                return finishRequest(response, cacheableResponse, requestTime);
-            } else {
-                return callback(new AJAXError(response.statusText, response.status, requestParameters.url));
-            }
-        }).catch((error: Error) => {
-            if (error.name === 'AbortError') {
-                // silence expected AbortError
-                return;
-            }
-            callback(new Error(`${error.message} ${requestParameters.url}`));
-        });
-    };
-
-    const finishRequest = (response: Response, cacheableResponse?: Response | null, requestTime?: number | null) => {
-        (
-            requestParameters.type === 'arrayBuffer' ? response.arrayBuffer() :
-            requestParameters.type === 'json' ? response.json() :
-            response.text()
-        ).then(result => {
-            if (aborted) return;
-            if (cacheableResponse && requestTime) {
-                // The response needs to be inserted into the cache after it has completely loaded.
-                // Until it is fully loaded there is a chance it will be aborted. Aborting while
-                // reading the body can cause the cache insertion to error. We could catch this error
-                // in most browsers but in Firefox it seems to sometimes crash the tab. Adding
-                // it to the cache here avoids that error.
-                cachePut(request, cacheableResponse, requestTime);
-            }
-            complete = true;
-            callback(null, result, response.headers);
-        }).catch((err: Error) => {
-            if (!aborted) callback(new Error(err.message));
-        });
-    };
-
     if (cacheIgnoringSearch) {
-        cacheGet(request, validateOrFetch);
-    } else {
-        validateOrFetch(null, null);
+        let cached: {response: Response; fresh: boolean} | null = null;
+        try {
+            cached = await cacheGet(request);
+        } catch (err) {
+            // HTTP pages in Edge trigger a security error that can be ignored.
+            if ((err as Error).message !== 'SecurityError') warnOnce((err as Error).toString());
+        }
+        if (cached && cached.fresh) {
+            if (signal) signal.throwIfAborted();
+            return readResponse<T>(requestParameters, cached.response);
+        }
     }
 
-    return {cancel: () => {
-        aborted = true;
-        if (!complete) controller.abort();
-    }};
+    const requestTime = Date.now();
+    let fetched: Response;
+    try {
+        fetched = await fetch(request);
+    } catch (err) {
+        // Preserve abort as-is so callers can filter it; for genuine network failures keep
+        // the request URL in the message, matching the pre-Promise diagnostics.
+        if ((err as Error).name === 'AbortError') throw err;
+        throw new Error(`${(err as Error).message} ${requestParameters.url}`, {cause: err});
+    }
+
+    if (signal) signal.throwIfAborted();
+    if (!fetched.ok) throw new AJAXError(fetched.statusText, fetched.status, requestParameters.url);
+
+    // Clone before reading the body; cache the clone after the read completes. Aborting
+    // mid-read can crash the cache insertion in Firefox, so the write must follow the full
+    // read. Fire-and-forget: it must not block handing data to the renderer.
+    const clonedResponse = cacheIgnoringSearch ? fetched.clone() : null;
+    const result = await readResponse<T>(requestParameters, fetched);
+    if (clonedResponse) {
+        // eslint-disable-next-line @typescript-eslint/no-floating-promises
+        cachePut(request, clonedResponse, requestTime);
+    }
+    return result;
 }
 
-function makeXMLHttpRequest(requestParameters: RequestParameters, callback: ResponseCallback<unknown>): Cancelable {
-    const xhr: XMLHttpRequest = new XMLHttpRequest();
-    xhr.open(requestParameters.method || 'GET', requestParameters.url, true);
-    if (requestParameters.type === 'arrayBuffer') {
-        xhr.responseType = 'arraybuffer';
-    }
-    for (const k in requestParameters.headers) {
-        xhr.setRequestHeader(k, requestParameters.headers[k]);
-    }
-    if (requestParameters.type === 'json') {
-        xhr.responseType = 'text';
-        xhr.setRequestHeader('Accept', 'application/json');
-    }
-    xhr.withCredentials = requestParameters.credentials === 'include';
-    xhr.onerror = () => {
-        callback(new Error(xhr.statusText));
-    };
-    xhr.onload = () => {
-        if (((xhr.status >= 200 && xhr.status < 300) || xhr.status === 0) && xhr.response !== null) {
-            let data: unknown = xhr.response;
-            if (requestParameters.type === 'json') {
-                // We're manually parsing JSON here to get better error messages.
-                try {
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                    data = JSON.parse(xhr.response);
-                } catch (err) {
-                    return callback(err as Error);
+async function makeXMLHttpRequest<T>(requestParameters: RequestParameters, signal?: AbortSignal): Promise<RequestResponse<T>> {
+    return new Promise<RequestResponse<T>>((resolve, reject) => {
+        const xhr: XMLHttpRequest = new XMLHttpRequest();
+
+        const onAbort = () => {
+            signal!.removeEventListener('abort', onAbort);
+            xhr.abort();
+            reject(signal!.reason as Error);
+        };
+
+        if (signal) {
+            signal.addEventListener('abort', onAbort);
+        }
+
+        xhr.open(requestParameters.method || 'GET', requestParameters.url, true);
+        if (requestParameters.type === 'arrayBuffer') {
+            xhr.responseType = 'arraybuffer';
+        }
+        for (const k in requestParameters.headers) {
+            xhr.setRequestHeader(k, requestParameters.headers[k]!);
+        }
+        if (requestParameters.type === 'json') {
+            xhr.responseType = 'text';
+            xhr.setRequestHeader('Accept', 'application/json');
+        }
+        xhr.withCredentials = requestParameters.credentials === 'include';
+
+        xhr.onerror = () => {
+            if (signal) signal.removeEventListener('abort', onAbort);
+            reject(new Error(xhr.statusText));
+        };
+
+        xhr.onload = () => {
+            if (signal) signal.removeEventListener('abort', onAbort);
+            if (((xhr.status >= 200 && xhr.status < 300) || xhr.status === 0) && xhr.response !== null) {
+                let data: unknown = xhr.response;
+                if (requestParameters.type === 'json') {
+                    // We're manually parsing JSON here to get better error messages.
+                    try {
+                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+                        data = JSON.parse(xhr.response);
+                    } catch (err) {
+                        // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+                        reject(err as Error);
+                        return;
+                    }
                 }
+                const headers = new Headers();
+                xhr.getAllResponseHeaders().trim().split(NEWLINE_RE).forEach(line => {
+                    const parts = line.split(': ');
+                    const key = parts.shift();
+                    const value = parts.join(': ');
+                    if (key) headers.set(key, value);
+                });
+                resolve({data: data as T, headers});
+            } else {
+                reject(new AJAXError(xhr.statusText, xhr.status, requestParameters.url));
             }
-            const headersObject = new Headers();
-            const headers = xhr.getAllResponseHeaders();
-            headers.trim().split(/[\r\n]+/).forEach(line => {
-                const parts = line.split(': ');
-                const header = parts.shift();
-                const value = parts.join(': ');
-                headersObject.append(header, value);
-            });
-            callback(null, data, headersObject);
-        } else {
-            callback(new AJAXError(xhr.statusText, xhr.status, requestParameters.url));
-        }
-    };
-    xhr.send(requestParameters.body);
-    return {cancel: () => xhr.abort()};
+        };
+
+        xhr.send(requestParameters.body);
+    });
 }
 
-export const makeRequest = function (requestParameters: RequestParameters, callback: ResponseCallback<unknown>): Cancelable {
-    // We're trying to use the Fetch API if possible. However, in some situations we can't use it:
-    // - Safari exposes AbortController, but it doesn't work actually abort any requests in
-    //   older versions (see https://bugs.webkit.org/show_bug.cgi?id=174980#c2). In this case,
-    //   we dispatch the request to the main thread so that we can get an accurate referrer header.
-    // - Requests for resources with the file:// URI scheme don't work with the Fetch API either. In
-    //   this case we unconditionally use XHR on the current thread since referrers don't matter.
-    if (!isFileURL(requestParameters.url)) {
-        if (self.fetch && self.Request && self.AbortController && Request.prototype.hasOwnProperty('signal')) {
-            return makeFetchRequest(requestParameters, callback);
-        }
-        if (isWorker(self) && self.worker.actor) {
-            const queueOnMainThread = true;
-            return self.worker.actor.send('getResource', requestParameters, callback, undefined, queueOnMainThread);
-        }
+async function makeRequest<T>(requestParameters: RequestParameters, signal?: AbortSignal): Promise<RequestResponse<T>> {
+    if (signal) signal.throwIfAborted();
+
+    if (isFileURL(requestParameters.url)) {
+        return makeXMLHttpRequest<T>(requestParameters, signal);
     }
-    return makeXMLHttpRequest(requestParameters, callback);
-};
 
-export const getJSON = function (requestParameters: RequestParameters, callback: ResponseCallback<unknown>): Cancelable {
-    return makeRequest(Object.assign(requestParameters, {type: 'json'}), callback);
-};
+    return makeFetchRequest<T>(requestParameters, signal);
+}
 
-export const getArrayBuffer = function (
-    requestParameters: RequestParameters,
-    callback: ResponseCallback<ArrayBuffer>,
-): Cancelable {
-    return makeRequest(Object.assign(requestParameters, {type: 'arrayBuffer'}), callback);
-};
+export async function getJSON<T = unknown>(requestParameters: RequestParameters, signal?: AbortSignal): Promise<RequestResponse<T>> {
+    return makeRequest<T>(Object.assign(requestParameters, {type: 'json'}), signal);
+}
 
-export const postData = function (requestParameters: RequestParameters, callback: ResponseCallback<string>): Cancelable {
-    return makeRequest(Object.assign(requestParameters, {method: 'POST'}), callback);
-};
+export async function getArrayBuffer(requestParameters: RequestParameters, signal?: AbortSignal): Promise<RequestResponse<ArrayBuffer>> {
+    return makeRequest<ArrayBuffer>(Object.assign(requestParameters, {type: 'arrayBuffer'}), signal);
+}
 
-export const getData = function (requestParameters: RequestParameters, callback: ResponseCallback<string>): Cancelable {
-    return makeRequest(Object.assign(requestParameters, {method: 'GET'}), callback);
-};
+export async function postData(requestParameters: RequestParameters, signal?: AbortSignal): Promise<RequestResponse<string>> {
+    return makeRequest<string>(Object.assign(requestParameters, {method: 'POST'}), signal);
+}
+
+export async function getData(requestParameters: RequestParameters, signal?: AbortSignal): Promise<RequestResponse<string>> {
+    return makeRequest<string>(Object.assign(requestParameters, {method: 'GET'}), signal);
+}
 
 function sameOrigin(url: string) {
     const a: HTMLAnchorElement = document.createElement('a');
@@ -290,123 +335,95 @@ function sameOrigin(url: string) {
     return a.protocol === location.protocol && a.host === location.host;
 }
 
-const transparentPngUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQYV2NgAAIAAAUAAarVyFEAAAAASUVORK5CYII=';
-
-function arrayBufferToImage(data: ArrayBuffer, callback: Callback<HTMLImageElement>) {
-    const img: HTMLImageElement = new Image();
-    img.onload = () => {
-        callback(null, img);
-        URL.revokeObjectURL(img.src);
-        // prevent image dataURI memory leak in Safari;
-        // but don't free the image immediately because it might be uploaded in the next frame
-        // https://github.com/mapbox/mapbox-gl-js/issues/10226
-        img.onload = null;
-        requestAnimationFrame(() => { img.src = transparentPngUrl; });
-    };
-    img.onerror = () => callback(new Error('Could not load image. Please make sure to use a supported image type such as PNG or JPEG. Note that SVGs are not supported.'));
-    const blob: Blob = new Blob([new Uint8Array(data)], {type: 'image/png'});
-    img.src = data.byteLength ? URL.createObjectURL(blob) : transparentPngUrl;
-}
-
-function arrayBufferToImageBitmap(data: ArrayBuffer, callback: Callback<ImageBitmap>) {
-    const blob: Blob = new Blob([new Uint8Array(data)], {type: 'image/png'});
-    createImageBitmap(blob).then((imgBitmap) => {
-        callback(null, imgBitmap);
-    }).catch((e) => {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        callback(new Error(`Could not load image because of ${e.message}. Please make sure to use a supported image type such as PNG or JPEG. Note that SVGs are not supported.`));
-    });
-}
-
-let imageQueue, numImageRequests;
+// Limit concurrent image loads to help with raster sources performance on big screens.
+// See https://github.com/mapbox/mapbox-gl-js/issues/1470.
+let imageRequestQueue: Array<() => void>;
+let activeImageRequests!: number;
 export const resetImageRequestQueue = () => {
-    imageQueue = [];
-    numImageRequests = 0;
+    imageRequestQueue = [];
+    activeImageRequests = 0;
 };
 resetImageRequestQueue();
 
-export const getImage = function (
-    requestParameters: RequestParameters,
-    callback: ResponseCallback<HTMLImageElement | ImageBitmap>,
-): Cancelable {
-    if (webpSupported.supported) {
-        if (!requestParameters.headers) {
-            requestParameters.headers = {};
+function acquireImageRequest(signal?: AbortSignal): Promise<() => void> {
+    return new Promise((resolve, reject) => {
+        if (signal && signal.aborted) {
+            reject(signal.reason as Error);
+            return;
         }
-        requestParameters.headers['accept'] = 'image/webp,*/*';
-    }
 
-    // limit concurrent image loads to help with raster sources performance on big screens
-    if (numImageRequests >= config.MAX_PARALLEL_IMAGE_REQUESTS) {
-        const queued = {
-            requestParameters,
-            callback,
-            cancelled: false,
-            cancel() { this.cancelled = true; }
-        };
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-        imageQueue.push(queued);
-        return queued;
-    }
-    numImageRequests++;
-
-    let advanced = false;
-    const advanceImageRequestQueue = () => {
-        if (advanced) return;
-        advanced = true;
-        numImageRequests--;
-        assert(numImageRequests >= 0);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        while (imageQueue.length && numImageRequests < config.MAX_PARALLEL_IMAGE_REQUESTS) {
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
-            const request = imageQueue.shift();
-            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            const {requestParameters, callback, cancelled} = request;
-            if (!cancelled) {
-                // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument
-                request.cancel = getImage(requestParameters, callback).cancel;
-            }
-        }
-    };
-
-    // request the image with XHR to work around caching issues
-    // see https://github.com/mapbox/mapbox-gl-js/issues/1470
-    const request = getArrayBuffer(requestParameters, (err?: Error | null, data?: ArrayBuffer | null, headers?: Headers) => {
-
-        advanceImageRequestQueue();
-
-        if (err) {
-            callback(err);
-        } else if (data) {
-            if (self.createImageBitmap) {
-                arrayBufferToImageBitmap(data, (err, imgBitmap) => callback(err, imgBitmap, headers));
+        const release = () => {
+            assert(activeImageRequests > 0);
+            const next = imageRequestQueue.shift();
+            if (next) {
+                next();
             } else {
-                arrayBufferToImage(data, (err, img) => callback(err, img, headers));
+                activeImageRequests--;
             }
+        };
+
+        if (activeImageRequests < config.MAX_PARALLEL_IMAGE_REQUESTS) {
+            activeImageRequests++;
+            resolve(release);
+            return;
         }
+
+        const dequeue = () => {
+            if (signal) signal.removeEventListener('abort', cancel);
+            resolve(release);
+        };
+
+        const cancel = () => {
+            const index = imageRequestQueue.indexOf(dequeue);
+            if (index !== -1) imageRequestQueue.splice(index, 1);
+            reject(signal!.reason as Error);
+        };
+
+        if (signal) signal.addEventListener('abort', cancel);
+        imageRequestQueue.push(dequeue);
     });
+}
 
-    return {
-        cancel: () => {
-            request.cancel();
-            advanceImageRequestQueue();
+export async function getImage(requestParameters: RequestParameters, signal?: AbortSignal): Promise<RequestResponse<ImageBitmap>> {
+    if (!requestParameters.headers) {
+        requestParameters.headers = {};
+    }
+    requestParameters.headers['accept'] = 'image/webp,*/*';
+
+    const release = await acquireImageRequest(signal);
+    try {
+        // fetch the image as an ArrayBuffer rather than via an <img> element so it shares the HTTP cache
+        const {data, headers} = await getArrayBuffer(requestParameters, signal);
+        let bitmap: ImageBitmap;
+        try {
+            bitmap = await createImageBitmap(new Blob([new Uint8Array(data)], {type: 'image/png'}));
+        } catch (e) {
+            throw new Error(`Could not load image because of ${(e as Error).message}. Please make sure to use a supported image type such as PNG or JPEG. Note that SVGs are not supported.`, {cause: e});
         }
-    };
-};
+        // A late-resolving body must not deliver after abort, or it resurrects torn-down ImageSource state.
+        if (signal) signal.throwIfAborted();
+        return {data: bitmap, headers};
+    } finally {
+        release();
+    }
+}
 
-export const getVideo = function (urls: Array<string>, callback: Callback<HTMLVideoElement>): Cancelable {
+export async function getVideo(urls: Array<string>): Promise<HTMLVideoElement> {
     const video: HTMLVideoElement = document.createElement('video');
     video.muted = true;
-    video.onloadstart = function () {
-        callback(null, video);
-    };
-    for (let i = 0; i < urls.length; i++) {
+    for (const url of urls) {
         const s: HTMLSourceElement = document.createElement('source');
-        if (!sameOrigin(urls[i])) {
+        if (!sameOrigin(url)) {
             video.crossOrigin = 'Anonymous';
         }
-        s.src = urls[i];
+        s.src = url;
         video.appendChild(s);
     }
-    return {cancel: () => {}};
-};
+
+    await new Promise<void>((resolve, reject) => {
+        video.onloadstart = () => resolve();
+        video.onerror = () => reject(new Error(`Could not load video: ${urls.join(', ')}`));
+    });
+
+    return video;
+}

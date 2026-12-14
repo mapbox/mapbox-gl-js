@@ -2,9 +2,12 @@
   "version": 8,
   "metadata": {
     "test": {
+      "image-threshold": [
+        {"platform-tag-contains": "web", "threshold": 0.0004}
+      ],
       "width": 200,
       "height": 200,
-      "allowed": 0.003
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPS3D-1544"]
     }
   },
   "zoom": 3,
