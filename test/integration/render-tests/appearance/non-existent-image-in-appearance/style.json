@@ -3,11 +3,7 @@
   "metadata": {
     "test": {
       "height": 32,
-      "width": 32,
-      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2134"],
-      "skip-test": [
-        {"platform-tag-contains": "web", "reason": "bug: gl-js draws the layout icon when the icon-image of the active appearance does not exist - GLJS-2134"}
-      ]
+      "width": 32
     }
   },
   "camera": {"camera-projection": "orthographic"},

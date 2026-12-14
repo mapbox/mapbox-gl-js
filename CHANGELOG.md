@@ -20,6 +20,9 @@
 - **Breaking (experimental API):** `CustomLayerInterface#renderToTile` now receives `CustomLayerRenderParameters` as its 3rd argument, and `emissiveMode` moved into it. Read `renderParameters.emissiveMode` instead of the 3rd argument.
 - Add experimental `clip-layer-geometry` property to `clip` layers, to clip with the polygons of existing `fill` layers or featuresets instead of a separate source.
 - Fix `clip` layers ignoring all but the largest hole of their source polygons.
+- Fix vertical text rendering after appearance updates.
+- Fix rendering of symbols's icon in appearance with non-existing image.
+- Fix vertically-shaped icon (`icon-text-fit != none` and `text-writing-mode: vertical`) being incorrectly rendered after appearance updates.
 
 ## 3.37.0
 

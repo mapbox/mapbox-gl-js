@@ -1,0 +1,60 @@
+{
+  "description": "Appearance activated by feature state updates the icon of a symbol that comes after a symbol with a vertical icon, without touching the vertical icon of the earlier symbol.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 64,
+      "operations": [
+        ["wait"],
+        ["setFeatureState", {"source": "geojson", "id": 2}, {"active": true}]
+      ]
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "id": 1,
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [-25, 0]}
+          },
+          {
+            "id": 2,
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [25, 0]}
+          }
+        ]
+      }
+    }
+  },
+  "sprite": "local://sprites/stretch",
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "icons",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "text-size": 20,
+        "text-field": "ホテル",
+        "text-font": ["literal", ["NotoCJK"]],
+        "text-writing-mode": ["vertical", "horizontal"],
+        "icon-text-fit": "both",
+        "icon-image": "three-part"
+      },
+      "appearances": [
+        {
+          "name": "active",
+          "condition": ["boolean", ["feature-state", "active"], false],
+          "properties": {
+            "icon-image": "nine-part-content"
+          }
+        }
+      ]
+    }
+  ]
+}

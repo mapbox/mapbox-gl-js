@@ -1,0 +1,45 @@
+{
+  "description": "Appearance text-size is applied to vertical text.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 32,
+      "height": 96
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "geometry": {
+          "type": "Point",
+          "coordinates": [0, 0]
+        }
+      }
+    }
+  },
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {
+      "id": "text",
+      "type": "symbol",
+      "source": "geojson",
+      "layout": {
+        "text-size": 12,
+        "text-field": "ホテル",
+        "text-font": ["literal", ["NotoCJK"]],
+        "text-writing-mode": ["vertical"]
+      },
+      "appearances": [
+        {
+          "name": "test",
+          "condition": true,
+          "properties": {
+            "text-size": 24
+          }
+        }
+      ]
+    }
+  ]
+}

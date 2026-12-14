@@ -35,7 +35,7 @@ import {TriangleIndexArray, LineIndexArray} from '../index_array_type';
 import transformText from '../../symbol/transform_text';
 import mergeLines from '../../symbol/mergelines';
 import {allowsVerticalWritingMode, stringContainsRTLText} from '../../util/script_detection';
-import {WritingMode, fitIconToText, shapeIcon, type Shaping} from '../../symbol/shaping_shared';
+import {WritingMode, fitIconToText, shapeIcon, type Shaping, type PositionedIcon} from '../../symbol/shaping_shared';
 import {loadRenderGeometry} from '../load_geometry';
 import toEvaluationFeature, {type EvaluationFeature} from '../evaluation_feature';
 import {VectorTileFeature} from '@mapbox/vector-tile';
@@ -144,6 +144,8 @@ export type AppearanceFeatureData = {
 
     // Layout dependencies — written during worker-thread layout (addTextVertices), read on main thread.
     textShaping?: Shaping;
+    // Vertical text shaping, set with vertical placement; used for the vertical text and to fit the vertical icon
+    verticalTextShaping?: Shaping;
     iconTextFitPadding?: [number, number, number, number];
     fontScale?: number;
     textScaleFactor?: number;
@@ -2035,16 +2037,14 @@ class SymbolBucket implements Bucket, SymbolSource {
         evaluationFeature: EvaluationFeature,
         vertexOffset: number,
         ctx: AppearanceIconUpdateContext,
-    ): {vertexOffsetDelta: number; hasChanges: boolean} {
+    ): boolean {
         const {iconScaleFactor} = this;
         const {canonical, availableImages, globalProperties, layer, featureState, layoutIconOffset, layoutIconSize, layoutIconRotate, iconRotatesInTileSpace} = ctx;
-        if (symbolInstance.placedIconSymbolIndex < 0) {
-            return {vertexOffsetDelta: 0, hasChanges: false};
+        if (symbolInstance.placedIconSymbolIndex < 0 || featureData.activeAppearanceIndex === activeAppearanceIndex) {
+            return false;
         }
-
-        if (featureData.activeAppearanceIndex === activeAppearanceIndex) {
-            return {vertexOffsetDelta: symbolInstance.numIconVertices, hasChanges: false};
-        }
+        // The vertical icon (icon-text-fit with vertical text) directly follows the horizontal one in the vertex array
+        const numVertices = symbolInstance.numIconVertices + symbolInstance.numVerticalIconVertices;
 
         const activeAppearance = activeAppearanceIndex >= 0 ? layer.appearances[activeAppearanceIndex] : null;
         if (activeAppearance) {
@@ -2061,120 +2061,83 @@ class SymbolBucket implements Bucket, SymbolSource {
             };
 
             const {iconPrimary, iconSecondary} = this.getCombinedIconVariants(activeAppearance, layer, evaluationFeature, canonical, availableImages, minimalFeature);
-            if (!iconPrimary) return {vertexOffsetDelta: 0, hasChanges: false};
 
-            const primaryImageSerialized = iconPrimary.toString();
-            const position = this.iconAtlasPositions && this.iconAtlasPositions.get(primaryImageSerialized);
+            // Store the layout-based vertex data to restore it later if it's the first time we use an appearance for this feature
+            if (!featureData.isUsingAppearanceIconVertexData) {
+                featureData.isUsingAppearanceIconVertexData = true;
+                featureData.layoutBasedIconVertexData = this.icon.snapshotSymbolVertexData(vertexOffset, numVertices);
+                if (this.icon.iconTransitioningVertexArray.length > 0) {
+                    featureData.layoutBasedIconTransitioningVertexData = this.icon.snapshotIconTransitioningVertexData(vertexOffset, numVertices);
+                }
+            }
 
-            if (position) {
-                // Get values from appearance and fallback to layout ones
-                const {appearanceIconOffset: iconOffset, appearanceIconRotate} = getAppearanceIconValues(activeAppearance, layer, evaluationFeature as SymbolFeature, canonical, layoutIconOffset, layoutIconRotate, layoutIconSize, iconScaleFactor);
-                // Same north offset as the layout rotation in `addSymbol`.
-                const iconRotate = appearanceIconRotate + (iconRotatesInTileSpace ?
-                    getNorthOffset(this.getTileTransform(canonical), symbolInstance.tileAnchorX, symbolInstance.tileAnchorY) : 0);
-                const iconAnchor = layer.layout.get('icon-anchor').evaluate(evaluationFeature, featureState, canonical);
+            const position = iconPrimary && this.iconAtlasPositions && this.iconAtlasPositions.get(iconPrimary.toString());
+            if (!position) {
+                // Hide the icon (both orientations) when the image of the active appearance is empty or missing
+                this.writeAppearanceIconQuads(vertexOffset, numVertices, [], 0, 0, 0);
+                return true;
+            }
 
-                // Resolve secondary position for cross-fade support
-                const secondaryPosition = iconSecondary ? (this.iconAtlasPositions && this.iconAtlasPositions.get(iconSecondary.toString())) : undefined;
-                let shapedIcon = shapeIcon(position, secondaryPosition, iconOffset, iconAnchor);
+            // Get values from appearance and fallback to layout ones
+            const {appearanceIconOffset: iconOffset, appearanceIconRotate} = getAppearanceIconValues(activeAppearance, layer, evaluationFeature as SymbolFeature, canonical, layoutIconOffset, layoutIconRotate, layoutIconSize, iconScaleFactor);
+            // Same north offset as the layout rotation in `addSymbol`.
+            const iconRotate = appearanceIconRotate + (iconRotatesInTileSpace ?
+                getNorthOffset(this.getTileTransform(canonical), symbolInstance.tileAnchorX, symbolInstance.tileAnchorY) : 0);
+            const iconAnchor = layer.layout.get('icon-anchor').evaluate(evaluationFeature, featureState, canonical);
 
-                const isSDFIcon = position.sdf;
-                // Get icon-text-fit from layout since we don't support it in appearances
-                const iconTextFit = layer.layout.get('icon-text-fit').constantOr('none');
+            // Resolve secondary position for cross-fade support
+            const secondaryPosition = iconSecondary ? (this.iconAtlasPositions && this.iconAtlasPositions.get(iconSecondary.toString())) : undefined;
+            const unfittedIcon = shapeIcon(position, secondaryPosition, iconOffset, iconAnchor);
+            let shapedIcon = unfittedIcon;
+            let verticalShapedIcon: PositionedIcon | undefined;
 
-                // Note: This needs to happen after text has been updated in appearances since it can change featureData.textShaping
-                // Use featureData.fontScale which converts the glyph-space bounds to pixels at the appearance text-size
-                if (iconTextFit !== 'none' && featureData.textShaping && featureData.iconTextFitPadding && featureData.fontScale) {
-                    shapedIcon = fitIconToText(shapedIcon, featureData.textShaping, iconTextFit,
+            const isSDFIcon = position.sdf;
+            // Get icon-text-fit from layout since we don't support it in appearances
+            const iconTextFit = layer.layout.get('icon-text-fit').constantOr('none');
+
+            // Note: This needs to happen after text has been updated in appearances since it can change featureData.textShaping
+            // Use featureData.fontScale which converts the glyph-space bounds to pixels at the appearance text-size
+            if (iconTextFit !== 'none' && featureData.textShaping && featureData.iconTextFitPadding && featureData.fontScale) {
+                shapedIcon = fitIconToText(unfittedIcon, featureData.textShaping, iconTextFit,
+                    featureData.iconTextFitPadding, iconOffset, featureData.fontScale);
+                if (symbolInstance.numVerticalIconVertices > 0 && featureData.verticalTextShaping) {
+                    verticalShapedIcon = fitIconToText(unfittedIcon, featureData.verticalTextShaping, iconTextFit,
                         featureData.iconTextFitPadding, iconOffset, featureData.fontScale);
                 }
-
-                // Get appearance-specific icon-size and calculate combined scale factor
-                const effectiveIconSize = this.calculateEffectiveAppearanceIconSize(
-                    activeAppearance,
-                    globalProperties!.zoom,
-                    evaluationFeature,
-                    canonical,
-                    availableImages,
-                    layoutIconSize
-                );
-                const newSizeX = 0; // Unused in appearances
-                const newSizeY = (Math.min(MAX_PACKED_SIZE, Math.round(effectiveIconSize * SIZE_PACK_FACTOR)) << 1) + 1; // pack isAppearance flag in lowest bit
-                // Generate new icon quads with updated texture coordinates and size
-                const iconQuads = getIconQuads(shapedIcon, iconRotate, isSDFIcon, iconTextFit !== 'none');
-
-                const hasTransitioning = this.icon.iconTransitioningVertexArray.length > 0;
-
-                // Store the layout-based vertex data to restore it later if it's the first time we use an appearance for this feature
-                if (!featureData.isUsingAppearanceIconVertexData) {
-                    featureData.isUsingAppearanceIconVertexData = true;
-                    featureData.layoutBasedIconVertexData = this.icon.snapshotSymbolVertexData(vertexOffset, symbolInstance.numIconVertices);
-                    if (hasTransitioning) {
-                        featureData.layoutBasedIconTransitioningVertexData = this.icon.snapshotIconTransitioningVertexData(vertexOffset, symbolInstance.numIconVertices);
-                    }
-                }
-
-                // Update vertex data - only update as many quads as were allocated during layout
-                const maxQuads = Math.floor(symbolInstance.numIconVertices / 4);
-                const quadsToUpdate = Math.min(iconQuads.length, maxQuads);
-
-                let currentVertexOffset = vertexOffset;
-                const transitioningUint16 = hasTransitioning ? this.icon.iconTransitioningVertexArray.uint16 : null;
-                for (let j = 0; j < quadsToUpdate; ++j) {
-                    const quad = iconQuads[j]!;
-
-                    // Since icon-anchor is not supported in appearances we use the first layout quad one
-                    // Note that layout quads might not exist, in that case we use the symbolInstance
-                    // tileAnchor.
-                    const anchorX = featureData.layoutBasedIconVertexData![0] || symbolInstance.tileAnchorX;
-                    const anchorY = featureData.layoutBasedIconVertexData![1] || symbolInstance.tileAnchorY;
-                    const pixelOffsetTLX = quad.pixelOffsetTL.x * 16;
-                    const pixelOffsetTLY = quad.pixelOffsetTL.y * 16;
-                    const pixelOffsetBRX = quad.pixelOffsetBR.x * 16;
-                    const pixelOffsetBRY = quad.pixelOffsetBR.y * 16;
-                    const minFontScaleX = quad.minFontScaleX * 16;
-                    const minFontScaleY = quad.minFontScaleY * 16;
-
-                    this.icon.updateSymbolVertexData(currentVertexOffset, anchorX, anchorY, Math.round(quad.tl.x * 32), Math.round(quad.tl.y * 32), quad.texPrimary.x, quad.texPrimary.y, newSizeX, newSizeY, pixelOffsetTLX, pixelOffsetTLY, minFontScaleX, minFontScaleY);
-                    this.icon.updateSymbolVertexData(currentVertexOffset + 1, anchorX, anchorY, Math.round(quad.tr.x * 32), Math.round(quad.tr.y * 32), quad.texPrimary.x + quad.texPrimary.w, quad.texPrimary.y, newSizeX, newSizeY, pixelOffsetBRX, pixelOffsetTLY, minFontScaleX, minFontScaleY);
-                    this.icon.updateSymbolVertexData(currentVertexOffset + 2, anchorX, anchorY, Math.round(quad.bl.x * 32), Math.round(quad.bl.y * 32), quad.texPrimary.x, quad.texPrimary.y + quad.texPrimary.h, newSizeX, newSizeY, pixelOffsetTLX, pixelOffsetBRY, minFontScaleX, minFontScaleY);
-                    this.icon.updateSymbolVertexData(currentVertexOffset + 3, anchorX, anchorY, Math.round(quad.br.x * 32), Math.round(quad.br.y * 32), quad.texPrimary.x + quad.texPrimary.w, quad.texPrimary.y + quad.texPrimary.h, newSizeX, newSizeY, pixelOffsetBRX, pixelOffsetBRY, minFontScaleX, minFontScaleY);
-
-                    // Update secondary (cross-fade) texture coords: fall back to primary when no secondary.
-                    if (transitioningUint16) {
-                        const tex = quad.texSecondary ? quad.texSecondary : quad.texPrimary;
-                        const base = currentVertexOffset * ICON_TRANSITIONING_STRIDE;
-                        transitioningUint16[base]     = tex.x;
-                        transitioningUint16[base + 1] = tex.y;
-                        transitioningUint16[base + 2] = tex.x + tex.w;
-                        transitioningUint16[base + 3] = tex.y;
-                        transitioningUint16[base + 4] = tex.x;
-                        transitioningUint16[base + 5] = tex.y + tex.h;
-                        transitioningUint16[base + 6] = tex.x + tex.w;
-                        transitioningUint16[base + 7] = tex.y + tex.h;
-                    }
-
-                    currentVertexOffset += 4;
-                }
-
-                // Clear remaining vertices to prevent rendering stale data from previous appearances
-                const verticesUsed = quadsToUpdate * 4;
-                const remainingVertices = symbolInstance.numIconVertices - verticesUsed;
-                for (let k = 0; k < remainingVertices; ++k) {
-                    this.icon.updateSymbolVertexData(currentVertexOffset + k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-                }
-
-                return {vertexOffsetDelta: symbolInstance.numIconVertices, hasChanges: true};
             }
+
+            // Get appearance-specific icon-size and calculate combined scale factor
+            const effectiveIconSize = this.calculateEffectiveAppearanceIconSize(
+                activeAppearance,
+                globalProperties!.zoom,
+                evaluationFeature,
+                canonical,
+                availableImages,
+                layoutIconSize
+            );
+            const sizeY = (Math.min(MAX_PACKED_SIZE, Math.round(effectiveIconSize * SIZE_PACK_FACTOR)) << 1) + 1; // pack isAppearance flag in lowest bit
+
+            // Since icon-anchor is not supported in appearances we use the first layout quad one
+            // Note that layout quads might not exist, in that case we use the symbolInstance
+            // tileAnchor.
+            const anchorX = featureData.layoutBasedIconVertexData![0] || symbolInstance.tileAnchorX;
+            const anchorY = featureData.layoutBasedIconVertexData![1] || symbolInstance.tileAnchorY;
+
+            // Generate new icon quads with updated texture coordinates and size
+            const iconQuads = getIconQuads(shapedIcon, iconRotate, isSDFIcon, iconTextFit !== 'none');
+            this.writeAppearanceIconQuads(vertexOffset, symbolInstance.numIconVertices, iconQuads, anchorX, anchorY, sizeY);
+            if (verticalShapedIcon) {
+                const verticalIconQuads = getIconQuads(verticalShapedIcon, iconRotate, isSDFIcon, true);
+                this.writeAppearanceIconQuads(vertexOffset + symbolInstance.numIconVertices, symbolInstance.numVerticalIconVertices, verticalIconQuads, anchorX, anchorY, sizeY);
+            }
+
+            return true;
         } else if (featureData.usesAppearanceIconAsPlaceholder) {
             // Hide the placeholder icon when no appearance is active: zero out texture coordinates
             // so the quad is invisible while the vertex buffer structure is preserved.
             // usesAppearanceIconAsPlaceholder can only be true when appearances existed at populate() time.
-            this.icon.updateSymbolVertexData(vertexOffset, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-            this.icon.updateSymbolVertexData(vertexOffset + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-            this.icon.updateSymbolVertexData(vertexOffset + 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-            this.icon.updateSymbolVertexData(vertexOffset + 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-            return {vertexOffsetDelta: symbolInstance.numIconVertices, hasChanges: true};
+            this.writeAppearanceIconQuads(vertexOffset, numVertices, [], 0, 0, 0);
+            return true;
         } else if (featureData.isUsingAppearanceIconVertexData) {
             // No active appearance but vertex buffer still holds appearance data — restore original layout vertices.
             this.icon.restoreSymbolVertexData(vertexOffset, featureData.layoutBasedIconVertexData!);
@@ -2182,9 +2145,55 @@ class SymbolBucket implements Bucket, SymbolSource {
                 this.icon.restoreIconTransitioningVertexData(vertexOffset, featureData.layoutBasedIconTransitioningVertexData);
             }
             featureData.isUsingAppearanceIconVertexData = false;
-            return {vertexOffsetDelta: featureData.layoutBasedIconVertexData!.length / SYMBOL_VERTEX_STRIDE, hasChanges: true};
+            return true;
         }
-        return {vertexOffsetDelta: symbolInstance.numIconVertices, hasChanges: false};
+        return false;
+    }
+
+    // Writes appearance icon quads into the `numVertices` icon vertices reserved at layout from `vertexOffset`,
+    // and clears the vertices left unused so no stale data from previous appearances is drawn.
+    private writeAppearanceIconQuads(vertexOffset: number, numVertices: number, quads: Array<SymbolQuad>, anchorX: number, anchorY: number, sizeY: number) {
+        const sizeX = 0; // Unused in appearances
+        const transitioningUint16 = this.icon.iconTransitioningVertexArray.length > 0 ? this.icon.iconTransitioningVertexArray.uint16 : null;
+        const quadsToUpdate = Math.min(quads.length, Math.floor(numVertices / 4));
+
+        let currentVertexOffset = vertexOffset;
+        for (let j = 0; j < quadsToUpdate; ++j) {
+            const quad = quads[j]!;
+            const pixelOffsetTLX = quad.pixelOffsetTL.x * 16;
+            const pixelOffsetTLY = quad.pixelOffsetTL.y * 16;
+            const pixelOffsetBRX = quad.pixelOffsetBR.x * 16;
+            const pixelOffsetBRY = quad.pixelOffsetBR.y * 16;
+            const minFontScaleX = quad.minFontScaleX * 16;
+            const minFontScaleY = quad.minFontScaleY * 16;
+
+            this.icon.updateSymbolVertexData(currentVertexOffset, anchorX, anchorY, Math.round(quad.tl.x * 32), Math.round(quad.tl.y * 32), quad.texPrimary.x, quad.texPrimary.y, sizeX, sizeY, pixelOffsetTLX, pixelOffsetTLY, minFontScaleX, minFontScaleY);
+            this.icon.updateSymbolVertexData(currentVertexOffset + 1, anchorX, anchorY, Math.round(quad.tr.x * 32), Math.round(quad.tr.y * 32), quad.texPrimary.x + quad.texPrimary.w, quad.texPrimary.y, sizeX, sizeY, pixelOffsetBRX, pixelOffsetTLY, minFontScaleX, minFontScaleY);
+            this.icon.updateSymbolVertexData(currentVertexOffset + 2, anchorX, anchorY, Math.round(quad.bl.x * 32), Math.round(quad.bl.y * 32), quad.texPrimary.x, quad.texPrimary.y + quad.texPrimary.h, sizeX, sizeY, pixelOffsetTLX, pixelOffsetBRY, minFontScaleX, minFontScaleY);
+            this.icon.updateSymbolVertexData(currentVertexOffset + 3, anchorX, anchorY, Math.round(quad.br.x * 32), Math.round(quad.br.y * 32), quad.texPrimary.x + quad.texPrimary.w, quad.texPrimary.y + quad.texPrimary.h, sizeX, sizeY, pixelOffsetBRX, pixelOffsetBRY, minFontScaleX, minFontScaleY);
+
+            // Update secondary (cross-fade) texture coords: fall back to primary when no secondary.
+            if (transitioningUint16) {
+                const tex = quad.texSecondary ? quad.texSecondary : quad.texPrimary;
+                const base = currentVertexOffset * ICON_TRANSITIONING_STRIDE;
+                transitioningUint16[base]     = tex.x;
+                transitioningUint16[base + 1] = tex.y;
+                transitioningUint16[base + 2] = tex.x + tex.w;
+                transitioningUint16[base + 3] = tex.y;
+                transitioningUint16[base + 4] = tex.x;
+                transitioningUint16[base + 5] = tex.y + tex.h;
+                transitioningUint16[base + 6] = tex.x + tex.w;
+                transitioningUint16[base + 7] = tex.y + tex.h;
+            }
+
+            currentVertexOffset += 4;
+        }
+
+        // Clear remaining vertices to prevent rendering stale data from previous appearances
+        const remainingVertices = numVertices - quadsToUpdate * 4;
+        for (let k = 0; k < remainingVertices; ++k) {
+            this.icon.updateSymbolVertexData(currentVertexOffset + k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
     }
 
     private updateSymbolInstanceTextVertices(
@@ -2220,35 +2229,26 @@ class SymbolBucket implements Bucket, SymbolSource {
             // Recompute fontScale with appearance data so it will be correctly used during icon update later
             featureData.fontScale = computeFontScale(textSizeValue, featureData.textScaleFactor!);
 
-            // Update the shaped text offset
-            // When the text is not on lines, top/bottom/left/right are basically
-            // the layout offset. When text is on a line, it will have been translated
-            // and we need to compute the offset from the layout offset and apply it
-            // to the new textOffset
-            const topDiff = featureData.textShaping.top - layoutTextOffset[1];
-            const bottomDiff = featureData.textShaping.bottom - layoutTextOffset[1];
-            const leftDiff = featureData.textShaping.left - layoutTextOffset[0];
-            const rightDiff = featureData.textShaping.right - layoutTextOffset[0];
+            // Shift the shaped text bounds by the appearance's change to text-offset
+            const dx = textOffset[0] - layoutTextOffset[0];
+            const dy = textOffset[1] - layoutTextOffset[1];
 
             // Update the offset but DON'T scale the bounds - keep them in glyph space
             // fitIconToText will apply the fontScale to convert to pixels at the new text size
-            featureData.textShaping.top = textOffset[1] + topDiff;
-            featureData.textShaping.bottom = textOffset[1] + bottomDiff;
-            featureData.textShaping.left = textOffset[0] + leftDiff;
-            featureData.textShaping.right = textOffset[0] + rightDiff;
+            featureData.textShaping.top += dy;
+            featureData.textShaping.bottom += dy;
+            featureData.textShaping.left += dx;
+            featureData.textShaping.right += dx;
 
-            // Generate new text quads with appearance properties
-            const textQuads = getGlyphQuads(
-                {x: symbolInstance.tileAnchorX, y: symbolInstance.tileAnchorY} as Anchor,
-                featureData.textShaping,
-                textOffset,
-                layer,
-                false,
-                evaluationFeature,
-                imageMap,
-                this.allowVerticalPlacement,
-                textRotate
-            );
+            // Keep the vertical shaping, used for the vertical text and to fit the vertical icon, at the same offset.
+            // It may be the same object as textShaping (when there is no horizontal shaping), so don't shift it twice.
+            const verticalShaping = featureData.verticalTextShaping;
+            if (verticalShaping && verticalShaping !== featureData.textShaping) {
+                verticalShaping.top += dy;
+                verticalShaping.bottom += dy;
+                verticalShaping.left += dx;
+                verticalShaping.right += dx;
+            }
 
             const symbolSizeX = 0; // Not used in appearances
             const symbolSizeY = (Math.min(MAX_PACKED_SIZE, Math.round(textSizeValue * textScaleFactor * SIZE_PACK_FACTOR)) << 1) + 1; // Appearance flag
@@ -2259,20 +2259,42 @@ class SymbolBucket implements Bucket, SymbolSource {
                 featureData.layoutBasedTextVertexData = this.text.snapshotSymbolVertexData(vertexOffset, symbolInstance.numHorizontalGlyphVertices + symbolInstance.numVerticalGlyphVertices);
             }
 
-            // Update vertex data for text quads
-            for (let j = 0; j < textQuads.length && j < (symbolInstance.numHorizontalGlyphVertices + symbolInstance.numVerticalGlyphVertices) / 4; ++j) {
-                const quad = textQuads[j]!;
-                const y = quad.glyphOffset[1];
+            // Generates text quads with appearance properties and writes them to at most `numVertices` vertices from `quadsVertexOffset`
+            const writeTextQuads = (shaping: Shaping, quadsVertexOffset: number, numVertices: number) => {
+                const textQuads = getGlyphQuads(
+                    {x: symbolInstance.tileAnchorX, y: symbolInstance.tileAnchorY} as Anchor,
+                    shaping,
+                    textOffset,
+                    layer,
+                    false,
+                    evaluationFeature,
+                    imageMap,
+                    this.allowVerticalPlacement,
+                    textRotate
+                );
 
-                const anchorX = symbolInstance.tileAnchorX;
-                const anchorY = symbolInstance.tileAnchorY;
+                for (let j = 0; j < textQuads.length && j < numVertices / 4; ++j) {
+                    const quad = textQuads[j]!;
+                    const y = quad.glyphOffset[1];
 
-                // Update 4 vertices for this quad
-                const vertexIndex = vertexOffset + j * 4;
-                this.text.updateSymbolVertexData(vertexIndex, anchorX, anchorY, Math.round(quad.tl.x * 32), Math.round((y + quad.tl.y) * 32), quad.texPrimary.x, quad.texPrimary.y, symbolSizeX, symbolSizeY, quad.pixelOffsetTL.x, quad.pixelOffsetTL.y, quad.minFontScaleX, quad.minFontScaleY);
-                this.text.updateSymbolVertexData(vertexIndex + 1, anchorX, anchorY, Math.round(quad.tr.x * 32), Math.round((y + quad.tr.y) * 32), quad.texPrimary.x + quad.texPrimary.w, quad.texPrimary.y, symbolSizeX, symbolSizeY, quad.pixelOffsetBR.x, quad.pixelOffsetTL.y, quad.minFontScaleX, quad.minFontScaleY);
-                this.text.updateSymbolVertexData(vertexIndex + 2, anchorX, anchorY, Math.round(quad.bl.x * 32), Math.round((y + quad.bl.y) * 32), quad.texPrimary.x, quad.texPrimary.y + quad.texPrimary.h, symbolSizeX, symbolSizeY, quad.pixelOffsetTL.x, quad.pixelOffsetBR.y, quad.minFontScaleX, quad.minFontScaleY);
-                this.text.updateSymbolVertexData(vertexIndex + 3, anchorX, anchorY, Math.round(quad.br.x * 32), Math.round((y + quad.br.y) * 32), quad.texPrimary.x + quad.texPrimary.w, quad.texPrimary.y + quad.texPrimary.h, symbolSizeX, symbolSizeY, quad.pixelOffsetBR.x, quad.pixelOffsetBR.y, quad.minFontScaleX, quad.minFontScaleY);
+                    const anchorX = symbolInstance.tileAnchorX;
+                    const anchorY = symbolInstance.tileAnchorY;
+
+                    // Update 4 vertices for this quad
+                    const vertexIndex = quadsVertexOffset + j * 4;
+                    this.text.updateSymbolVertexData(vertexIndex, anchorX, anchorY, Math.round(quad.tl.x * 32), Math.round((y + quad.tl.y) * 32), quad.texPrimary.x, quad.texPrimary.y, symbolSizeX, symbolSizeY, quad.pixelOffsetTL.x, quad.pixelOffsetTL.y, quad.minFontScaleX, quad.minFontScaleY);
+                    this.text.updateSymbolVertexData(vertexIndex + 1, anchorX, anchorY, Math.round(quad.tr.x * 32), Math.round((y + quad.tr.y) * 32), quad.texPrimary.x + quad.texPrimary.w, quad.texPrimary.y, symbolSizeX, symbolSizeY, quad.pixelOffsetBR.x, quad.pixelOffsetTL.y, quad.minFontScaleX, quad.minFontScaleY);
+                    this.text.updateSymbolVertexData(vertexIndex + 2, anchorX, anchorY, Math.round(quad.bl.x * 32), Math.round((y + quad.bl.y) * 32), quad.texPrimary.x, quad.texPrimary.y + quad.texPrimary.h, symbolSizeX, symbolSizeY, quad.pixelOffsetTL.x, quad.pixelOffsetBR.y, quad.minFontScaleX, quad.minFontScaleY);
+                    this.text.updateSymbolVertexData(vertexIndex + 3, anchorX, anchorY, Math.round(quad.br.x * 32), Math.round((y + quad.br.y) * 32), quad.texPrimary.x + quad.texPrimary.w, quad.texPrimary.y + quad.texPrimary.h, symbolSizeX, symbolSizeY, quad.pixelOffsetBR.x, quad.pixelOffsetBR.y, quad.minFontScaleX, quad.minFontScaleY);
+                }
+            };
+
+            if (verticalShaping && verticalShaping !== featureData.textShaping && hasVerticalText) {
+                // The vertical text directly follows the horizontal one in the vertex array
+                writeTextQuads(featureData.textShaping, vertexOffset, symbolInstance.numHorizontalGlyphVertices);
+                writeTextQuads(verticalShaping, vertexOffset + symbolInstance.numHorizontalGlyphVertices, symbolInstance.numVerticalGlyphVertices);
+            } else {
+                writeTextQuads(featureData.textShaping, vertexOffset, symbolInstance.numHorizontalGlyphVertices + symbolInstance.numVerticalGlyphVertices);
             }
 
             return {vertexOffsetDelta: symbolInstance.numHorizontalGlyphVertices + symbolInstance.numVerticalGlyphVertices, hasChanges: true};
@@ -2494,11 +2516,12 @@ class SymbolBucket implements Bucket, SymbolSource {
                     layoutIconRotate: layout.get('icon-rotate').evaluate(evaluationFeature, featureStateForThis!, canonical),
                     iconRotatesInTileSpace,
                 };
-                const iconResult = this.updateSymbolInstanceIconVertices(
+                const iconChanged = this.updateSymbolInstanceIconVertices(
                     symbolInstance, featureData, activeAppearanceIndex, evaluationFeature, iconVertexOffset, iconCtx
                 );
-                iconVertexOffset += iconResult.vertexOffsetDelta;
-                hasIconChanges = hasIconChanges || iconResult.hasChanges;
+                // The vertical icon, if any, directly follows the horizontal one
+                iconVertexOffset += symbolInstance.numIconVertices + symbolInstance.numVerticalIconVertices;
+                hasIconChanges = hasIconChanges || iconChanged;
             }
 
             if (appearanceChanged) {

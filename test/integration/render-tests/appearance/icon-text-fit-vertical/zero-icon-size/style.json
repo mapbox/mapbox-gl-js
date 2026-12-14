@@ -3,11 +3,7 @@
   "metadata": {
     "test": {
       "width": 32,
-      "height": 64,
-      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2134"],
-      "skip-test": [
-        {"platform-tag-contains": "web", "reason": "bug: with icon-text-fit and vertical text, gl-js draws the layout icon when the icon of the active appearance has zero size - GLJS-2134"}
-      ]
+      "height": 64
     }
   },
   "sources": {

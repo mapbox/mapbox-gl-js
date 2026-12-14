@@ -1033,6 +1033,9 @@ function addFeature(bucket: SymbolBucket,
         featureData.iconTextFitPadding = layout.get('icon-text-fit-padding').evaluate(feature, {}, canonical);
         featureData.fontScale = fontScale;
         featureData.textScaleFactor = bucket.textScaleFactor;
+        if (bucket.allowVerticalPlacement) {
+            featureData.verticalTextShaping = shapedTextOrientations.vertical;
+        }
     }
     const isGlobe = projection.name === 'globe';
 
