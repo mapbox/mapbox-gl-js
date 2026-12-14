@@ -878,6 +878,16 @@ test('SymbolBucket#takePlacementStateFrom fades in a part the source copy lacks 
     expect([target.text.fade.visible[0], target.text.fade.refTime[0]]).toEqual([1, 42]);
 });
 
+test('SymbolBucket#takePlacementStateFrom fades in the only part of the visible variant along with the source copy\'s other part', () => {
+    const source = withTextVariants(laidOutBucket(), [0]);
+    source.showSymbolVariant({symbolId: generatedSymbolId(source.bucketInstanceId, 0), variantIdx: 0}, 42, 300);
+
+    const target = withTextVariants(laidOutBucket(), [-1], [0], [0]);
+    expect(target.takePlacementStateFrom(source, 0, 0)).toBe(true);
+
+    expect([target.icon.fade.visible[0], target.icon.fade.refTime[0], target.icon.fade.running[0]]).toEqual([1, 42, 1]);
+});
+
 test('SymbolBucket#takePlacementStateFrom moves the fade-out of a shared part to the variant that showed it last at the same time', () => {
     // Variants shown in the same placement run, as with a mocked clock
     const source = withTextVariants(twoTextBucket(), [0, 0]);

@@ -1,0 +1,51 @@
+{
+  "description": "On Mapbox tiles, symbols are matched across zoom levels by feature id. The z14 tile lays out only the text of 'Helsinki Old Church' and the z15 tile only its icon, so the two copies share no part. After zooming in halfway through the text's fade-in, the icon continues that fade instead of showing at once.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "mapMode": "continuous",
+      "width": 32,
+      "height": 32,
+      "fadeDuration": 100,
+      "globalPlacement": true,
+      "operations": [
+        ["setTimer", 100],
+        ["setLayoutProperty", "poi", "visibility", "visible"],
+        ["wait"],
+        ["setTimer", 150],
+        ["wait"],
+        ["setZoom", 15.69],
+        ["wait"],
+        ["setTimer", 175],
+        ["wait"]
+      ]
+    }
+  },
+  "center": [24.939293, 60.166405],
+  "zoom": 14.69,
+  "sources": {
+    "mapbox": {
+      "type": "vector",
+      "url": "mapbox://mapbox.mapbox-streets-v8-lite"
+    }
+  },
+  "sprite": "local://sprites/sprite",
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "white"}},
+    {
+      "id": "poi",
+      "type": "symbol",
+      "source": "mapbox",
+      "source-layer": "poi_label",
+      "filter": ["==", ["id"], 1235253451],
+      "layout": {
+        "visibility": "none",
+        "text-field": ["step", ["zoom"], ["get", "name_en"], 15, ""],
+        "text-size": 13,
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "icon-image": ["step", ["zoom"], "", 15, "fav-circle-18"]
+      }
+    }
+  ]
+}

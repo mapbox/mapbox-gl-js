@@ -1402,7 +1402,11 @@ class SymbolBucket implements Bucket, SymbolSource {
 
         // Most recently shown first, so the visible variant, if any, comes first
         const sourceOrder = source.variantOrder;
-        assert(visibleTarget < 0 || source.variantVisible[sourceStart + sourceOrder[sourceStart]!] === 1);
+        const sourceVisible = sourceStart + sourceOrder[sourceStart]!;
+        assert(visibleTarget < 0 || source.variantVisible[sourceVisible] === 1);
+        // Read before the parts move, as moving hides the source copy's parts (see below)
+        const textRefTime = visiblePartRefTime(source.text, sourceVisible);
+        const iconRefTime = visiblePartRefTime(source.icon, sourceVisible);
         for (let i = 0; i < count; i++) {
             const o = sourceOrder[sourceStart + i]!;
             takePartFade(source.text, sourceStart + o, this.text, match[o]!);
@@ -1430,15 +1434,13 @@ class SymbolBucket implements Bucket, SymbolSource {
         // State moves on a zoom change or a relayout, so the copies' parts of the visible variant may
         // differ (e.g. text-field depends on zoom). A part missing from the source copy took no fade,
         // and placement won't fade it in, as it only fades parts when the variant's visibility
-        // changes. So it takes the fade of the variant's other part:
+        // changes. So it takes the fade of the source copy's other part:
         // - both parts in both copies: each part keeps its own fade;
         // - one part in the source, both here: the missing part fades along with the matched one;
-        // - one part in the source, only the other one here: the part is shown at once.
+        // - one part in the source, only the other one here: the part continues the source part's fade.
         // Starting a zero-length fade at the other part's reference time copies its fade progress;
-        // a reference time of 0 shows the part at once.
+        // a reference time of 0 (the source copy has no visible part) shows the part at once.
         if (visibleTarget >= 0) {
-            const textRefTime = visiblePartRefTime(this.text, visibleTarget);
-            const iconRefTime = visiblePartRefTime(this.icon, visibleTarget);
             this._fadePart(this.text, this.text.variantPartIndex[visibleTarget]!, true, iconRefTime, 0);
             this._fadePart(this.icon, this.icon.variantPartIndex[visibleTarget]!, true, textRefTime, 0);
         }
