@@ -1,0 +1,43 @@
+{
+  "description": "Walls of a polygon whose ring isn't closed and lies within a single tile are drawn on every side, including the closing edge.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "image-threshold": [
+        {"platform-tag-contains": "native", "threshold": 0.001},
+        {"platform-tag-contains": "swiftshader", "threshold": 0.006}
+      ]
+    }
+  },
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [
+          [ [ 0.00005, 0.00005 ],
+            [ 0.00005, 0.00025 ],
+            [ 0.00025, 0.00025 ],
+            [ 0.00025, 0.00005 ] ]
+        ]
+      }
+    }
+  },
+  "center": [0.00015, 0.00012],
+  "pitch": 45,
+  "zoom": 18,
+  "layers": [
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-color": "green",
+        "fill-extrusion-height": 10,
+        "fill-extrusion-line-width": 2
+      }
+    }
+  ]
+}

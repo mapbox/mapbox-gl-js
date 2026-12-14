@@ -202,8 +202,6 @@ const tileCorners = [
 
 // Removes connection lines outside of the tile bounds if they don't intersect with the original tile
 export function dropBufferConnectionLines(polygon: Array<Point>, isPolygon: boolean): Array<Point[]> {
-    const lineSegments: Array<Point[]> = [];
-    let lineSegment: Point[] = [];
     if (!isPolygon || polygon.length < 2) {
         return [polygon];
     } else if (polygon.length === 2) {
@@ -211,31 +209,36 @@ export function dropBufferConnectionLines(polygon: Array<Point>, isPolygon: bool
             return [polygon];
         }
         return [];
-    } else {
-        for (let i = 0; i < polygon.length + 2; i++) {
-            const p0 = i === 0 ? polygon.at(-1) : polygon[(i - 1) % polygon.length];
-            const p1 = polygon[i % polygon.length]!;
-            const p2 = polygon[(i + 1) % polygon.length];
-            const intersectsPrev = edgeIntersectsBox(p0!, p1, tileCorners);
-            const intersectsNext = edgeIntersectsBox(p1, p2!, tileCorners);
-            const addPoint = intersectsPrev || intersectsNext;
-
-            if (addPoint) {
-                lineSegment.push(p1);
-            }
-            if (!addPoint || !intersectsNext) {
-                // Close segment and start new
-                if (lineSegment.length > 0) {
-                    if (lineSegment.length > 1) {
-                        lineSegments.push(lineSegment);
-                    }
-                    lineSegment = [];
-                }
-            }
-        }
     }
-    if (lineSegment.length > 1) {
-        lineSegments.push(lineSegment);
+
+    // Without the repeated closing point, whose zero-length edge would otherwise split a line at the ring's start.
+    const closed = polygon[0]!.equals(polygon.at(-1)!);
+    const size = closed ? polygon.length - 1 : polygon.length;
+    const crossesTile = (i: number) => edgeIntersectsBox(polygon[i]!, polygon[(i + 1) % size]!, tileCorners);
+
+    // Start after an edge that is dropped, so that no line wraps around the ring's start.
+    let start = 0;
+    while (start < size && crossesTile(start)) {
+        start++;
+    }
+    if (start === size) {
+        // Closed, as the closing edge is kept when the ring is split.
+        return [closed ? polygon : [...polygon, polygon[0]!]];
+    }
+
+    const lineSegments: Array<Point[]> = [];
+    let lineSegment: Point[] = [];
+    for (let k = 1; k <= size; k++) {
+        const i = (start + k) % size;
+        if (crossesTile(i)) {
+            if (lineSegment.length === 0) {
+                lineSegment.push(polygon[i]!);
+            }
+            lineSegment.push(polygon[(i + 1) % size]!);
+        } else if (lineSegment.length > 0) {
+            lineSegments.push(lineSegment);
+            lineSegment = [];
+        }
     }
     return lineSegments;
 }
