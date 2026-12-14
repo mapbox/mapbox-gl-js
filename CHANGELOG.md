@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Fix feature state updates after removing import.
 - Fix `setFreeCameraOptions` not placing the camera where requested on the globe, for example when jumping from a zoomed-out globe to a camera zoomed in enough to switch to mercator, or near the poles.
 - Fix `model-scale` with an x or y scale other than 1 moving 3D landmarks away from their center.
 - Fix `queryRenderedFeatures` reporting wrong positions for 3D landmarks, and missing landmarks that use `model-translation`.

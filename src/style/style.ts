@@ -3552,9 +3552,10 @@ class Style extends Evented<MapEvents> {
             if ('featuresetId' in target.target!) {
                 const {featuresetId, importId} = target.target;
                 const fragment = this.getFragmentStyle(importId);
-                const layers = fragment!.getFeaturesetLayers(featuresetId);
+                if (!fragment) return;
+                const layers = fragment.getFeaturesetLayers(featuresetId);
                 for (const {source, sourceLayer} of layers) {
-                    fragment!.setFeatureState({id: target.id, source, sourceLayer} as FeatureSelector, state);
+                    fragment.setFeatureState({id: target.id, source, sourceLayer} as FeatureSelector, state);
                 }
             } else if ('layerId' in target.target!) {
                 const resolved = this._resolveLayerFragment(target.target.layerId);
@@ -3597,9 +3598,10 @@ class Style extends Evented<MapEvents> {
             if ('featuresetId' in target.target!) {
                 const {featuresetId, importId} = target.target;
                 const fragment = this.getFragmentStyle(importId);
-                const layers = fragment!.getFeaturesetLayers(featuresetId);
+                if (!fragment) return;
+                const layers = fragment.getFeaturesetLayers(featuresetId);
                 for (const {source, sourceLayer} of layers) {
-                    fragment!.removeFeatureState({id: target.id, source, sourceLayer} as FeatureSelector, key);
+                    fragment.removeFeatureState({id: target.id, source, sourceLayer} as FeatureSelector, key);
                 }
             } else if ('layerId' in target.target!) {
                 const resolved = this._resolveLayerFragment(target.target.layerId);
@@ -3642,9 +3644,10 @@ class Style extends Evented<MapEvents> {
             if ('featuresetId' in target.target!) {
                 const {featuresetId, importId} = target.target;
                 const fragment = this.getFragmentStyle(importId);
-                const layers = fragment!.getFeaturesetLayers(featuresetId);
+                if (!fragment) return;
+                const layers = fragment.getFeaturesetLayers(featuresetId);
                 for (const {source, sourceLayer} of layers) {
-                    const state = fragment!.getFeatureState({id: target.id, source, sourceLayer} as FeatureSelector);
+                    const state = fragment.getFeatureState({id: target.id, source, sourceLayer} as FeatureSelector);
                     // There is possibility that the same feature id exists in multiple sources, and the states of the
                     // features must be consistent through all the sources
                     if (state && !finalState) {

@@ -532,4 +532,45 @@ describe('Map#featureState', () => {
             }).toThrow();
         });
     });
+
+    describe('TargetFeature of an import that a style diff removed', () => {
+        async function featureOfRemovedImport() {
+            const map = createMap({
+                style: {
+                    version: 8,
+                    imports: [{
+                        id: 'basemap',
+                        url: '',
+                        data: {
+                            version: 8,
+                            featuresets: {poi: {selectors: [{layer: 'poi'}]}},
+                            sources: {pois: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}, generateId: true}},
+                            layers: [{id: 'poi', type: 'circle', source: 'pois'}]
+                        }
+                    }],
+                    sources: {},
+                    layers: []
+                }
+            });
+            await waitFor(map, 'load');
+            const feature = map.queryRenderedFeatures(map.project([0, 0]), {target: {featuresetId: 'poi', importId: 'basemap'}})[0];
+            map.setStyle({version: 8, sources: {}, layers: []});
+            return {map, feature};
+        }
+
+        test('setFeatureState does nothing', async () => {
+            const {map, feature} = await featureOfRemovedImport();
+            expect(() => map.setFeatureState(feature, {hover: true})).not.toThrow();
+        });
+
+        test('removeFeatureState does nothing', async () => {
+            const {map, feature} = await featureOfRemovedImport();
+            expect(() => map.removeFeatureState(feature)).not.toThrow();
+        });
+
+        test('getFeatureState returns nothing', async () => {
+            const {map, feature} = await featureOfRemovedImport();
+            expect(map.getFeatureState(feature)).toEqual(undefined);
+        });
+    });
 });
