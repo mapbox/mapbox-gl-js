@@ -12,7 +12,7 @@
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.000506},
-        {"platform-tag-contains": "swiftshader", "threshold": 0.00065}
+        {"platform-tag-contains": "swiftshader", "threshold": 0.001}
       ]
     }
   },

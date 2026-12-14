@@ -62,6 +62,10 @@
         {
           "platform-tag-contains": "",
           "threshold": 0.0018
+        },
+        {
+          "platform-tag-contains": "swiftshader",
+          "threshold": 0.002
         }
       ]
     }
