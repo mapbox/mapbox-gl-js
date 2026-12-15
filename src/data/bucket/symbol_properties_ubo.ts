@@ -29,7 +29,7 @@ export class SymbolPropertiesUBO extends PaintPropertiesUBO {
     // contiguous copies:
     //   fill_color[0..7], halo_color[8..15]        — [value(4), zoomRange(4)] each
     //   opacity[16..19], halo_width[20..23], halo_blur[24..27], emissive_strength[28..31],
-    //   occlusion_opacity[32..35], z_offset[36..39] — [min, max, zm, zM] each
+    //   occlusion_opacity[32..35], z_offset[36..39] — [min, max, start, scale] each
     //   translate[40..47]                           — [value(4), zoomRange(4)]
     static readonly EVAL_FLAT_OFFSETS: readonly number[] = [0, 8, 16, 20, 24, 28, 32, 36, 40];
     static readonly EVAL_FLAT_TOTAL = 48;
@@ -50,7 +50,7 @@ export class SymbolPropertiesUBO extends PaintPropertiesUBO {
      * Copy one property's slot from the flat evaluation buffer into propertiesData. Scalars
      * always copy 4 dwords (just the packed value). Colors and translate copy 4 dwords (just the
      * value) unless this property's HEADER_DZR_MASK bit is set, where they copy 8 (value vec4 +
-     * [zm, zM, pad, pad]) — see the HEADER_DZR_MASK doc in paint_property_ubo.ts. The flat buffer's
+     * [start, scale, pad, pad]) — see the HEADER_DZR_MASK doc in paint_property_ubo.ts. The flat buffer's
      * layout (see EVAL_FLAT_OFFSETS) always has room for the full 8, so slicing a smaller prefix
      * when not needed is safe.
      */
@@ -67,4 +67,4 @@ export class SymbolPropertiesUBO extends PaintPropertiesUBO {
     }
 }
 
-register(SymbolPropertiesUBO, 'SymbolPropertiesUBO', {omit: ['headerBuffer', 'propertiesBuffer', 'blockIndicesBuffer']});
+register(SymbolPropertiesUBO, 'SymbolPropertiesUBO', {omit: ['headerBuffer', 'propertiesBuffer', 'blockIndicesBuffer', '_propertiesBits']});

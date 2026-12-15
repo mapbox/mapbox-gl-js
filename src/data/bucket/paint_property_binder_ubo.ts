@@ -1,8 +1,7 @@
-import {HEADER_DATA_DRIVEN_MASK, HEADER_BLOCK_SIZE_VEC4} from './paint_property_ubo';
+import {HEADER_DATA_DRIVEN_MASK, HEADER_BLOCK_SIZE_VEC4, packColorBits} from './paint_property_ubo';
 import Color from '../../style-spec/util/color';
 import EvaluationParameters from '../../style/evaluation_parameters';
 import {PossiblyEvaluatedPropertyValue, LIGHT_DEPENDENCY, type PossiblyEvaluatedValue} from '../../style/properties';
-import {packUint8ToFloat} from '../../shaders/encode_attribute';
 
 import type {PaintPropertiesUBO} from './paint_property_ubo';
 import type StyleLayer from '../../style/style_layer';
@@ -16,7 +15,7 @@ import type {FormattedSection} from '../../style-spec/expression/types/formatted
 import type SymbolAppearance from '../../style/appearance';
 
 // Previous contents of the feature block being rewritten by _writeFeatureBlock; grown on demand.
-let blockScratch = new Float32Array(64);
+let blockScratch = new Uint32Array(64);
 
 /**
  * True if `prop` is a data-driven paint property whose expression reads feature-state.
@@ -81,6 +80,10 @@ export type ZoomExpression = CameraExpression | CompositeExpression;
 // (disjoint per layer, since each layer owns its own transitionable-paint / appearance objects),
 // so a single cache safely serves every binder instance.
 const cameraWrapCache = new WeakMap<object, object>();
+
+// Width in zoom levels of the ramp that stands in for a step (zm == zM). A power of two, so that
+// zm - ZOOM_STEP_RAMP is exact for the integer and half-integer stops zm usually takes.
+const ZOOM_STEP_RAMP = 1 / 1024;
 
 const EMPTY_FEATURE: Feature = {type: 1, id: undefined, properties: {}, geometry: []};
 
@@ -172,6 +175,8 @@ export abstract class PaintPropertyBinderUBO<TLayer extends StyleLayer, TConstan
     protected abstract _headerDwords(): number;
     protected abstract _createUBO(batchIndex: number): TUBO;
     protected abstract _flatScratch(): Float32Array;
+    // Uint32Array view of the same buffer as _flatScratch(), for color slots (see packColorBits).
+    protected abstract _flatScratchBits(): Uint32Array;
     protected abstract updateHeader(): void;
     protected abstract _recomputeSharedRanges(): void;
     protected abstract _evaluatePropertyAt(i: number, ctx: EvaluationContext): void;
@@ -232,25 +237,26 @@ export abstract class PaintPropertyBinderUBO<TLayer extends StyleLayer, TConstan
     }
 
     /**
-     * Compute [zm, zM] for the zoom-interpolation range that contains floorZoom and write
-     * it into `out[outOffset..outOffset+1]`
+     * Compute the zoom-interpolation range [zm, zM] that contains floorZoom and write it into
+     * `out[outOffset..outOffset+1]` as [start, scale], the form the shader's zoomFactor reads:
+     * clamp((zoomFraction - start) * scale, 0, 1). Must match GL Native's encodeZoomRange.
      *
      * The shader (and getConstantUniformValues) mixes LINEARLY between the min/max sampled at the
      * surrounding integer zooms, so the interpolation curve shape (exponential base, cubic-bezier) is
      * approximated as linear within each integer zoom step
      *
      * For step expressions (interpolationType == null):
-     *   If a boundary falls in (floorZoom, floorZoom+1], write [t, t] where t = boundary - floorZoom.
-     *   The shader interprets zm == zM as a step: output = u_zoom >= zm ? max : min.
-     *   If no boundary in range, write [1.0, 1.0] (stays at floorZoom's value throughout).
+     *   If a boundary falls in (floorZoom, floorZoom+1], zm = zM = t where t = boundary - floorZoom.
+     *   If no boundary in range, zm = zM = 1.0 (stays at floorZoom's value throughout).
+     *   A step is stored as a ramp of ZOOM_STEP_RAMP zoom levels ending at t.
      *
      * For interpolate expressions (interpolationType != null):
      *   If a stop falls in (floorZoom, floorZoom+1), use zm = stop - floorZoom to delay the
      *   transition start.
      *   zM is always 1.0 (transition ends at the next integer zoom).
      *
-     * Writes the pair into `out[outOffset..outOffset+1]`. `expr` is a live composite/camera
-     * expression (or anything else, which yields the default [0, 1]).
+     * `expr` is a live composite/camera expression (or anything else, which yields the
+     * default [0, 1]).
      */
     protected _computeZoomRange(expr: unknown, floorZoom: number, out: Float32Array, outOffset: number): void {
         // Default mix range: interpolate across the whole integer zoom step.
@@ -283,8 +289,8 @@ export abstract class PaintPropertyBinderUBO<TLayer extends StyleLayer, TConstan
             }
         }
 
-        out[outOffset] = zm;
-        out[outOffset + 1] = zM;
+        out[outOffset] = zM > zm ? zm : zm - ZOOM_STEP_RAMP;
+        out[outOffset + 1] = zM > zm ? 1 / (zM - zm) : 1 / ZOOM_STEP_RAMP;
     }
 
     /**
@@ -402,7 +408,7 @@ export abstract class PaintPropertyBinderUBO<TLayer extends StyleLayer, TConstan
 
     /**
      * Evaluate a color property and write it into the flat buffer in UBO-ready, zoom-ready format
-     * (non-premultiplied, packed): flat[offset..offset+3] = [packMin0, packMin1, packMax0, packMax1].
+     * (non-premultiplied RGBA8 bits): flat[offset..offset+3] = [minRGBA8, maxRGBA8, 0, 0].
      * Non-zoom properties duplicate min into max so the shader's branchless mix degenerates to it.
      *
      * `zoomFlatOffset` doubles as a "does this property's block have a per-feature zoom slot?"
@@ -419,17 +425,18 @@ export abstract class PaintPropertyBinderUBO<TLayer extends StyleLayer, TConstan
         flatOffset: number
     ): void {
         const prop = this._resolveProp<Color>(propName, ctx.activeAppearance, false, ctx.formattedSection);
-        const flat = this._flatScratch();
+        const flatBits = this._flatScratchBits();
 
         if (zoomFlatOffset >= 0) {
             this._writePropertyZoomRange(i, isZoomDep, hasAppearanceZoomStops, prop, zoomFlatOffset);
         }
 
+        flatBits[flatOffset + 2] = 0;
+        flatBits[flatOffset + 3] = 0;
+
         if (!prop) {
-            flat[flatOffset] = 0;
-            flat[flatOffset + 1] = 0;
-            flat[flatOffset + 2] = 0;
-            flat[flatOffset + 3] = 1;
+            flatBits[flatOffset] = 0;
+            flatBits[flatOffset + 1] = 0;
             return;
         }
 
@@ -444,19 +451,15 @@ export abstract class PaintPropertyBinderUBO<TLayer extends StyleLayer, TConstan
         const colorMin = prop.isConstant() ? prop.constantOr(Color.transparent) : this._evalAt(prop, ctx.params, ctx) || Color.transparent;
 
         // Non-premultiplied — the fragment shader does vec4(np_color.rgb * np_color.a, np_color.a).
-        // Inline packNonPremultColor to avoid allocating a [number, number] tuple.
         const minNP = colorMin.toNonPremultipliedRenderColor(effectiveLut);
-        flat[flatOffset] = packUint8ToFloat(255 * minNP.r, 255 * minNP.g);
-        flat[flatOffset + 1] = packUint8ToFloat(255 * minNP.b, 255 * minNP.a);
+        flatBits[flatOffset] = packColorBits(minNP);
 
         if (isZoomDep) {
             // zoom-dependent ⟹ data-driven composite (never constant), so evaluate the next-zoom color directly.
             const maxNP = (this._evalAt(prop, ctx.paramsNext, ctx) || Color.transparent).toNonPremultipliedRenderColor(effectiveLut);
-            flat[flatOffset + 2] = packUint8ToFloat(255 * maxNP.r, 255 * maxNP.g);
-            flat[flatOffset + 3] = packUint8ToFloat(255 * maxNP.b, 255 * maxNP.a);
+            flatBits[flatOffset + 1] = packColorBits(maxNP);
         } else {
-            flat[flatOffset + 2] = flat[flatOffset];
-            flat[flatOffset + 3] = flat[flatOffset + 1]!;
+            flatBits[flatOffset + 1] = flatBits[flatOffset];
         }
     }
 
@@ -596,13 +599,15 @@ export abstract class PaintPropertyBinderUBO<TLayer extends StyleLayer, TConstan
         // to the same values: tiles with appearances re-apply the full feature state every frame.
         const size = ubo.headerData[HEADER_BLOCK_SIZE_VEC4]! * 4;
         const base = localFeatureIndex * size;
-        if (blockScratch.length < size) blockScratch = new Float32Array(size);
-        for (let k = 0; k < size; k++) blockScratch[k] = ubo.propertiesData[base + k]!;
+        // Compare bits, not floats: packed color slots are often NaNs, and Object.is(NaN, NaN) is true.
+        const bits = ubo.propertiesBits();
+        if (blockScratch.length < size) blockScratch = new Uint32Array(size);
+        for (let k = 0; k < size; k++) blockScratch[k] = bits[base + k]!;
 
         ubo.writeDataDrivenBlock(allValues, localFeatureIndex, this._immutableAfterPopulateMask());
 
         for (let k = 0; k < size; k++) {
-            if (!Object.is(blockScratch[k], ubo.propertiesData[base + k])) return 'changed';
+            if (blockScratch[k] !== bits[base + k]) return 'changed';
         }
         return 'unchanged';
     }

@@ -33,6 +33,7 @@ const PROP_COUNT = 9; // paint properties, indexed by bit position. Must be less
 
 // Flat scratch buffer for evaluateAllProperties — reused per call, eliminates per-feature inner array allocations.
 const evalFlatScratch = new Float32Array(SymbolPropertiesUBO.EVAL_FLAT_TOTAL);
+const evalFlatScratchBits = new Uint32Array(evalFlatScratch.buffer);
 const zoomRangeScratch = new Float32Array(2);
 
 // Shared read-only translate default; passed to constantOr to avoid a per-feature [0, 0] allocation.
@@ -95,6 +96,10 @@ export class SymbolPropertyBinderUBO extends PaintPropertyBinderUBO<SymbolStyleL
 
     protected _flatScratch(): Float32Array {
         return evalFlatScratch;
+    }
+
+    protected _flatScratchBits(): Uint32Array {
+        return evalFlatScratchBits;
     }
 
     /**

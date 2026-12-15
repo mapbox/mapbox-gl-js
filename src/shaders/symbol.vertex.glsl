@@ -172,7 +172,7 @@ uniform highp float u_spp_z_offset;
 uniform lowp vec2 u_spp_translate_rotation;
 
 /// Fractional part of the current render zoom used to derive every data-driven property's
-/// zoom-interpolation factor from its packed [zm, zM] range (see zoomFactor() in _prelude_ubo_properties.glsl).
+/// zoom-interpolation factor from its packed [start, scale] zoom range (see zoomFactor() in _prelude_ubo_properties.glsl).
 uniform highp float u_spp_zoom_fraction;
 
 /// Per-feature index used to look up the feature's data-driven paint property block in
@@ -188,21 +188,22 @@ layout(std140) uniform SymbolPaintPropertiesHeaderUniform {
     ///   shared-zoom header slot — this means zoom-dependent at all)
     /// - Size of a data-driven single block (in vec4 units)
     /// - Slot offset of each property within a data-driven block (in vec4 units)
-    /// - Shared [zm, zM] zoom range for fill/halo color, used when that color's own block doesn't
+    /// - Shared [start, scale] zoom range for fill/halo color, used when that color's own block doesn't
     ///   carry a per-feature zoom range
     uvec4 header[SPP_HEADER_SIZE_VEC4];
 } u_spp_header;
 
 /// Fixed slot offset within the data-driven block, in vec4 units:
-/// - 1 vec4 for scalar properties: [min, max, zm, zM]
+/// - 1 vec4 for scalar properties: [min, max, start, scale]
 /// - 1 vec4 for translate when not zoom-dependent: [tx, ty, tx, ty]
-/// - 2 vec4 for translate when zoom-dependent: [tx_min, ty_min, tx_max, ty_max], [zm, zM, pad, pad]
-/// - 1 vec4 for color when Independent/SameZoomRange: [packMin, packMax]
-/// - 2 vec4 for color when DifferentZoomRanges: [packMin, packMax], [zm, zM, pad, pad]
+/// - 2 vec4 for translate when zoom-dependent: [tx_min, ty_min, tx_max, ty_max], [start, scale, pad, pad]
+/// - 1 vec4 for color when Independent/SameZoomRange: [minRGBA8, maxRGBA8, pad, pad]
+/// - 2 vec4 for color when DifferentZoomRanges: [minRGBA8, maxRGBA8, pad, pad], [start, scale, pad, pad]
 layout(std140) uniform SymbolPaintPropertiesUniform {
     /// Buffer contains vec4 aligned data-driven blocks (a single block per feature,
-    /// multiple blocks for multiple features).
-    vec4 properties[MAX_UBO_SIZE_VEC4];
+    /// multiple blocks for multiple features). Declared as uints because color slots hold raw
+    /// RGBA8 bits, which can be NaN patterns as floats; float slots are read with uintBitsToFloat.
+    uvec4 properties[MAX_UBO_SIZE_VEC4];
 } u_spp_properties;
 
 layout(std140) uniform SymbolPaintPropertiesIndexUniform {
@@ -231,38 +232,43 @@ uint uvec4At(uvec4 v, uint index) {
            (index == 2u) ? v.z : v.w;
 }
 
-/// Read a data-driven color property: slot 0 always packs [minRG, minBA, maxRG, maxBA]. When
-/// dzr (DifferentZoomRanges) is 1, slot 1 packs this feature's own [zm, zM, pad, pad];
-/// otherwise the shared headerZoom range (from the header, same for every feature) is used.
-/// Falls back to the constant uniform when the property isn't data-driven.
-/// Branchless zoom-range selection: when dzr == 0u, base + offsetVec4 + dzr harmlessly
-/// re-reads the value slot (always in-bounds) and mix() picks headerZoom via the 0.0 factor.
-vec4 readColor(uint base, bool isDataDriven, uint offsetVec4, uint dzr, vec2 headerZoom, vec4 fallbackValue) {
-    if (!isDataDriven) return fallbackValue;
-    vec4 value = u_spp_properties.properties[base + offsetVec4];
-    vec2 blockZoom = u_spp_properties.properties[base + offsetVec4 + dzr].xy;
-    vec2 zr = mix(headerZoom, blockZoom, float(dzr));
-    return unpack_mix_color(value, zoomFactor(zr.x, zr.y, u_spp_zoom_fraction));
+/// Reads a properties slot that holds floats.
+vec4 floatSlot(uint index) {
+    return uintBitsToFloat(u_spp_properties.properties[index]);
 }
 
-/// Read a data-driven scalar property: one vec4 slot packing [min, max, zm, zM].
+/// Read a data-driven color property: slot 0 always packs [minRGBA8, maxRGBA8, pad, pad]. When
+/// dzr (DifferentZoomRanges) is 1, slot 1 packs this feature's own [start, scale, pad, pad];
+/// otherwise the shared headerZoom range (from the header, same for every feature) is used.
+/// Falls back to the constant uniform when the property isn't data-driven.
+/// When dzr == 0u, base + offsetVec4 + dzr re-reads the value slot (always in-bounds). Its color
+/// bits may be NaN as floats, so the zoom range is selected rather than mixed.
+vec4 readColor(uint base, bool isDataDriven, uint offsetVec4, uint dzr, vec2 headerZoom, vec4 fallbackValue) {
+    if (!isDataDriven) return fallbackValue;
+    uvec2 value = u_spp_properties.properties[base + offsetVec4].xy;
+    vec2 blockZoom = floatSlot(base + offsetVec4 + dzr).xy;
+    vec2 zr = dzr != 0u ? blockZoom : headerZoom;
+    return mix(unpackRGBA8(value.x), unpackRGBA8(value.y), zoomFactor(zr.x, zr.y, u_spp_zoom_fraction));
+}
+
+/// Read a data-driven scalar property: one vec4 slot packing [min, max, start, scale].
 /// Falls back to the constant uniform when the property isn't data-driven.
 float readScalar(uint base, bool isDataDriven, uint offsetVec4, float fallbackValue) {
     if (!isDataDriven) return fallbackValue;
-    vec4 slot = u_spp_properties.properties[base + offsetVec4];
+    vec4 slot = floatSlot(base + offsetVec4);
     return unpack_mix_vec2(slot.xy, zoomFactor(slot.z, slot.w, u_spp_zoom_fraction));
 }
 
 /// Read the data-driven translate property: slot 0 packs [tx_min, ty_min, tx_max, ty_max]. When
-/// dzr (this property is zoom-dependent) is 1, slot 1 packs this feature's own [zm, zM, pad, pad]
+/// dzr (this property is zoom-dependent) is 1, slot 1 packs this feature's own [start, scale, pad, pad]
 /// and the value is zoom-mixed; otherwise (dzr == 0) the value is constant, min == max. Falls back
 /// to (0, 0) — translate has no constant-uniform fallback.
 /// Branchless zoom-range selection: when dzr == 0u, base + offsetVec4 + dzr harmlessly re-reads
 /// the value slot (always in-bounds) and the resulting t == 0.0 picks .xy (== .zw when non-zoom).
 vec2 readTranslate(uint base, bool isDataDriven, uint offsetVec4, uint dzr) {
     if (!isDataDriven) return vec2(0.0);
-    vec4 value = u_spp_properties.properties[base + offsetVec4];
-    vec2 blockZoom = u_spp_properties.properties[base + offsetVec4 + dzr].xy;
+    vec4 value = floatSlot(base + offsetVec4);
+    vec2 blockZoom = floatSlot(base + offsetVec4 + dzr).xy;
     float t = zoomFactor(blockZoom.x, blockZoom.y, u_spp_zoom_fraction) * float(dzr);
     return mix(value.xy, value.zw, t);
 }

@@ -28,6 +28,7 @@
 - **Breaking (experimental API):** `CustomLayerInterface#renderToTile` now receives `CustomLayerRenderParameters` as its 3rd argument, and `emissiveMode` moved into it. Read `renderParameters.emissiveMode` instead of the 3rd argument.
 - Add experimental `clip-layer-geometry` property to `clip` layers, to clip with the polygons of existing `fill` layers or featuresets instead of a separate source.
 - Fix `clip` layers ignoring all but the largest hole of their source polygons.
+- Reduce symbol and line vertex shader compile time by reading paint properties from a single buffer.
 
 ## 3.37.0
 

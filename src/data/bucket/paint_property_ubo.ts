@@ -1,4 +1,5 @@
 import assert from '../../style-spec/util/assert';
+import {clamp} from '../../util/util';
 
 import type Context from '../../gl/context';
 
@@ -30,8 +31,8 @@ import type Context from '../../gl/context';
  *   [HEADER_BLOCK_SIZE_VEC4]      size of the data-driven block in vec4 units (0 when no DD props)
  *   [HEADER_OFFSETS + i]          vec4-unit offset of property i within the data-driven block
  *                                 (only meaningful when property i's data-driven bit is set)
- *   [HEADER_SHARED_ZOOM + 0..3]   [fillZm, fillZM, haloZm, haloZM] (as raw float bits, see
- *                                 floatToBits) — the shared [zm, zM] zoom range for fill/halo color
+ *   [HEADER_SHARED_ZOOM + 0..3]   [fillStart, fillScale, haloStart, haloScale] (as raw float bits,
+ *                                 see floatToBits) — the shared zoom range [zm, 1 / (zM - zm)] for fill/halo color
  *                                 when NOT DifferentZoomRanges (Independent: {0,0}; SameZoomRange:
  *                                 the one range shared by every feature). Read by the shader instead
  *                                 of a per-feature block slot in that case.
@@ -39,16 +40,17 @@ import type Context from '../../gl/context';
  * Every data-driven property occupies a fixed, zoom-ready slot so the shader decode is branchless
  * and uniform for constant / zoom-interpolated / appearance-zoom-stops cases alike (one `zoomFactor`
  * + one `mix`); non-zoom values simply duplicate min into max:
- *   float:                                  1 vec4  [min, max, zm, zM]
+ *   float:                                  1 vec4  [min, max, start, scale]
  *   translate (vec2), not zoom-dependent:   1 vec4  [tx, ty, tx, ty] (zoom range read as [0, 0])
  *   translate (vec2), zoom-dependent:       2 vec4  [tx_min, ty_min, tx_max, ty_max],
- *                                                    [zm, zM, pad, pad] (translate has no
+ *                                                    [start, scale, pad, pad] (translate has no
  *                                                    HEADER_SHARED_ZOOM slot, so it always carries
  *                                                    its own zoom range when zoom-dependent)
- *   color, Independent/SameZoomRange:       1 vec4  [packMin0, packMin1, packMax0, packMax1]
- *                                                    (zoom range read from HEADER_SHARED_ZOOM)
- *   color, DifferentZoomRanges:             2 vec4  [packMin0, packMin1, packMax0, packMax1],
- *                                                    [zm, zM, pad, pad]
+ *   color, Independent/SameZoomRange:       1 vec4  [minRGBA8, maxRGBA8, pad, pad] (raw uint bits,
+ *                                                    see packColorBits; zoom range read from
+ *                                                    HEADER_SHARED_ZOOM)
+ *   color, DifferentZoomRanges:             2 vec4  [minRGBA8, maxRGBA8, pad, pad],
+ *                                                    [start, scale, pad, pad]
  */
 export const HEADER_DATA_DRIVEN_MASK = 0;
 export const HEADER_DZR_MASK = 1;
@@ -65,6 +67,21 @@ const _floatBitsScratchU32 = new Uint32Array(_floatBitsScratchF32.buffer);
 export function floatToBits(value: number): number {
     _floatBitsScratchF32[0] = value;
     return _floatBitsScratchU32[0]!;
+}
+
+function toByte(channel: number): number {
+    return clamp(Math.floor(255 * channel), 0, 255);
+}
+
+/**
+ * Packs a color in [0, 1] as RGBA8 bits, red in the low byte, matching the shader's
+ * unpackRGBA8 and GL Native's encodeColor. The result is often a NaN bit pattern as a float, so
+ * it must be written through a Uint32Array view and only ever copied between typed arrays of the
+ * same type, never read back as a JS number from a Float32Array.
+ * @private
+ */
+export function packColorBits(color: {r: number, g: number, b: number, a: number}): number {
+    return (toByte(color.r) | (toByte(color.g) << 8) | (toByte(color.b) << 16) | (toByte(color.a) << 24)) >>> 0;
 }
 
 // Block-to-binding-point assignment is program state that lasts for the program's lifetime, so it's
@@ -115,6 +132,8 @@ export abstract class PaintPropertiesUBO {
     totalBytes: number;            // byte size of each of properties / block-indices buffers
     headerData: Uint32Array;       // header dwords, shared (read-only) across all batches
     propertiesData: Float32Array;  // propsDwords floats — data-driven blocks only
+    // Uint32Array view of propertiesData, cached by propertiesBits(); not serialized.
+    _propertiesBits: Uint32Array | null | undefined;
     headerBuffer: WebGLBuffer | null;
     propertiesBuffer: WebGLBuffer | null;
     blockIndicesBuffer: WebGLBuffer | null; // null and unused when _blockNames() has no index name
@@ -134,6 +153,20 @@ export abstract class PaintPropertiesUBO {
     _propsDirtyMax: number;
     _blockIndicesDirty: boolean;
 
+    /**
+     * Uint32Array view of `propertiesData`, for comparing slots bitwise (color slots hold RGBA8
+     * bits that are often NaN as floats, see packColorBits). Cached, and made anew only when
+     * `propertiesData` is replaced (e.g. by rightSizeForTransfer or deserialization).
+     */
+    propertiesBits(): Uint32Array {
+        const data = this.propertiesData;
+        const bits = this._propertiesBits;
+        if (!bits || bits.buffer !== data.buffer || bits.byteOffset !== data.byteOffset || bits.length !== data.length) {
+            this._propertiesBits = new Uint32Array(data.buffer, data.byteOffset, data.length);
+        }
+        return this._propertiesBits!;
+    }
+
     protected abstract _headerBytes(): number;
     protected abstract _propCount(): number;
     protected abstract _copyFromFlat(dwordOffset: number, propIdx: number, flat: Float32Array): void;
@@ -152,6 +185,7 @@ export abstract class PaintPropertiesUBO {
         // The header is built once per layer and shared (read-only) across all batches.
         this.headerData = header;
         this.propertiesData = new Float32Array(this.propsDwords);
+        this._propertiesBits = null;
 
         // Initial state: header and blockIndices need uploading on first upload(); properties
         // gets dirtied as features are written. No index block means nothing to ever dirty there.

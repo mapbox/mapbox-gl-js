@@ -42,8 +42,8 @@ export const LINE_PROP_COUNT = 11;
  *                                    runs through dword 13 inclusive, leaving dwords 14 and 15 as
  *                                    padding — the header has room for one more property before
  *                                    HEADER_DWORDS has to grow from 20 to 24 (6 uvec4).
- *   [LINE_HEADER_SHARED_ZOOM + 0..3] [colorZm, colorZM, borderZm, borderZM] (as raw float bits,
- *                                    see floatToBits) — the shared [zm, zM] zoom range for
+ *   [LINE_HEADER_SHARED_ZOOM + 0..3] [colorStart, colorScale, borderStart, borderScale] (as raw float
+ *                                    bits, see floatToBits) — the shared zoom range [zm, 1 / (zM - zm)] for
  *                                    line-color / line-border-color, read by the shader instead
  *                                    of a per-feature block slot (colors need all 4 floats of
  *                                    their vec4 for the packed min/max color, leaving no room for
@@ -55,8 +55,8 @@ export const LINE_PROP_COUNT = 11;
  * branchless and uniform for constant / zoom-interpolated cases alike (one `zoomFactor` + one
  * `mix`); non-zoom values simply duplicate min into max. Every property here is exactly 1 vec4
  * (no symbol-style DZR 2-vec4 case exists for line):
- *   float:  1 vec4  [min, max, zm, zM]
- *   color:  1 vec4  [packMin0, packMin1, packMax0, packMax1] (zoom range read from LINE_HEADER_SHARED_ZOOM)
+ *   float:  1 vec4  [min, max, start, scale]
+ *   color:  1 vec4  [minRGBA8, maxRGBA8, pad, pad] (raw uint bits; zoom range read from LINE_HEADER_SHARED_ZOOM)
  *   dash:   1 vec4  raw, non-zoom-mixed atlas descriptor [y, halfHeight|coverage<<4, lengthInt,
  *                    lengthFract] (see LineAtlas.addDash) — dash is never zoom-interpolated or
  *                    feature-state dependent, so its slot is copied verbatim, not min/max mixed.
@@ -109,4 +109,4 @@ export class LinePropertiesUBO extends PaintPropertiesUBO {
     }
 }
 
-register(LinePropertiesUBO, 'LinePropertiesUBO', {omit: ['headerBuffer', 'propertiesBuffer', 'blockIndicesBuffer']});
+register(LinePropertiesUBO, 'LinePropertiesUBO', {omit: ['headerBuffer', 'propertiesBuffer', 'blockIndicesBuffer', '_propertiesBits']});

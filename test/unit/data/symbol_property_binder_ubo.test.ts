@@ -403,6 +403,20 @@ describe('SymbolPropertyBinderUBO', () => {
             expect(binder.ubos[1].propertiesData[0]).toBeCloseTo(0.3, 5);
         });
 
+        test('stores data-driven colors as RGBA8 bits, including NaN float patterns', () => {
+            const layer = createTestLayer({'text-color': ['get', 'color']});
+            const binder = new SymbolPropertyBinderUBO(layer, 10, null, true);
+            const canonical = new CanonicalTileID(0, 0, 0);
+
+            binder.populateUBO(createTestFeature({color: 'rgba(255, 0, 255, 1)'}), 0, canonical, []);
+            binder.finalize();
+
+            // Opaque magenta packs to 0xFFFF00FF, a NaN as a float. fill_color is the only
+            // data-driven prop, so its slot is [min, max, 0, 0] at dword 0.
+            const bits = new Uint32Array(binder.ubos[0].propertiesData.buffer, 0, 4);
+            expect(Array.from(bits)).toEqual([0xFFFF00FF, 0xFFFF00FF, 0, 0]);
+        });
+
         test('handles features without IDs', () => {
             const layer = createTestLayer({'text-color': 'red'});
             const binder = new SymbolPropertyBinderUBO(layer, 10, null, true);

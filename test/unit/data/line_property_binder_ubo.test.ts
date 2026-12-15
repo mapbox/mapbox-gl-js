@@ -132,6 +132,19 @@ describe('LinePropertyBinderUBO', () => {
             expect(binder.ubos[0].propertiesData[1]).toBeCloseTo(6, 5);
         });
 
+        test('populateUBO stores a zoom step as the shader\'s [start, scale] ramp', () => {
+            const layer = createTestLayer({'line-width': ['step', ['zoom'], ['get', 'width'], 10.5, ['*', 2, ['get', 'width']]]});
+            const binder = new LinePropertyBinderUBO(layer, 10, null);
+            const canonical = new CanonicalTileID(0, 0, 0);
+
+            binder.populateUBO(createTestFeature({width: 6}), 0, canonical, []);
+            binder.finalize();
+
+            // The step at 10.5 is zm == zM == 0.5 relative to floor zoom 10, stored as a ramp of
+            // 1/1024 zoom levels ending at 0.5.
+            expect(Array.from(binder.ubos[0].propertiesData.subarray(0, 4))).toEqual([6, 12, 0.5 - 1 / 1024, 1024]);
+        });
+
         test('populateUBO never leaks a previous feature\'s dash position into a miss', () => {
             // evalFlatScratch (the flat evaluation buffer) is a module-level buffer shared across
             // every populateUBO() call — a feature populated with no dashPosition must not inherit
@@ -183,6 +196,21 @@ describe('LinePropertyBinderUBO', () => {
             const {layer, binder, vtLayer} = createStateBinder();
             binder.updateFeatures(new Set([1]), layer, vtLayer, new CanonicalTileID(0, 0, 0), [], {1: {hover: true}});
             expect(binder.updateFeatures(new Set([1]), layer, vtLayer, new CanonicalTileID(0, 0, 0), [], {1: {hover: true}})).toBe(false);
+        });
+
+        test('returns true when a color changes between two NaN bit patterns', () => {
+            // Opaque colors with blue >= 128 pack to RGBA8 bits that are NaN as floats, so the
+            // change is only visible when slots are compared bitwise.
+            const layer = createTestLayer({'line-color': ['case', ['boolean', ['feature-state', 'hover'], false], '#ffffff', '#0000ff']});
+            const binder = new LinePropertyBinderUBO(layer, 10, null);
+            const feature = createTestFeature({}, 1);
+            binder.populateUBO(feature, 0, new CanonicalTileID(0, 0, 0), []);
+            binder.finalize();
+            const vtLayer = {feature: () => feature} as unknown as VectorTileLayer;
+
+            expect(binder.updateFeatures(new Set([1]), layer, vtLayer, new CanonicalTileID(0, 0, 0), [], {1: {hover: true}})).toBe(true);
+            const bits = binder.ubos[0].propertiesBits();
+            expect([bits[0], bits[1]]).toEqual([0xFFFFFFFF, 0xFFFFFFFF]);
         });
     });
 

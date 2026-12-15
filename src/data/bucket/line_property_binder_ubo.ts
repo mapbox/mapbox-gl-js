@@ -59,6 +59,7 @@ const PROP_DEFAULTS: readonly number[] = [0, 0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.
 
 // Flat scratch buffer for evaluateAllProperties — reused per call, eliminates per-feature inner array allocations.
 const evalFlatScratch = new Float32Array(LinePropertiesUBO.EVAL_FLAT_TOTAL);
+const evalFlatScratchBits = new Uint32Array(evalFlatScratch.buffer);
 
 /**
  * Constant property values ready to be set as u_lpp_* uniforms.
@@ -121,6 +122,10 @@ export class LinePropertyBinderUBO extends PaintPropertyBinderUBO<LineStyleLayer
 
     protected _flatScratch(): Float32Array {
         return evalFlatScratch;
+    }
+
+    protected _flatScratchBits(): Uint32Array {
+        return evalFlatScratchBits;
     }
 
     // Staged by the populateUBO override below for the feature currently being populated, then

@@ -162,7 +162,7 @@ uniform lowp float u_lpp_emissive_strength;
 uniform highp vec4 u_lpp_dash;
 
 /// Fractional part of the current render zoom used to derive every data-driven property's
-/// zoom-interpolation factor from its packed [zm, zM] range (see zoomFactor() in _prelude_ubo_properties.glsl).
+/// zoom-interpolation factor from its packed [start, scale] zoom range (see zoomFactor() in _prelude_ubo_properties.glsl).
 uniform highp float u_lpp_zoom_fraction;
 
 /// Per-feature index of the feature's data-driven paint property block in the
@@ -176,15 +176,16 @@ layout(std140) uniform LinePaintPropertiesHeaderUniform {
     /// - Mask for which properties are data-driven (32-bit bitmask, 1 bit per property)
     /// - Size of a data-driven single block (in vec4 units)
     /// - Slot offset of each property within a data-driven block (in vec4 units)
-    /// - Shared [zm, zM] zoom range for color/border_color, used since a color's own
+    /// - Shared [start, scale] zoom range for color/border_color, used since a color's own
     ///   block slot carries no per-feature zoom range (see line_properties_ubo.ts)
     uvec4 header[LPP_HEADER_SIZE_VEC4];
 } u_lpp_header;
 
 layout(std140) uniform LinePaintPropertiesUniform {
     /// Buffer contains vec4 aligned data-driven blocks (a single block per feature,
-    /// multiple blocks for multiple features).
-    vec4 properties[MAX_UBO_SIZE_VEC4];
+    /// multiple blocks for multiple features). Declared as uints because color slots hold raw
+    /// RGBA8 bits, which can be NaN patterns as floats; float slots are read with uintBitsToFloat.
+    uvec4 properties[MAX_UBO_SIZE_VEC4];
 } u_lpp_properties;
 
 /// Line paint properties need to be interpolated and passed to the fragment shader.
@@ -199,20 +200,20 @@ out lowp float v_emissive_strength;
 /// from paint_properties.dash (see LinePaintProperties.dash) and read by the fragment shader.
 out highp vec2 v_dash;
 
-/// Read a data-driven color property: slot packs [minRG, minBA, maxRG, maxBA]. Falls back to
+/// Read a data-driven color property: slot packs [minRGBA8, maxRGBA8, pad, pad]. Falls back to
 /// the constant uniform when the property isn't data-driven. Line colors never carry a
 /// per-feature zoom range — always read the shared headerZoom range from the header.
 vec4 readColor(uint base, bool isDataDriven, uint offsetVec4, vec2 headerZoom, vec4 fallbackValue) {
     if (!isDataDriven) return fallbackValue;
-    vec4 value = u_lpp_properties.properties[base + offsetVec4];
-    return unpack_mix_color(value, zoomFactor(headerZoom.x, headerZoom.y, u_lpp_zoom_fraction));
+    uvec2 value = u_lpp_properties.properties[base + offsetVec4].xy;
+    return mix(unpackRGBA8(value.x), unpackRGBA8(value.y), zoomFactor(headerZoom.x, headerZoom.y, u_lpp_zoom_fraction));
 }
 
-/// Read a data-driven scalar property: one vec4 slot packing [min, max, zm, zM].
+/// Read a data-driven scalar property: one vec4 slot packing [min, max, start, scale].
 /// Falls back to the constant uniform when the property isn't data-driven.
 float readFloat(uint base, bool isDataDriven, uint offsetVec4, float fallbackValue) {
     if (!isDataDriven) return fallbackValue;
-    vec4 slot = u_lpp_properties.properties[base + offsetVec4];
+    vec4 slot = uintBitsToFloat(u_lpp_properties.properties[base + offsetVec4]);
     return unpack_mix_vec2(slot.xy, zoomFactor(slot.z, slot.w, u_lpp_zoom_fraction));
 }
 
@@ -221,7 +222,7 @@ float readFloat(uint base, bool isDataDriven, uint offsetVec4, float fallbackVal
 /// not a [min,max,zm,zM] pair. Falls back to the constant uniform when not data-driven.
 highp vec4 readRaw(uint base, bool isDataDriven, uint offsetVec4, highp vec4 fallbackValue) {
     if (!isDataDriven) return fallbackValue;
-    return u_lpp_properties.properties[base + offsetVec4];
+    return uintBitsToFloat(u_lpp_properties.properties[base + offsetVec4]);
 }
 
 LinePaintProperties readLinePaintProperties() {

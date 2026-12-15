@@ -46,10 +46,11 @@ mat3 globe_mercator_surface_vectors(vec3 pos_normal, vec3 up_dir, float zoom_tra
 // The packed values are assumed to be 8-bit unsigned integers, and are
 // packed like so:
 // packedValue = floor(input[0]) * 256 + input[1],
+// The packed value is never negative, so unsigned shifts can replace the signed division by 256,
+// which some mobile GPU compilers expand into a long instruction sequence.
 vec2 unpack_float(const float packedValue) {
-    int packedIntValue = int(packedValue);
-    int v0 = packedIntValue / 256;
-    return vec2(v0, packedIntValue - v0 * 256);
+    uint packedUintValue = uint(packedValue);
+    return vec2(packedUintValue >> 8u, packedUintValue & 255u);
 }
 
 // To minimize the number of attributes needed, we encode a 4-component
