@@ -171,7 +171,7 @@ class ModelManager extends Evented {
     }
 
     reloadModels(scope: string) {
-        this.load(this.modelUris[scope]!, scope, {forceReload: true});
+        this.load(this.getModelURIs(scope), scope, {forceReload: true});
     }
 
     addModelsFromBucket(modelIds: Array<string>, scope: string) {

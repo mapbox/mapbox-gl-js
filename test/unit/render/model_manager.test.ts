@@ -270,6 +270,14 @@ describe('ModelManager', () => {
         expect(modelManager.models['basemap']['model2'].numReferences).toBe(1);
     });
 
+    test('#reloadModels with a scope without models does not throw', () => {
+        const {modelManager} = createModelManager();
+        modelManager.loadModel = vi.fn();
+
+        expect(() => modelManager.reloadModels('basemap')).not.toThrow();
+        expect(modelManager.loadModel).not.toHaveBeenCalled();
+    });
+
     test("does not pollute Object.prototype when scope or id is '__proto__'", () => {
         const {modelManager, eventedParent} = createModelManager();
 
