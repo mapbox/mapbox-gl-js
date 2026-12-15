@@ -5,30 +5,38 @@
 - Fix vertical text rendering after appearance updates.
 - Fix rendering of symbols's icon in appearance with non-existing image.
 - Fix vertically-shaped icon (`icon-text-fit != none` and `text-writing-mode: vertical`) being incorrectly rendered after appearance updates.
+- Reduce symbol and line vertex shader compile time by reading paint properties from a single buffer.
 
 ## 3.38.0-rc.1
 
+### Breaking changes ⚠️
+
+- `queryRenderedFeatures` and `querySourceFeatures` now return GeoJSON array and object property values as arrays and objects instead of JSON strings.
+- Experimental API: `CustomLayerInterface#renderToTile` now receives `CustomLayerRenderParameters` as its 3rd argument, and `emissiveMode` moved into it. Read `renderParameters.emissiveMode` instead of the 3rd argument.
+
+### Features and improvements ✨
+
+- Add experimental `clip-layer-layers`, `clip-layer-mode` and `clip-layer-fallback` properties to `clip` layers, to choose which layers are clipped, whether content inside or outside the clip polygons is removed, and whether affected content is shown while the clip data loads.
+- Add experimental `clip-layer-geometry` property to `clip` layers, to clip with the polygons of existing `fill` layers or featuresets instead of a separate source.
+- Add experimental support for clipping `raster` and `custom` layers with `clip` layers.
+- Add `DragPanHandler#getInertiaOptions` and `DragPanHandler#setInertiaOptions` to read and set the drag-pan inertia options without enabling the handler.
+
+### Bug fixes 🐞
+
+- Fix data-driven paint properties that read GeoJSON array or object properties falling back to their default value after runtime map updates.
+- Fix `clip` layers ignoring all but the largest hole of their source polygons.
+- Fix fill-extrusion buildings hidden by a `clip` layer still being returned by `queryRenderedFeatures`.
 - Fix `model-scale` with an x or y scale other than 1 moving 3D landmarks away from their center.
 - Fix `queryRenderedFeatures` reporting wrong positions for 3D landmarks, and missing landmarks that use `model-translation`.
 - Fix `queryRenderedFeatures` and tap interactions returning 3D landmarks for points in empty space near a building, and in the wrong order when landmarks overlap.
 - Fix `fill-extrusion-pattern-cross-fade` causing extra shader compilation and not being applied on some tiles with shadows enabled.
-- Fix fill-extrusion buildings hidden by a `clip` layer still being returned by `queryRenderedFeatures`.
 - Fix a GPU memory leak in fill-extrusion layers with `fill-extrusion-line-width`.
-- Fix `getImageData` error breaks style loading.
+- Fix a `getImageData` error breaking style loading.
 - Fix an error thrown when rendering line, symbol, or 3D model layers after the WebGL context is lost in Safari.
 - Fix `mapboxgl.supported()` throwing when the browser blocks reading canvas pixels.
 - Fix stretchable vector icons being cut incorrectly with `icon-text-fit` when `icon-size` or the scale factor is not 1.
 - Fix globe symbol size during the globe-to-Mercator transition.
 - Fix an uncaught error when the map is removed or the style is replaced while a `color-theme` is still loading.
-- Add `DragPanHandler#getInertiaOptions` and `DragPanHandler#setInertiaOptions` to read and set the drag-pan inertia options without enabling the handler.
-- Fix data-driven paint properties that read GeoJSON array or object properties falling back to their default value after runtime map updates.
-- Breaking: `queryRenderedFeatures` and `querySourceFeatures` now return GeoJSON array and object property values as arrays and objects instead of JSON strings.
-- Add experimental `clip-layer-layers`, `clip-layer-mode` and `clip-layer-fallback` properties to `clip` layers, to choose which layers are clipped, whether content inside or outside the clip polygons is removed, and whether affected content is shown while the clip data loads.
-- Add support for clipping `raster` and `custom` layers with `clip` layers (experimental).
-- **Breaking (experimental API):** `CustomLayerInterface#renderToTile` now receives `CustomLayerRenderParameters` as its 3rd argument, and `emissiveMode` moved into it. Read `renderParameters.emissiveMode` instead of the 3rd argument.
-- Add experimental `clip-layer-geometry` property to `clip` layers, to clip with the polygons of existing `fill` layers or featuresets instead of a separate source.
-- Fix `clip` layers ignoring all but the largest hole of their source polygons.
-- Reduce symbol and line vertex shader compile time by reading paint properties from a single buffer.
 
 ## 3.37.0
 
