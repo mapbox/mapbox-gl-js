@@ -67,6 +67,19 @@ export function detectPlatformTagFromUserAgent(ua: string): string | undefined {
     return isKnownPlatformTag(platformTag) ? platformTag : undefined;
 }
 
+// Tries, in order, expected-<full-tag>, expected-<tag-with-last-segment-dropped>, ...,
+// down to expected-<first-segment>, then falls back to the bare expected. Returns the
+// first of those property names (set by generate-fixture-json.js for every "expected*.png"
+// or "expected*.json" file present) that actually exists next to this test's style.json.
+export function resolveExpectedProp(test: Record<string, unknown>, platformTag: string): string | undefined {
+    const segments = platformTag.split('-');
+    for (let i = segments.length; i > 0; i--) {
+        const candidate = `expected-${segments.slice(0, i).join('-')}`;
+        if (test[candidate]) return candidate;
+    }
+    return test.expected ? 'expected' : undefined;
+}
+
 export type SkipRuleMatch = {
     rules: string[];
     reasons: string[];

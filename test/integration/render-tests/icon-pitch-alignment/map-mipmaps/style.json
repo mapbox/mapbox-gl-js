@@ -6,13 +6,7 @@
             "width": 256,
             "height": 256,
             "spriteFormat": "raster",
-            "anisotropicTextureFiltering": true,
-            "skip-test": [
-                {
-                    "platform-tag-contains": "web-linux",
-                    "reason": "runner-limitation: with anisotropic filtering, Mesa 23.2 llvmpipe on the Linux CI image samples coarser mipmaps than other GPUs"
-                }
-            ]
+            "anisotropicTextureFiltering": true
         }
     },
     "center": [

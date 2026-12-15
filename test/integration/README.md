@@ -158,6 +158,8 @@ For example, with platform tag `web-macos-chrome`, the candidates are `expected-
 
 The HTML report shows `Used expectation:` so you can see exactly which file was matched.
 
+Query tests resolve their expected results the same way: `expected-<tag-prefix>.json`, then `expected.json`. `UPDATE=true` writes to the resolved file.
+
 ## Image Thresholds
 
 Render tests sometimes need some tolerance for differences between platforms. Thresholds live directly in each test's `style.json` under `metadata.test.image-threshold` (default `0.00015` when no rule matches).

@@ -7,7 +7,7 @@ import {deepEqual, generateDiffLog} from '../lib/json-diff.js';
 import {integrationTests} from 'virtual:integration-tests';
 import {getStatsHTML, setupHTML, updateHTML, registerSkipped, fragmentIdFor} from '../../util/html_generator';
 import {mapboxgl} from '../lib/mapboxgl.js';
-import {sendFragment, sendBrowserDiagnostics, detectPlatformTagFromUserAgent, matchSkipTestRule, parseTickets, validateTestFile, type SkipRuleMatch} from '../lib/utils';
+import {sendFragment, sendBrowserDiagnostics, detectPlatformTagFromUserAgent, resolveExpectedProp, matchSkipTestRule, parseTickets, validateTestFile, type SkipRuleMatch} from '../lib/utils';
 import {transformRequest} from '../lib/transform-request.js';
 
 setupHTML(import.meta.env.VITE_EMBED_PASSED_IMAGES === 'true');
@@ -65,7 +65,10 @@ const getTest = (queryTestName: string, preflightError?: unknown) => async () =>
 
         const queryTest = integrationTests[queryTestName];
         const testPath = queryTest.path;
-        const {style, expected} = queryTest;
+        const {style} = queryTest;
+        // Platform-specific expected-<prefix>.json, else expected.json (as for render-test images).
+        const expectedProp = resolveExpectedProp(queryTest, platformTag) || 'expected';
+        const expected = queryTest[expectedProp];
 
         if (!style) {
             throw new Error('style.json is missing');
@@ -75,8 +78,12 @@ const getTest = (queryTestName: string, preflightError?: unknown) => async () =>
             throw new Error(`Error occured while parsing style.json: ${style.message}`);
         }
 
+        if (!expected) {
+            throw new Error('expected.json is missing');
+        }
+
         if (expected.PARSE_ERROR) {
-            throw new Error(`Error occured while parsing expected.json: ${style.message}`);
+            throw new Error(`Error occured while parsing ${expectedProp}.json: ${expected.message}`);
         }
 
         const options = {
@@ -142,9 +149,23 @@ const getTest = (queryTestName: string, preflightError?: unknown) => async () =>
             errors: []
         };
 
-        const results = options.queryGeometry ?
-            map.queryRenderedFeatures(options.queryGeometry, options.queryOptions || {}) :
-            [];
+        let results = [];
+        if (options.querySource) {
+            // The test format (shared with gl-native) gives source layers as an array, but
+            // querySourceFeatures takes one source layer, so query once per source layer.
+            const source = options.querySource;
+            const {sourceLayers, ...sourceQueryOptions} = options.queryOptions || {};
+            const querySourceLayer = (sourceLayer) => map.querySourceFeatures(source, {...sourceQueryOptions, sourceLayer}).map((feature) => {
+                // querySourceFeatures does not set these fields, but gl-native and the expected results include them.
+                feature.source = source;
+                if (sourceLayer !== undefined) feature.sourceLayer = sourceLayer;
+                feature.state = feature.id !== undefined ? map.getFeatureState({source, sourceLayer, id: feature.id}) : {};
+                return feature;
+            });
+            results = sourceLayers ? sourceLayers.flatMap(querySourceLayer) : querySourceLayer(undefined);
+        } else if (options.queryGeometry) {
+            results = map.queryRenderedFeatures(options.queryGeometry, options.queryOptions || {});
+        }
 
         const actual = results.map((feature) => {
             const featureJson = typeof feature.toJSON === 'function' ? JSON.parse(JSON.stringify(feature.toJSON())) : feature;
@@ -169,7 +190,7 @@ const getTest = (queryTestName: string, preflightError?: unknown) => async () =>
         }
 
         if (import.meta.env.VITE_CI === 'false' && import.meta.env.VITE_UPDATE === 'true') {
-            await server.commands.writeFile(`${testPath}/expected.json`, JSON.stringify(actual, undefined, 2));
+            await server.commands.writeFile(`${testPath}/${expectedProp}.json`, JSON.stringify(actual, undefined, 2));
         } else if (import.meta.env.VITE_CI === 'false') {
             await server.commands.writeFile(`${testPath}/actual.png`, getCanvasDataUrl().split(',')[1], {encoding: 'base64'});
             await server.commands.writeFile(`${testPath}/actual.json`, JSON.stringify(actual, undefined, 2));

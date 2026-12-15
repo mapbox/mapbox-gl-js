@@ -5,7 +5,7 @@ import {parseStyle, parseOptions, getActualImage, calculateDiff, diffCanvas, dif
 import {integrationTests} from 'virtual:integration-tests';
 import {getStatsHTML, updateHTML, registerSkipped, fragmentIdFor} from '../../util/html_generator';
 import {mapboxgl} from '../lib/mapboxgl.js';
-import {sendFragment, sendFragments, sendBrowserDiagnostics, detectPlatformTagFromUserAgent, matchSkipTestRule, parseTickets, validateTestFile, type SkipRuleMatch} from '../lib/utils';
+import {sendFragment, sendFragments, sendBrowserDiagnostics, detectPlatformTagFromUserAgent, resolveExpectedProp, matchSkipTestRule, parseTickets, validateTestFile, type SkipRuleMatch} from '../lib/utils';
 
 function getEnvironmentParams() {
     let timeout = 30000;
@@ -42,21 +42,8 @@ function loadPngFromUrl(url: string): Promise<ImageDataWithCanvas> {
     });
 }
 
-// Tries, in order, expected-<full-tag>.png, expected-<tag-with-last-segment-dropped>.png, ...,
-// down to expected-<first-segment>.png, then falls back to the bare expected.png. Returns the
-// first of those property names (set by generate-fixture-json.js for every "expected*.png" file
-// present) that actually exists next to this test's style.json.
-function resolveExpectedImageProp(renderTest: Record<string, unknown>, platformTag: string): string | undefined {
-    const segments = platformTag.split('-');
-    for (let i = segments.length; i > 0; i--) {
-        const candidate = `expected-${segments.slice(0, i).join('-')}`;
-        if (renderTest[candidate]) return candidate;
-    }
-    return renderTest.expected ? 'expected' : undefined;
-}
-
 async function getExpectedImage(currentTestName: string, renderTest: Record<string, unknown>, platformTag: string): Promise<(ImageDataWithCanvas & {src: string, prop: string}) | undefined> {
-    const prop = resolveExpectedImageProp(renderTest, platformTag);
+    const prop = resolveExpectedProp(renderTest, platformTag);
     if (!prop) return undefined;
 
     // Encode each path segment to handle special characters (e.g. '#' in regression test names).
