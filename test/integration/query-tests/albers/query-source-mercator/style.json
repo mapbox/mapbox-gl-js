@@ -26,6 +26,8 @@
   "sources": {
     "states": {
       "type": "geojson",
+      "maxzoom": 0,
+      "buffer": 0,
       "data": {
         "type": "FeatureCollection",
         "features": [

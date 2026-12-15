@@ -1,6 +1,6 @@
 {
   "version": 8,
-  "description": "querySourceFeatures under Albers with a property filter, mirroring the FIPS lookup in requirement 6. Source features come from the tile's own geometry and are never reprojected, so this must return exactly what the Mercator twin (query-source-mercator) returns - the two expected.json files are identical, and that equality is the actual assertion. Exception: querySourceFeatures returns one copy of the feature per tile, and under Albers gl-js covers a different set of tiles, so expected-web.json has 3 copies instead of 4.",
+  "description": "querySourceFeatures under Albers with a property filter: a lookup by a US state code (FIPS), fips == \"20\". Source features come from the tile's own geometry and are never reprojected, so this must return exactly what the Mercator twin (query-source-mercator) returns - the two expected.json files are identical, and that equality is the actual assertion. querySourceFeatures returns one copy of a feature per loaded tile that contains it, and the engines load different tile sets under Albers. The source therefore uses maxzoom 0 and buffer 0: every tile is the one z0 tile, and the buffer adds no wrapped copy of the feature, so both engines return exactly one copy.",
   "metadata": {
     "test": {
       "width": 512,
@@ -26,6 +26,8 @@
   "sources": {
     "states": {
       "type": "geojson",
+      "maxzoom": 0,
+      "buffer": 0,
       "data": {
         "type": "FeatureCollection",
         "features": [

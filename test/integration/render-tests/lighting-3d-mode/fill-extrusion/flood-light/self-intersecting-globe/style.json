@@ -12,13 +12,9 @@
         }
       ],
       "operations": [
-        [
-          "wait"
-        ],
-        [
-          "wait",
-          500
-        ],
+        ["wait"],
+        ["setTimer", 500],
+        ["wait"],
         [
           "setPaintProperty",
           "range",
