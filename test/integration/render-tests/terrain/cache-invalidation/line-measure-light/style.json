@@ -3,7 +3,6 @@
   "version": 8,
   "metadata": {
     "test": {
-      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4268"],
       "height": 64,
       "width": 64,
       "operations": [
@@ -11,9 +10,6 @@
         ["wait"],
         ["setZoom", 11.4],
         ["wait"]
-      ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "bug: draped tiles are not invalidated on UBO paint updates - MAPSNAT-4268"}
       ]
     }
   },
