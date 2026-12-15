@@ -62,15 +62,7 @@
       }
     }
   ],
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
-    "composite": {
-      "type": "vector",
-      "maxzoom": 16,
-      "tiles": [
-        "local://models/vector/{z}-{x}-{y}.vector.pbf"
-      ]
-    },
     "file-system-tiles": {
       "type": "batched-model",
       "maxzoom": 14,

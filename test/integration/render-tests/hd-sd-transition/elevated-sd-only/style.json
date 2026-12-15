@@ -2506,11 +2506,6 @@
             "id": "basemap",
             "url": "",
             "config": {
-                "hdRoadsColor": [
-                    "config",
-                    "colorRoads",
-                    "hd-roads-import"
-                ],
                 "hasHdRoads": [
                     "config",
                     "showHDRoads",
@@ -2530,10 +2525,6 @@
                 },
                 "sprite": "local://sprites/3d_intersections",
                 "schema": {
-                    "hdRoadsColor": {
-                        "default": "hsl(214, 25%, 80%)",
-                        "type": "color"
-                    },
                     "hasHdRoads": {
                         "default": false,
                         "type": "boolean"
@@ -3050,15 +3041,6 @@
             "data": {
                 "version": 8,
                 "schema": {
-                    "hdEnabled": {
-                        "default": true,
-                        "type": "boolean",
-                        "metadata": {
-                            "mapbox:title": "HD roads enabled",
-                            "mapbox:description": "Enable or disable HD road content with animated transition. Set to false to fall back to SD roads.",
-                            "mapbox:transition-duration-ms": 1500
-                        }
-                    },
                     "showHDRoads": {
                         "default": true,
                         "type": "boolean",
@@ -3066,13 +3048,6 @@
                             "mapbox:title": "High definition roads",
                             "mapbox:description": "Shows and hides HD roads.",
                             "mapbox:transition-duration-ms": 1500
-                        }
-                    },
-                    "colorRoads": {
-                        "default": "hsl(214, 25%, 80%)",
-                        "type": "color",
-                        "metadata": {
-                            "mapbox:title": "HD roads color"
                         }
                     }
                 },
@@ -3511,8 +3486,7 @@
                 ]
             },
             "config": {
-                "showHDRoads": false,
-                "hdEnabled": false
+                "showHDRoads": false
             }
         }
     ],

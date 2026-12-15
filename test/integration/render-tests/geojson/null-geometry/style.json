@@ -31,7 +31,6 @@
       }
     }
   },
-  "sprite": "local://sprites/sprite",
   "layers": [{
     "id": "circle",
     "type": "circle",

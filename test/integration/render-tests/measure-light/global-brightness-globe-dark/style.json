@@ -64,7 +64,6 @@
       }
     }
   },
-  "sprite": "local://sprites/solid-black",
   "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "lights": [
     {

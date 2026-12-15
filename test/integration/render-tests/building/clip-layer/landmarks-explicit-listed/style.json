@@ -44,13 +44,6 @@
     }
   ],
   "sources": {
-    "composite": {
-      "type": "vector",
-      "maxzoom": 16,
-      "tiles": [
-        "local://tiles/{z}-{x}-{y}.vector.pbf"
-      ]
-    },
     "file-system-tiles": {
       "type": "batched-model",
       "maxzoom": 14,

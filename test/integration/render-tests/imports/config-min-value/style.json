@@ -16,7 +16,6 @@
     },
     "data": {
       "version": 8,
-      "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
       "schema": {
         "width": {
           "default": 10,

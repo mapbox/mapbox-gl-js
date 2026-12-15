@@ -9,10 +9,6 @@
   "sources": {},
   "layers": [],
   "schema": {
-    "basemap-exist": {
-      "default": ["case", ["config", "color", "basemap"], true, false],
-      "type": "boolean"
-    },
     "basemap-color": {
       "default": ["config", "color", "basemap"],
       "type": "color"

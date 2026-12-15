@@ -31,7 +31,6 @@
     {
       "id": "basemap",
       "url": "",
-      "config": {},
       "data": {
         "version": 8,
         "sources": {

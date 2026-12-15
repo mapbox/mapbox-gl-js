@@ -29,7 +29,6 @@
   "transition": {
     "duration": 0
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
     "powerPlants": {
       "type": "geojson",

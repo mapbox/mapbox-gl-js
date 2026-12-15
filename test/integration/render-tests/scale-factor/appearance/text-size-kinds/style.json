@@ -7,7 +7,6 @@
   "metadata": {
     "test": {"width": 192, "height": 32, "scaleFactor": 2}
   },
-  "sprite": "local://sprites/standard",
   "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
     "constant": {

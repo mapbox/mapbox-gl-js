@@ -31,7 +31,6 @@
       }
     }
   ],
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
     "composite": {
       "type": "vector",

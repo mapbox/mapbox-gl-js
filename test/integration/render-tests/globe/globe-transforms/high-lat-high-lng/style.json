@@ -21,13 +21,6 @@
   "fog": {},
   "zoom": 1,
   "sources": {
-    "satellite": {
-      "type": "raster",
-      "tiles": [
-        "local://tiles/{z}-{x}-{y}.satellite.png"
-      ],
-      "tileSize": 256
-    }
   },
   "sprite": "local://sprites/standard",
   "layers": [

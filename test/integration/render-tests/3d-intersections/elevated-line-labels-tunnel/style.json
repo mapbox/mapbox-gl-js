@@ -36,28 +36,8 @@
             "tiles": [
                 "local://tiles/3d-intersections-hd-labels/{z}-{x}-{y}.mvt"
             ]
-        },
-
-        "geojson": {
-            "type": "geojson",
-            "data": {
-                "type": "FeatureCollection",
-                "features": [{
-                  "type": "Feature",
-                  "properties": {
-					"3d_elevation_id":3474545696571393
-				  },
-                    "geometry": {
-                      "type": "MultiPoint",
-                      "coordinates": [ 
-                        [11.5406, 48.1763]
-                    ]
-                  }
-                }]
-              }
-          }
+        }
     },
-    "sprite": "local://sprites/3d_intersections",
     "lights": [
         {
             "id": "ambient",

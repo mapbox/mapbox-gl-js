@@ -20,7 +20,6 @@
       }
     }
   },
-  "sprite": "local://sprites/rect",
   "layers": [
     {
       "id": "line",

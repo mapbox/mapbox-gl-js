@@ -33,22 +33,6 @@
     }
   ],
   "sources": {
-    "rgbterrain": {
-      "type": "raster-dem",
-      "tiles": [
-        "local://tiles/{z}-{x}-{y}.terrain.png"
-      ],
-      "maxzoom": 12,
-      "tileSize": 256
-    },
-    "satellite": {
-      "type": "raster",
-      "tiles": [
-        "local://tiles/{z}-{x}-{y}.satellite.png"
-      ],
-      "maxzoom": 17,
-      "tileSize": 256
-    },
     "geojson1": {
       "type": "geojson",
       "lineMetrics": true,

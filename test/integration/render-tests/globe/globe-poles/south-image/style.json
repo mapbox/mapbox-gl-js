@@ -39,7 +39,6 @@
       "url": "local://image/0.png"
     }
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "layers": [
     {
       "id": "background",

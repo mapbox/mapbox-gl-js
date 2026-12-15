@@ -21,7 +21,6 @@
     }
   },
   "sprite": "local://sprites/sprite",
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "layers": [
     {
       "id": "background",

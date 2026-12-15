@@ -87,7 +87,6 @@
       }
     }
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "layers": [
     {
       "id": "colors",

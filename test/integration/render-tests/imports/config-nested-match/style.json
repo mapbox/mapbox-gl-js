@@ -31,7 +31,6 @@
             "id": "basemap2",
             "url": "",
             "config": {
-              "lightPreset": "day",
               "colorMotorways": [
                 "match",
                 ["config", "lightPreset"],
@@ -48,11 +47,6 @@
             "data": {
               "version": 8,
               "schema": {
-                "lightPreset": {
-                  "default": "day",
-                  "type": "string",
-                  "values": ["day", "night"]
-                },
                 "colorTrunks": {
                   "default": "red",
                   "type": "color"

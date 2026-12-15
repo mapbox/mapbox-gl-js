@@ -75,7 +75,6 @@
       }
     }
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "layers": [
     {
       "id": "fill",

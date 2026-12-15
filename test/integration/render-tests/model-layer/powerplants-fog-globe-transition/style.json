@@ -30,7 +30,6 @@
     "star-intensity": 0.0,
     "color": "red"
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
     "powerPlants": {
       "type": "geojson",

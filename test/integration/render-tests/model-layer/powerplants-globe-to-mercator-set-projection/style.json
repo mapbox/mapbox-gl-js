@@ -15,9 +15,7 @@
     }
   }, 
   "models": {
-    "power_plant": "local://models/powerplant_no_draco.glb",
-    "power_plant_low": "local://models/powerplant_low_no_draco.gltf",
-    "power_plant_low_transparent": "local://models/powerplant_low_transparent_no_draco.gltf"
+    "power_plant": "local://models/powerplant_no_draco.glb"
   },
   "center": [ 0, 40 ],
   "zoom": 3,

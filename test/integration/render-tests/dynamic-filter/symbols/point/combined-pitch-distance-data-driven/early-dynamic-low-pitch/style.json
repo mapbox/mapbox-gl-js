@@ -12,7 +12,6 @@
       }
     },
     "center": [-120.30344797631889, 38.11726797649675],
-    "sprite": "local://sprites/sprite",
     "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
     "zoom": 10.852,
     "pitch": 45,

@@ -8,14 +8,6 @@
     }
   },
   "sources": {
-    "terrain": {
-      "type": "raster-dem",
-      "tiles": [
-        "local://tiles/terrain-buffer-0/{z}-{x}-{y}.png"
-      ],
-      "maxzoom": 15,
-      "tileSize": 256
-    },
     "line": {
       "type": "geojson",
       "data": {
@@ -139,7 +131,6 @@
       }
     }
   },
-  "sprite": "local://sprites/standard",
   "center": [-113.2935, 35.9529],
   "zoom": 14.95,
   "pitch": 25,

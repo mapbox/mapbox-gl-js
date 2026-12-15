@@ -18,7 +18,6 @@
       ]
     }
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "zoom": 0.5,
   "pitch": 0,
   "center": [

@@ -17,7 +17,6 @@
     }
   },
   "sprite": "local://sprites/stretch",
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "layers": [
     {
       "id": "anchor-left",

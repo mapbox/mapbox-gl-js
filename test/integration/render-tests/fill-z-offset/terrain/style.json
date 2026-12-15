@@ -18,7 +18,6 @@
     "source": "rgbterrain",
     "exaggeration": 0.4
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
     "rgbterrain": {
       "type": "raster-dem",

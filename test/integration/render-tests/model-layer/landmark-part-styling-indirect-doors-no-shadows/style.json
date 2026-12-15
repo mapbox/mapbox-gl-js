@@ -30,7 +30,6 @@
       }
     }
   ],
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
     "geojson": {
       "type": "geojson",

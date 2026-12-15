@@ -167,7 +167,6 @@
   "zoom": 13.5,
   "pitch": 30,
   "sprite": "local://sprites/sprite",
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "terrain": {
     "source": "terrain",
     "exaggeration": [

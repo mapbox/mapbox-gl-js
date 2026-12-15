@@ -25,7 +25,6 @@
       }
     }
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sprite": "local://sprites/standard",
   "layers": [
     {

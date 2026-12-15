@@ -17,12 +17,10 @@
   "models": {
     "maple": "local://models/maple.glb",
     "maple1": "local://models/maple1.glb",
-    "maple2": "local://models/maple2.glb",
     "oak1": "local://models/oak1.glb",
     "oak2": "local://models/oak2.glb",
     "oak3": "local://models/oak3.glb",
-    "spur1": "local://models/spur1.glb",
-    "spur2": "local://models/spur2.glb"
+    "spur1": "local://models/spur1.glb"
   },
   "terrain": {
     "source": "rgbterrain"

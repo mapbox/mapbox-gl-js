@@ -22,13 +22,6 @@
     "camera-projection": "perspective"
   },
   "sources": {
-    "mapbox": {
-      "type": "vector",
-      "maxzoom": 14,
-      "tiles": [
-        "local://tiles/{z}-{x}-{y}.mvt"
-      ]
-    },
     "image": {
       "type": "raster",
       "tiles": [

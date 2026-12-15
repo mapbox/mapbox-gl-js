@@ -84,7 +84,6 @@
       }
     }
   },
-  "sprite": "local://sprites/rect",
   "layers": [
     {
       "id": "fill",

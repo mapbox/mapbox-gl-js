@@ -33,7 +33,6 @@
       "tileSize": 256
     }
   },
-  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "layers": [
     {
       "id": "satellite",

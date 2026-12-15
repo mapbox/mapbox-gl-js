@@ -8,7 +8,6 @@
     "test": {"width": 72, "height": 40, "scaleFactor": 2, "collisionDebug": true, "globalPlacement": true}
   },
   "zoom": 0,
-  "sprite": "local://sprites/standard",
   "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
   "sources": {
     "symbol": {

@@ -16,7 +16,6 @@
   "terrain": {
     "source": "rgbterrain"
   },
-  "sprite": "local://sprites/standard",
   "lights": [
     {
       "type": "ambient",

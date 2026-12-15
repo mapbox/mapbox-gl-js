@@ -36,7 +36,6 @@
             ]
         }
     },
-    "sprite": "local://sprites/3d_intersections",
     "lights": [
         {
             "id": "ambient",
