@@ -6,7 +6,7 @@
       "skip-test": [
         {
           "platform-tag-contains": "native",
-          "reason": "not implemented in gl-native yet"
+          "reason": "not-implemented: not implemented in gl-native yet"
         }
       ],
       "width": 512,
