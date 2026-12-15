@@ -38,6 +38,8 @@
 - Fix globe symbol size during the globe-to-Mercator transition.
 - Fix an uncaught error when the map is removed or the style is replaced while a `color-theme` is still loading.
 
+## 3.37.1
+
 ## 3.37.0
 
 ### Features and improvements ✨
