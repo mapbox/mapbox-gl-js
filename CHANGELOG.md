@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 3.37.1
+
 ## 3.37.0
 
 ### Features and improvements ✨
