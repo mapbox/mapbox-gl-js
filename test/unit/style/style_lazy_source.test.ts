@@ -55,6 +55,14 @@ describe('lazy source module loading', () => {
         expect('setModels' in source).toBe(false);
     });
 
+    test('returns no raster value from a raster-array source placeholder', async () => {
+        const style = loadStyle('unused', []);
+        await waitFor(style, 'style.load');
+
+        expect(style.getOwnSource('unused')).toBeInstanceOf(LazySource);
+        expect(await style.queryRasterValue('unused', [0, 0], {})).toBeNull();
+    });
+
     test('has no models on a model source placeholder', async () => {
         const style = loadStyle('unused', []);
         await waitFor(style, 'style.load');

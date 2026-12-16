@@ -6,6 +6,8 @@ import type {Map as MapboxMap} from '../ui/map';
 import type {Callback} from '../types/callback';
 import type Model from '../../3d-style/data/model';
 import type {ISource, SourceEvents} from './source';
+import type {LngLatLike} from '../geo/lng_lat';
+import type {RasterQueryParameters, RasterQueryResult} from './raster_array_tile_source';
 import type {ModelSourceModelsSpecification, SourceSpecification} from '../style-spec/types';
 
 /**
@@ -101,6 +103,10 @@ export class LazyRasterArraySource extends LazySource {
 
     setMaxzoom(maxzoom: number): this {
         return this._setOption('maxzoom', maxzoom);
+    }
+
+    queryRasterArrayValue(_lngLat: LngLatLike, _params: RasterQueryParameters): Promise<RasterQueryResult> {
+        return Promise.resolve(null);
     }
 }
 
