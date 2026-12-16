@@ -1,6 +1,5 @@
 import browser from '../util/browser';
 import {mat4} from 'gl-matrix';
-import SourceCache from '../source/source_cache';
 import EXTENT from '../style-spec/data/extent';
 import pixelsToTileUnits from '../source/pixels_to_tile_units';
 import SegmentVector from '../data/segment';
@@ -60,6 +59,7 @@ import {ListPrecompiler, precompileListFor} from './list_precompiler';
 import {PRECOMPILE_LISTS} from './precompile_lists';
 
 import type {TextureFormat} from './texture';
+import type SourceCache from '../source/source_cache';
 import type {FrcCoverageSnapshot} from '../source/frc_coverage_snapshot';
 import type {ElevationCoverageSnapshot} from '../source/elevation_coverage_snapshot';
 import type {FrcCoverageRenderer} from '../../3d-style/render/frc_coverage_renderer';
@@ -236,8 +236,6 @@ class Painter {
     context: Context;
     transform: Transform;
     _tileTextures: Record<string, Array<Texture>>;
-    numSublayers: number;
-    depthEpsilon: number;
     emptyProgramConfiguration!: ProgramConfiguration;
     width!: number;
     height!: number;
@@ -456,11 +454,6 @@ class Painter {
         this.occlusionParams = new OcclusionParams();
 
         this.setup();
-
-        // Within each layer there are multiple distinct z-planes that can be drawn to.
-        // This is implemented using the WebGL depth buffer.
-        this.numSublayers = SourceCache.maxUnderzooming + SourceCache.maxOverzooming + 1;
-        this.depthEpsilon = 1 / Math.pow(2, 16);
 
         this.frameCounter = 0;
         this.frameTimeDelta = 0;
@@ -923,29 +916,20 @@ class Painter {
         }
     }
 
+    /*
+     * 2D layers are ordered by draw order only and never touch the depth buffer.
+     * The parameters are kept for call-site compatibility and ignored.
+     */
     depthModeForSublayer(
-        n: number,
-        mask: DepthMaskType,
-        func?: DepthFuncType | null,
-        skipOpaquePassCutoff: boolean = false,
+        _n: number,
+        _mask: DepthMaskType,
+        _func?: DepthFuncType | null,
+        _skipOpaquePassCutoff: boolean = false,
     ): Readonly<DepthMode> {
         if (this.depthOcclusion) {
             return new DepthMode(this.context.gl.GREATER, DepthMode.ReadOnly, this.depthRangeFor3D);
         }
-        if (!this.opaquePassEnabledForLayer() && !skipOpaquePassCutoff) return DepthMode.disabled;
-        const depth = 1 - ((1 + this.currentLayer) * this.numSublayers + n) * this.depthEpsilon;
-        return new DepthMode(func || this.context.gl.LEQUAL, mask, [depth, depth]);
-    }
-
-    /*
-     * The opaque pass and 3D layers both use the depth buffer.
-     * Layers drawn above 3D layers need to be drawn using the
-     * painter's algorithm so that they appear above 3D features.
-     * This returns true for layers that can be drawn using the
-     * opaque pass.
-     */
-    opaquePassEnabledForLayer(): boolean {
-        return this.currentLayer < this.opaquePassCutoff;
+        return DepthMode.disabled;
     }
 
     blitDepth() {
@@ -1388,7 +1372,7 @@ class Painter {
             this.renderLayer(this, sourceCache, layer, coords);
         }
 
-        this.depthRangeFor3D = [0, 1 - ((orderedLayers.length + 2) * this.numSublayers * this.depthEpsilon)];
+        this.depthRangeFor3D = [0, 1];
 
         // Shadow pass ==================================================
         if (this._shadowRenderer) {
@@ -1439,30 +1423,11 @@ class Painter {
 
         this._showOverdrawInspector = options.showOverdrawInspector;
 
-        // Opaque pass ===============================================
-        // Draw opaque layers top-to-bottom first.
-        this.renderPass = 'opaque';
-        const opaquePassStartTime = this._sectionStartTime();
+        // Atmosphere pass ===========================================
         if (this.style.fog && this.transform.projection.supportsFog && this._atmosphere && !this._showOverdrawInspector && shouldRenderAtmosphere) {
             this._atmosphere.drawStars(this, this.style.fog);
-        }
-
-        if (!this.terrain) {
-            for (this.currentLayer = layerIds.length - 1; this.currentLayer >= 0; this.currentLayer--) {
-                const layer = orderedLayers[this.currentLayer]!;
-                const sourceCache = style.getLayerSourceCache(layer);
-                if (layer.isSky()) continue;
-                const coords = sourceCache ? (layer.is3D(drapingEnabled) ? coordsSortedByDistance : coordsDescending)[sourceCache.id] : undefined;
-                this._renderTileClippingMasks(layer, sourceCache, coords);
-                this.renderLayer(this, sourceCache, layer, coords);
-            }
-        }
-
-        if (this.style.fog && this.transform.projection.supportsFog && this._atmosphere && !this._showOverdrawInspector && shouldRenderAtmosphere) {
             this._atmosphere.drawAtmosphereGlow(this, this.style.fog);
         }
-        PerformanceUtils.measureLowOverhead(PerformanceUtils.GROUP_RENDERING, 'Opaque Pass', opaquePassStartTime);
-        this.context.performanceStatistics?.recordGroup('opaque', opaquePassStartTime);
 
         // Sky pass ======================================================
         // Draw all sky layers bottom to top.

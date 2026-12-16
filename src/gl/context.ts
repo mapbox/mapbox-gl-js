@@ -2,7 +2,7 @@ import IndexBuffer from './index_buffer';
 import VertexBuffer from './vertex_buffer';
 import Framebuffer from './framebuffer';
 import ColorMode from './color_mode';
-import {ClearColor, ClearDepth, ClearStencil, ColorMask, DepthMask, StencilMask, StencilFunc, StencilOp, StencilTest, DepthRange, DepthTest, DepthFunc, Blend, BlendFunc, BlendColor, BlendEquation, CullFace, CullFaceSide, FrontFace, Program, ActiveTextureUnit, Viewport, BindFramebuffer, BindRenderbuffer, BindTexture, BindVertexBuffer, BindElementBuffer, BindVertexArrayOES, PixelStoreUnpack, PixelStoreUnpackPremultiplyAlpha, PixelStoreUnpackFlipY} from './value';
+import {ClearColor, ClearDepth, ClearStencil, ColorMask, DepthMask, StencilMask, StencilFunc, StencilOp, StencilTest, DepthRange, DepthTest, DepthFunc, PolygonOffsetFill, PolygonOffset, Blend, BlendFunc, BlendColor, BlendEquation, CullFace, CullFaceSide, FrontFace, Program, ActiveTextureUnit, Viewport, BindFramebuffer, BindRenderbuffer, BindTexture, BindVertexBuffer, BindElementBuffer, BindVertexArrayOES, PixelStoreUnpack, PixelStoreUnpackPremultiplyAlpha, PixelStoreUnpackFlipY} from './value';
 
 import type DepthMode from './depth_mode';
 import type StencilMode from './stencil_mode';
@@ -64,6 +64,8 @@ class Context {
     depthRange: DepthRange;
     depthTest: DepthTest;
     depthFunc: DepthFunc;
+    polygonOffsetFill: PolygonOffsetFill;
+    polygonOffset: PolygonOffset;
     blend: Blend;
     blendFunc: BlendFunc;
     blendColor: BlendColor;
@@ -128,6 +130,8 @@ class Context {
         this.depthRange = new DepthRange(this);
         this.depthTest = new DepthTest(this);
         this.depthFunc = new DepthFunc(this);
+        this.polygonOffsetFill = new PolygonOffsetFill(this);
+        this.polygonOffset = new PolygonOffset(this);
         this.blend = new Blend(this);
         this.blendFunc = new BlendFunc(this);
         this.blendColor = new BlendColor(this);
@@ -215,6 +219,8 @@ class Context {
         this.depthRange.setDefault();
         this.depthTest.setDefault();
         this.depthFunc.setDefault();
+        this.polygonOffsetFill.setDefault();
+        this.polygonOffset.setDefault();
         this.blend.setDefault();
         this.blendFunc.setDefault();
         this.blendColor.setDefault();
@@ -243,6 +249,8 @@ class Context {
         this.depthRange.dirty = true;
         this.depthTest.dirty = true;
         this.depthFunc.dirty = true;
+        this.polygonOffsetFill.dirty = true;
+        this.polygonOffset.dirty = true;
         this.blend.dirty = true;
         this.blendFunc.dirty = true;
         this.blendColor.dirty = true;
@@ -360,6 +368,11 @@ class Context {
             this.depthMask.set(depthMode.mask);
             this.depthRange.set(depthMode.range);
         }
+    }
+
+    setPolygonOffset(enabled: boolean, factor: number = 0, units: number = 0) {
+        this.polygonOffsetFill.set(enabled);
+        if (enabled) this.polygonOffset.set([factor, units]);
     }
 
     setStencilMode(stencilMode: Readonly<StencilMode>) {

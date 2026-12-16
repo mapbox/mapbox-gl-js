@@ -48,11 +48,10 @@ function drawBackground(painter: Painter, sourceCache: SourceCache, layer: Backg
         }
     }
 
-    const pass = (!image && color.a === 1 && opacity === 1 && painter.opaquePassEnabledForLayer()) ? 'opaque' : 'translucent';
-    if (painter.renderPass !== pass) return;
+    if (painter.renderPass !== 'translucent') return;
 
     const stencilMode = StencilMode.disabled;
-    const depthMode = painter.depthModeForSublayer(0, pass === 'opaque' ? DepthMode.ReadWrite : DepthMode.ReadOnly);
+    const depthMode = painter.depthModeForSublayer(0, DepthMode.ReadOnly);
 
     const colorMode = painter.colorModeForDrapableLayerRenderPass(emissiveStrength);
     const programName = image ? 'backgroundPattern' : 'background';

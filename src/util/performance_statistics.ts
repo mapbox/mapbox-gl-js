@@ -58,7 +58,7 @@ export type CumulativeRenderingStatistics = {
  * Render pass and layer timings on the CPU timeline, collected by the `'per-frame'` sampler.
  *
  * @property {Array<GroupPerformanceStatistics>} topRenderGroups The 10 slowest render passes and layers, slowest first.
- * The render passes are `'upload'`, `'shadowmap'`, `'opaque'` and `'translucent'`. A layer that renders to a texture
+ * The render passes are `'upload'`, `'shadowmap'` and `'translucent'`. A layer that renders to a texture
  * before these passes is not in a render pass.
  * @property {Array<GroupPerformanceStatistics>} topRenderLayers The 10 slowest layers, slowest first.
  * @property {DurationStatistics} shadowMapDurationStatistics The duration of the shadow map pass.
@@ -87,7 +87,7 @@ export type PerformanceStatistics = {
     perFrameStatistics?: PerFrameRenderingStatistics;
 };
 
-export type RenderPassGroup = 'upload' | 'shadowmap' | 'opaque' | 'translucent';
+export type RenderPassGroup = 'upload' | 'shadowmap' | 'translucent';
 
 const TOP_COUNT = 10;
 

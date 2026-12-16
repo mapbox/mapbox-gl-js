@@ -180,7 +180,10 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
             groundEffectProps.cutoffFadeRange = layer.paint.get('fill-extrusion-cutoff-fade-range');
 
             const passImmediate = (aoPass: boolean) => {
-                const depthMode = painter.depthModeForSublayer(1, DepthMode.ReadOnly, gl.LEQUAL, true);
+                // Depth-test against 3D geometry on the real depth buffer. Push the ground quads away
+                // from the camera so roofs at height 0 win instead of z-fighting.
+                const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+                painter.context.setPolygonOffset(true, 0, 4);
                 const t = aoPass ? layer.paint.get('fill-extrusion-ambient-occlusion-ground-attenuation') : layer.paint.get('fill-extrusion-flood-light-ground-attenuation');
 
                 const attenuation = lerp(0.1, 3, t);
@@ -201,6 +204,7 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
 
                     Standard.drawGroundEffect!(groundEffectProps, painter, source, layer, coords, depthMode, stencilColorPass, colorColorPass, CullFaceMode.disabled, aoPass, 'color', opacity, aoIntensity, aoRadius, floodLightIntensity, floodLightColor, attenuation, conflateLayer, false);
                 }
+                painter.context.setPolygonOffset(false);
             };
 
             if (rtt) {

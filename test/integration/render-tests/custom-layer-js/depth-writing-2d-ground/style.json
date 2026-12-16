@@ -1,0 +1,66 @@
+{
+  "description": "A 2D custom layer that enables depth writes itself at ground level, below a fill-extrusion with a flood light ground radius. 2D custom layers draw in style order, so the ground flood light must cover the custom layer.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "operations": [
+        ["addCustomLayer", "depth-writing-2d-ground", "extrusion"]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-applicable: web-only"}
+      ]
+    }
+  },
+  "lights": [
+    {
+      "type": "ambient",
+      "id": "environment",
+      "properties": {
+        "intensity": 0.4
+      }
+    },
+    {
+      "type": "directional",
+      "id": "sun_light",
+      "properties": {
+        "intensity": 0.9,
+        "direction": [200.0, 40.0]
+      }
+    }
+  ],
+  "center": [0, 0],
+  "zoom": 18,
+  "pitch": 45,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [[[-0.0001, -0.0001], [-0.0001, 0.0001], [0.0001, 0.0001], [0.0001, -0.0001], [-0.0001, -0.0001]]]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "lightgray"
+      }
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-color": "white",
+        "fill-extrusion-height": 10,
+        "fill-extrusion-flood-light-color": "yellow",
+        "fill-extrusion-flood-light-intensity": 1,
+        "fill-extrusion-flood-light-ground-radius": 15
+      }
+    }
+  ]
+}

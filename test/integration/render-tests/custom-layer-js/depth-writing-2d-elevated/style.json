@@ -1,0 +1,45 @@
+{
+  "description": "A 2D custom layer that enables depth writes itself, with geometry above the height of a fill-extrusion drawn after it. 2D custom layers draw in style order, so the extrusion must be drawn entirely over the custom layer.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64,
+      "operations": [
+        ["addCustomLayer", "depth-writing-2d-elevated", "extrusion"]
+      ],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "not-applicable: web-only"}
+      ]
+    }
+  },
+  "center": [0, 0],
+  "zoom": 17,
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [[[-0.0001, -0.0001], [-0.0001, 0.0001], [0.0001, 0.0001], [0.0001, -0.0001], [-0.0001, -0.0001]]]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "lightgray"
+      }
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-color": "white",
+        "fill-extrusion-height": 10
+      }
+    }
+  ]
+}

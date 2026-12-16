@@ -1,4 +1,3 @@
-import Color from '../style-spec/util/color';
 import ResolvedImage from '../style-spec/expression/types/resolved_image';
 import DepthMode from '../gl/depth_mode';
 import CullFaceMode from '../gl/cull_face_mode';
@@ -48,11 +47,9 @@ export interface DrawFillParams {
     colorMode: ColorMode;
     elevationType: ElevationType;
     terrainEnabled: boolean;
-    pass: 'opaque' | 'translucent' | 'shadow';
 }
 
 function drawFill(painter: Painter, sourceCache: SourceCache, layer: FillStyleLayer, coords: Array<OverscaledTileID>) {
-    const color = layer.paint.get('fill-color');
     const opacity = layer.paint.get('fill-opacity');
 
     if (opacity.constantOr(1) === 0) {
@@ -62,12 +59,6 @@ function drawFill(painter: Painter, sourceCache: SourceCache, layer: FillStyleLa
     const emissiveStrength = layer.paint.get('fill-emissive-strength');
 
     const colorMode = painter.colorModeForDrapableLayerRenderPass(emissiveStrength);
-
-    const pattern = layer.paint.get('fill-pattern');
-    const pass = painter.opaquePassEnabledForLayer() &&
-        (!pattern.constantOr(1) &&
-        color.constantOr(Color.transparent).a === 1 &&
-        opacity.constantOr(0) === 1) ? 'opaque' : 'translucent';
 
     let elevationType: ElevationType = 'none';
 
@@ -80,7 +71,7 @@ function drawFill(painter: Painter, sourceCache: SourceCache, layer: FillStyleLa
     const terrainEnabled = !!(painter.terrain && painter.terrain.enabled);
 
     const drawFillParams: DrawFillParams = {
-        painter, sourceCache, layer, coords, colorMode, elevationType, terrainEnabled, pass
+        painter, sourceCache, layer, coords, colorMode, elevationType, terrainEnabled
     };
 
     if (painter.renderPass === 'shadow') {
@@ -119,7 +110,7 @@ function drawFill(painter: Painter, sourceCache: SourceCache, layer: FillStyleLa
 }
 
 function drawFillTiles(params: DrawFillParams, elevatedGeometry: boolean, multipleRenderTargets: boolean, stencilModeOverride?: StencilMode) {
-    const {painter, sourceCache, layer, coords, colorMode, elevationType, terrainEnabled, pass} = params;
+    const {painter, sourceCache, layer, coords, colorMode, elevationType, terrainEnabled} = params;
     const gl = painter.context.gl;
 
     const patternProperty = layer.paint.get('fill-pattern');
@@ -304,8 +295,8 @@ function drawFillTiles(params: DrawFillParams, elevatedGeometry: boolean, multip
         }
     };
 
-    if (painter.renderPass === pass) {
-        const depthMode = painter.depthModeForSublayer(1, painter.renderPass === 'opaque' ? DepthMode.ReadWrite : DepthMode.ReadOnly);
+    if (painter.renderPass === 'translucent') {
+        const depthMode = painter.depthModeForSublayer(1, DepthMode.ReadOnly);
         draw(depthMode, false);
     }
 

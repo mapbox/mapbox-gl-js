@@ -1,7 +1,7 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-nocheck
 import {expect, test, describe} from '../../util/vitest';
-import {ClearColor, ClearDepth, ClearStencil, ColorMask, DepthMask, StencilMask, StencilFunc, StencilOp, StencilTest, DepthRange, DepthTest, DepthFunc, Blend, BlendFunc, BlendColor, Program, ActiveTextureUnit, Viewport, BindFramebuffer, BindRenderbuffer, BindTexture, BindVertexBuffer, BindElementBuffer, BindVertexArrayOES, PixelStoreUnpack, PixelStoreUnpackPremultiplyAlpha} from '../../../src/gl/value';
+import {ClearColor, ClearDepth, ClearStencil, ColorMask, DepthMask, StencilMask, StencilFunc, StencilOp, StencilTest, DepthRange, DepthTest, DepthFunc, PolygonOffsetFill, PolygonOffset, Blend, BlendFunc, BlendColor, Program, ActiveTextureUnit, Viewport, BindFramebuffer, BindRenderbuffer, BindTexture, BindVertexBuffer, BindElementBuffer, BindVertexArrayOES, PixelStoreUnpack, PixelStoreUnpackPremultiplyAlpha} from '../../../src/gl/value';
 import Context from '../../../src/gl/context';
 import Color from '../../../src/style-spec/util/color';
 import {deepEqual} from '../../../src/util/util';
@@ -82,6 +82,14 @@ describe('DepthTest', ValueTest.bind(ValueTest, DepthTest, {
 
 describe('DepthFunc', ValueTest.bind(ValueTest, DepthFunc, {
     setValue: context.gl.EQUAL
+}));
+
+describe('PolygonOffsetFill', ValueTest.bind(ValueTest, PolygonOffsetFill, {
+    setValue: true
+}));
+
+describe('PolygonOffset', ValueTest.bind(ValueTest, PolygonOffset, {
+    setValue: [1, 4]
 }));
 
 describe('Blend', ValueTest.bind(ValueTest, Blend, {

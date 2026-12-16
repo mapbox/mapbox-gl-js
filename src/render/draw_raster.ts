@@ -137,8 +137,6 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
     const [stencilModes, coords] = source instanceof ImageSource || renderingToTexture ? [{}, tileIDs] :
         clipToTileBounds ? [{}, tileIDs.sort((a, b) => b.overscaledZ - a.overscaledZ)] :
         painter.stencilConfigForOverlap(tileIDs, rasterClips ? STENCIL_MASK_BIT : undefined);
-    const minTileZ = coords.at(-1)!.overscaledZ;
-
     if (renderingElevatedOnGlobe) {
         rasterConfig.defines.push("PROJECTION_GLOBE_VIEW");
     }
@@ -171,10 +169,8 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
                 projMatrix = isGlobeProjection ? painter.transform.expandedFarZProjMatrix : painter.transform.calculateProjMatrix(unwrappedTileID, align);
             } else {
-                // Set the lower zoom level to sublayer 0, and higher zoom levels to higher sublayers
-                // Use gl.LESS to prevent double drawing in areas where tiles overlap.
-                depthMode = painter.depthModeForSublayer(coord.overscaledZ - minTileZ,
-                    rasterOpacity === 1 ? DepthMode.ReadWrite : DepthMode.ReadOnly, gl.LESS);
+                // Overlapping tiles are deduplicated by the overlap stencil, not by depth.
+                depthMode = DepthMode.disabled;
                 projMatrix = painter.transform.calculateProjMatrix(unwrappedTileID, align);
             }
 

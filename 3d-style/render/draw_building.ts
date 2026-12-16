@@ -206,7 +206,10 @@ function drawTiles(params: DrawParams) {
 
 function drawGroundEffect(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, coords: Array<OverscaledTileID>, aoPass: boolean, opacity: number, aoIntensity: number, aoRadius: number, floodLightIntensity: number, floodLightColor: [number, number, number], attenuationFactor: number, replacementActive: boolean, renderNeighbors: boolean, frontCutoffParams?: [number, number, number]) {
     const gl = painter.context.gl;
-    const depthMode = painter.depthModeForSublayer(1, DepthMode.ReadOnly, gl.LEQUAL, true);
+    // Depth-test against 3D geometry on the real depth buffer. Push the ground quads away
+    // from the camera so roofs at height 0 win instead of z-fighting.
+    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    painter.context.setPolygonOffset(true, 0, 4);
 
     const attenuation = lerp(0.1, 3, attenuationFactor);
     const showOverdraw = painter._showOverdrawInspector;
@@ -229,6 +232,7 @@ function drawGroundEffect(painter: Painter, source: SourceCache, layer: Building
 
         fillExtrusionDrawGroundEffect(groundEffectProps, painter, source, layer, coords, depthMode, stencilColorPass, colorColorPass, CullFaceMode.disabled, aoPass, 'color', opacity, aoIntensity, aoRadius, floodLightIntensity, floodLightColor, attenuation, conflateLayer, false, undefined, frontCutoffParams);
     }
+    painter.context.setPolygonOffset(false);
 }
 
 function evaluateBucket(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, coords: Array<OverscaledTileID>) {

@@ -1,0 +1,57 @@
+{
+  "description": "Overdraw of an opaque fill drawn over a translucent fill and the background. 2D layers draw in style order without depth testing, so the layers below the opaque fill are not rejected by an opaque pass.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "showOverdrawInspector": true,
+      "width": 64,
+      "height": 64
+    }
+  },
+  "center": [0, 0],
+  "zoom": 1,
+  "sources": {
+    "translucent": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [[[-8, -8], [-8, 8], [4, 8], [4, -8], [-8, -8]]]
+      }
+    },
+    "opaque": {
+      "type": "geojson",
+      "data": {
+        "type": "Polygon",
+        "coordinates": [[[-4, -8], [-4, 8], [8, 8], [8, -8], [-4, -8]]]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "translucent",
+      "type": "fill",
+      "source": "translucent",
+      "paint": {
+        "fill-antialias": false,
+        "fill-color": "green",
+        "fill-opacity": 0.5
+      }
+    },
+    {
+      "id": "opaque",
+      "type": "fill",
+      "source": "opaque",
+      "paint": {
+        "fill-antialias": false,
+        "fill-color": "blue"
+      }
+    }
+  ]
+}

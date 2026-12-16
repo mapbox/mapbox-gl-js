@@ -176,8 +176,13 @@ function drawCustom(painter: Painter, sourceCache: SourceCache, layer: CustomSty
         context.setColorMode(painter.colorModeForRenderPass());
         context.setStencilMode(clips ? RasterUtils.stencilModeWithClip!(painter, StencilMode.disabled) : StencilMode.disabled);
 
+        // A 2D custom layer below the first 3D layer may enable depth writes itself. Keep its depth just in front
+        // of the cleared far plane: it passes LESS as well as LEQUAL, and cannot occlude 3D layers drawn after it.
+        const below3D = implementation.renderingMode !== '3d' && painter.currentLayer < painter.opaquePassCutoff;
+        const below3DDepth = 1 - 1 / (1 << 16);
         const depthMode = implementation.renderingMode === '3d' ?
             new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D) :
+            below3D ? new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, [below3DDepth, below3DDepth]) :
             painter.depthModeForSublayer(0, DepthMode.ReadOnly);
 
         context.setDepthMode(depthMode);

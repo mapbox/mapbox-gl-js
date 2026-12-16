@@ -1,0 +1,136 @@
+{
+  "description": "Fill-extrusion ground ambient occlusion without draping. A 10 m building next to a zero-height one inside the ground effect radius. The ground effect must draw on the ground around both but never on the zero-height roof, which is coplanar with the ground.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128
+    }
+  },
+  "lights": [
+    {
+      "type": "ambient",
+      "id": "environment",
+      "properties": {
+        "intensity": 0.4
+      }
+    },
+    {
+      "type": "directional",
+      "id": "sun_light",
+      "properties": {
+        "intensity": 0.6,
+        "direction": [
+          210,
+          40
+        ]
+      }
+    }
+  ],
+  "sources": {
+    "geojson": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 10
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.00018,
+                    -6e-05
+                  ],
+                  [
+                    -0.00018,
+                    6e-05
+                  ],
+                  [
+                    -6e-05,
+                    6e-05
+                  ],
+                  [
+                    -6e-05,
+                    -6e-05
+                  ],
+                  [
+                    -0.00018,
+                    -6e-05
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 0
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    4e-05,
+                    -6e-05
+                  ],
+                  [
+                    4e-05,
+                    6e-05
+                  ],
+                  [
+                    0.00016,
+                    6e-05
+                  ],
+                  [
+                    0.00016,
+                    -6e-05
+                  ],
+                  [
+                    4e-05,
+                    -6e-05
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 18,
+  "pitch": 40,
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "lightgray"
+      }
+    },
+    {
+      "id": "extrusion",
+      "type": "fill-extrusion",
+      "source": "geojson",
+      "paint": {
+        "fill-extrusion-color": "white",
+        "fill-extrusion-height": [
+          "get",
+          "h"
+        ],
+        "fill-extrusion-ambient-occlusion-intensity": 1,
+        "fill-extrusion-ambient-occlusion-ground-radius": 20,
+        "fill-extrusion-ambient-occlusion-ground-attenuation": 0.5
+      }
+    }
+  ]
+}

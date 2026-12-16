@@ -235,6 +235,38 @@ export class DepthFunc extends BaseValue<DepthFuncType> {
     }
 }
 
+export class PolygonOffsetFill extends BaseValue<boolean> {
+    override getDefault(): boolean {
+        return false;
+    }
+
+    override set(v: boolean) {
+        if (v === this.current && !this.dirty) return;
+        const gl = this.gl;
+        if (v) {
+            gl.enable(gl.POLYGON_OFFSET_FILL);
+        } else {
+            gl.disable(gl.POLYGON_OFFSET_FILL);
+        }
+        this.current = v;
+        this.dirty = false;
+    }
+}
+
+export class PolygonOffset extends BaseValue<[number, number]> {
+    override getDefault(): [number, number] {
+        return [0, 0];
+    }
+
+    override set(v: [number, number]) {
+        const c = this.current;
+        if (v[0] === c[0] && v[1] === c[1] && !this.dirty) return;
+        this.gl.polygonOffset(v[0], v[1]);
+        this.current = v;
+        this.dirty = false;
+    }
+}
+
 export class Blend extends BaseValue<boolean> {
     override getDefault(): boolean {
         return false;

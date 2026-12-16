@@ -1,7 +1,7 @@
 /** @typedef {import('../../src/ui/map').Map} MapboxMap */
 /** @typedef {import('../../src/style/style_layer/custom_style_layer').CustomLayerRenderEmissiveMode} EmissiveMode */
 /** @typedef {{z: number, x: number, y: number}} TileID */
-/** @typedef {WebGLProgram & {aPos?: number, uColor?: WebGLUniformLocation, uMatrix?: WebGLUniformLocation}} TestProgram */
+/** @typedef {WebGLProgram & {aPos?: number, uColor?: WebGLUniformLocation, uMatrix?: WebGLUniformLocation, uElevation?: WebGLUniformLocation}} TestProgram */
 /** @typedef {import('../../src/style/style_layer/custom_style_layer').CustomLayerRenderParameters} RenderParameters */
 
 class NullIsland {
@@ -49,6 +49,94 @@ class NullIsland {
         gl.useProgram(this.program);
         gl.uniformMatrix4fv(gl.getUniformLocation(this.program, "u_matrix"), false, matrix);
         gl.drawArrays(gl.POINTS, 0, 1);
+    }
+}
+
+// A 2D custom layer that enables depth writes itself, like a three.js scene with default materials.
+// It draws a quad over the western half of the area around null island at a given elevation.
+class DepthWriting2D {
+    /**
+     * @param {string} id
+     * @param {number} elevationMeters
+     */
+    constructor(id, elevationMeters) {
+        this.id = id;
+        this.type = 'custom';
+        this.renderingMode = '2d';
+        this.elevation = elevationMeters / 40075016.68557849;
+    }
+
+    /**
+     * @param {MapboxMap} map
+     * @param {WebGL2RenderingContext} gl
+     */
+    onAdd(map, gl) {
+        const vertexSource = `
+        attribute vec2 aPos;
+        uniform mat4 uMatrix;
+        uniform float uElevation;
+        void main() {
+            gl_Position = uMatrix * vec4(aPos, uElevation, 1.0);
+        }`;
+
+        const fragmentSource = `
+        void main() {
+            gl_FragColor = vec4(1.0, 0.0, 1.0, 1.0);
+        }`;
+
+        const vertexShader = gl.createShader(gl.VERTEX_SHADER);
+        gl.shaderSource(vertexShader, vertexSource);
+        gl.compileShader(vertexShader);
+        const fragmentShader = gl.createShader(gl.FRAGMENT_SHADER);
+        gl.shaderSource(fragmentShader, fragmentSource);
+        gl.compileShader(fragmentShader);
+
+        this.program = /** @type {TestProgram} */ (gl.createProgram());
+        gl.attachShader(this.program, vertexShader);
+        gl.attachShader(this.program, fragmentShader);
+        gl.linkProgram(this.program);
+
+        this.program.aPos = gl.getAttribLocation(this.program, "aPos");
+        this.program.uMatrix = gl.getUniformLocation(this.program, "uMatrix");
+        this.program.uElevation = gl.getUniformLocation(this.program, "uElevation");
+
+        const d = 0.00001;
+        this.vertexBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+            0.5 - d, 0.5 - d,
+            0.5, 0.5 - d,
+            0.5 - d, 0.5 + d,
+            0.5, 0.5 + d]), gl.STATIC_DRAW);
+    }
+
+    /**
+     * @param {WebGL2RenderingContext} gl
+     * @param {number[]} matrix
+     */
+    render(gl, matrix) {
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LESS);
+        gl.depthMask(true);
+        gl.useProgram(this.program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
+        gl.enableVertexAttribArray(this.program.aPos);
+        gl.vertexAttribPointer(this.program.aPos, 2, gl.FLOAT, false, 0, 0);
+        gl.uniformMatrix4fv(this.program.uMatrix, false, matrix);
+        gl.uniform1f(this.program.uElevation, this.elevation);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+}
+
+class DepthWriting2DGround extends DepthWriting2D {
+    constructor() {
+        super('depth-writing-2d-ground', 0);
+    }
+}
+
+class DepthWriting2DElevated extends DepthWriting2D {
+    constructor() {
+        super('depth-writing-2d-elevated', 30);
     }
 }
 
@@ -540,6 +628,8 @@ export default {
     "triangle-draped": TriangleDraped,
     "triangle-draped-emissive": TriangleDrapedEmissive,
     "tent-3d": Tent3D,
+    "depth-writing-2d-ground": DepthWriting2DGround,
+    "depth-writing-2d-elevated": DepthWriting2DElevated,
     "null-island": NullIsland,
     "fullscreen-quad": FullscreenQuad,
     "fullscreen-quad-render-only": FullscreenQuadRenderOnly,
