@@ -16,8 +16,7 @@ const STANDARD: Record<string, PrecompileList> = {
         {key: 'fill//a_fill-color/a_fill-outline-color/u_fill-bridge-guard-rail-color/u_fill-opacity/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset/LIGHTING_3D_MODE', steps: [7, 6, 2]},
         {key: 'line/LIGHTING_3D_MODE/MAX_UBO_SIZE_VEC4', steps: [100, 203, 171]},
         {key: 'groundShadow/RENDER_SHADOWS', steps: [35, 14, 4]},
-        {key: 'symbol/LIGHTING_3D_MODE/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 206, 4]},
-        {key: 'symbol/LIGHTING_3D_MODE/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [9, 200, 4]},
+        {key: 'symbol/LIGHTING_3D_MODE/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 206, 4]},
     ]},
     globe: {idleWindow: 1205, entries: [
         {key: 'clippingMask', steps: [5, 4, 2]},
@@ -31,7 +30,7 @@ const STANDARD: Record<string, PrecompileList> = {
         {key: 'fill//u_fill-bridge-guard-rail-color/u_fill-color/u_fill-opacity/u_fill-outline-color/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset/USE_MRT1', steps: [11, 13, 3]},
         {key: 'fill//u_fill-bridge-guard-rail-color/u_fill-opacity/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset/z_fill-color/z_fill-outline-color/USE_MRT1', steps: [6, 5, 2]},
         {key: 'line/RENDER_TO_TEXTURE/MAX_UBO_SIZE_VEC4/USE_MRT1', steps: [95, 159, 133]},
-        {key: 'symbol/LIGHTING_3D_MODE/TERRAIN/PROJECTION_GLOBE_VIEW/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 314, 7]},
+        {key: 'symbol/LIGHTING_3D_MODE/TERRAIN/PROJECTION_GLOBE_VIEW/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 314, 7]},
     ]},
     terrain: {idleWindow: 876, entries: [
         {key: 'clippingMask', steps: [5, 4, 2]},
@@ -43,8 +42,7 @@ const STANDARD: Record<string, PrecompileList> = {
         {key: 'fill//a_fill-color/a_fill-outline-color/u_fill-bridge-guard-rail-color/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset/z_fill-opacity/USE_MRT1', steps: [12, 22, 2]},
         {key: 'line/RENDER_TO_TEXTURE/MAX_UBO_SIZE_VEC4/USE_MRT1', steps: [96, 155, 131]},
         {key: 'fill//u_fill-bridge-guard-rail-color/u_fill-opacity/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset/z_fill-color/z_fill-outline-color/USE_MRT1', steps: [6, 6, 4]},
-        {key: 'symbol/LIGHTING_3D_MODE/TERRAIN/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 235, 4]},
-        {key: 'symbol/LIGHTING_3D_MODE/TERRAIN/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [9, 229, 6]},
+        {key: 'symbol/LIGHTING_3D_MODE/TERRAIN/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 235, 4]},
     ]},
     landmarks: {idleWindow: 888, entries: [
         {key: 'clippingMask', steps: [5, 4, 1]},
@@ -58,9 +56,8 @@ const STANDARD: Record<string, PrecompileList> = {
         {key: 'circle//u_circle-blur/u_circle-color/u_circle-opacity/u_circle-radius/u_circle-stroke-color/u_circle-stroke-opacity/u_circle-stroke-width/LIGHTING_3D_MODE/PITCH_WITH_MAP/SCALE_WITH_MAP', steps: [29, 20, 3]},
         {key: 'model/LIGHTING_3D_MODE/HAS_TEXTURE_u_occlusionTexture/HAS_ATTRIBUTE_a_uv_2f/HAS_ATTRIBUTE_a_normal_4n/HAS_ATTRIBUTE_a_feature/UNPREMULT_TEXTURE_IN_SHADER/RENDER_SHADOWS/NORMAL_OFFSET/SHADOWS_SINGLE_CASCADE/OCCLUSION_TEXTURE_TRANSFORM', steps: [104, 67, 52]},
         {key: 'model/LIGHTING_3D_MODE/HAS_ATTRIBUTE_a_color_4f/HAS_ATTRIBUTE_a_feature/RENDER_SHADOWS/SHADOWS_SINGLE_CASCADE', steps: [139, 57, 44]},
-        {key: 'symbol/LIGHTING_3D_MODE/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [40, 199, 4]},
+        {key: 'symbol/LIGHTING_3D_MODE/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [40, 199, 4]},
         {key: 'model/LIGHTING_3D_MODE/HAS_TEXTURE_u_occlusionTexture/HAS_ATTRIBUTE_a_normal_4n/HAS_ATTRIBUTE_a_feature/UNPREMULT_TEXTURE_IN_SHADER/RENDER_SHADOWS/NORMAL_OFFSET/SHADOWS_SINGLE_CASCADE/OCCLUSION_TEXTURE_TRANSFORM', steps: [98, 67, 53]},
-        {key: 'symbol/LIGHTING_3D_MODE/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [9, 210, 5]},
     ]},
     threeD: {idleWindow: 876, entries: [
         {key: 'clippingMask', steps: [5, 4, 1]},
@@ -84,8 +81,7 @@ const STANDARD: Record<string, PrecompileList> = {
         {key: 'model/LIGHTING_3D_MODE/HAS_ATTRIBUTE_a_color_4f/HAS_ATTRIBUTE_a_feature/RENDER_SHADOWS/SHADOWS_SINGLE_CASCADE', steps: [145, 58, 44]},
         {key: 'model/LIGHTING_3D_MODE/MODEL_POSITION_ON_GPU/HAS_ATTRIBUTE_a_color_3f/HAS_ATTRIBUTE_a_normal_4n/UNPREMULT_TEXTURE_IN_SHADER/RENDER_SHADOWS/NORMAL_OFFSET', steps: [117, 63, 50]},
         {key: 'model/LIGHTING_3D_MODE/MODEL_POSITION_ON_GPU/INSTANCED_ARRAYS/HAS_ATTRIBUTE_a_color_3f/HAS_ATTRIBUTE_a_normal_4n/UNPREMULT_TEXTURE_IN_SHADER/RENDER_SHADOWS/NORMAL_OFFSET', steps: [18, 62, 51]},
-        {key: 'symbol/LIGHTING_3D_MODE/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 204, 4]},
-        {key: 'symbol/LIGHTING_3D_MODE/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [9, 209, 4]},
+        {key: 'symbol/LIGHTING_3D_MODE/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 204, 4]},
     ]},
 };
 
@@ -100,7 +96,7 @@ const CLASSIC: Record<string, PrecompileList> = {
         {key: 'fill//u_fill-bridge-guard-rail-color/u_fill-color/u_fill-opacity/u_fill-outline-color/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset', steps: [10, 13, 2]},
         {key: 'fillOutline//u_fill-bridge-guard-rail-color/u_fill-color/u_fill-opacity/u_fill-outline-color/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset', steps: [12, 14, 3]},
         {key: 'line/RENDER_TO_TEXTURE/MAX_UBO_SIZE_VEC4', steps: [92, 155, 125]},
-        {key: 'symbol/PROJECTION_GLOBE_VIEW/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 279, 6]},
+        {key: 'symbol/PROJECTION_GLOBE_VIEW/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [36, 279, 6]},
     ]},
     flat: {idleWindow: 352, entries: [
         {key: 'clippingMask', steps: [4, 4, 1]},
@@ -108,7 +104,7 @@ const CLASSIC: Record<string, PrecompileList> = {
         {key: 'fill//u_fill-bridge-guard-rail-color/u_fill-color/u_fill-opacity/u_fill-outline-color/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset', steps: [9, 12, 2]},
         {key: 'fillOutline//u_fill-bridge-guard-rail-color/u_fill-color/u_fill-opacity/u_fill-outline-color/u_fill-pattern/u_fill-tunnel-structure-color/u_fill-z-offset', steps: [12, 14, 3]},
         {key: 'line/MAX_UBO_SIZE_VEC4', steps: [94, 204, 161]},
-        {key: 'symbol/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [31, 193, 5]},
+        {key: 'symbol/Z_OFFSET/LEGACY_PLACEMENT_FADE/MAX_UBO_SIZE_VEC4', steps: [31, 193, 5]},
     ]},
 };
 

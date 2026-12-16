@@ -62,6 +62,7 @@ type SymbolTileRenderState = {
         depthMode: DepthMode;
         tile: Tile;
         renderWithShadows: boolean;
+        useZOffset: boolean;
         labelPlaneMatrixInv: mat4 | null | undefined;
         fogMatrix: mat4 | null;
     } | null;
@@ -468,9 +469,8 @@ function drawLayerSymbols(
             if (transitionProgress > 0.0 && bucket.hasAnySecondaryIcon) {
                 baseDefines.push('ICON_TRANSITION');
             }
-            if (bucket.icon.zOffsetVertexBuffer && (!renderElevatedRoads || !painter.terrain)) {
-                baseDefines.push('Z_OFFSET');
-            }
+            const useZOffset = !!bucket.icon.zOffsetVertexBuffer && (!renderElevatedRoads || !painter.terrain);
+            baseDefines.push('Z_OFFSET');
 
             if (bucket.icon.fadeVertexBuffer) {
                 baseDefines.push('GLOBAL_PLACEMENT_FADE');
@@ -558,6 +558,7 @@ function drawLayerSymbols(
                 depthMode,
                 tile,
                 renderWithShadows,
+                useZOffset,
                 labelPlaneMatrixInv,
                 fogMatrix,
             };
@@ -581,9 +582,8 @@ function drawLayerSymbols(
             if (bucketIsGlobeProjection) {
                 baseDefines.push('PROJECTION_GLOBE_VIEW');
             }
-            if (bucket.text.zOffsetVertexBuffer && (!renderElevatedRoads || !painter.terrain)) {
-                baseDefines.push('Z_OFFSET');
-            }
+            const useZOffset = !!bucket.text.zOffsetVertexBuffer && (!renderElevatedRoads || !painter.terrain);
+            baseDefines.push('Z_OFFSET');
 
             if (bucket.text.fadeVertexBuffer) {
                 baseDefines.push('GLOBAL_PLACEMENT_FADE');
@@ -680,6 +680,7 @@ function drawLayerSymbols(
                 depthMode,
                 tile,
                 renderWithShadows,
+                useZOffset,
                 labelPlaneMatrixInv,
                 fogMatrix,
             };
@@ -775,26 +776,31 @@ function drawLayerSymbols(
         if (state.hasHalo) {
             const uniformValues = (state.uniformValues);
             uniformValues['u_is_halo'] = 1;
-            drawSymbolElements(state.buffers, segmentState.segments, layer, painter, state.program, state.depthMode, stencilMode, colorMode, uniformValues, 2);
+            drawSymbolElements(state.buffers, state.useZOffset, segmentState.segments, layer, painter, state.program, state.depthMode, stencilMode, colorMode, uniformValues, 2);
             uniformValues['u_is_halo'] = 0;
         } else {
             if (state.isSDF) {
                 const uniformValues = (state.uniformValues);
                 if (state.hasHalo) {
                     uniformValues['u_is_halo'] = 1;
-                    drawSymbolElements(state.buffers, segmentState.segments, layer, painter, state.program, state.depthMode, stencilMode, colorMode, uniformValues, 1);
+                    drawSymbolElements(state.buffers, state.useZOffset, segmentState.segments, layer, painter, state.program, state.depthMode, stencilMode, colorMode, uniformValues, 1);
                 }
                 uniformValues['u_is_halo'] = 0;
             }
-            drawSymbolElements(state.buffers, segmentState.segments, layer, painter, state.program, state.depthMode, stencilMode, colorMode, state.uniformValues, 1);
+            drawSymbolElements(state.buffers, state.useZOffset, segmentState.segments, layer, painter, state.program, state.depthMode, stencilMode, colorMode, state.uniformValues, 1);
         }
     }
 }
 
-function drawSymbolElements(buffers: SymbolBuffers, segments: SegmentVector, layer: SymbolStyleLayer, painter: Painter, program: Program<SymbolUniformsType>, depthMode: DepthMode, stencilMode: StencilMode, colorMode: ColorMode, uniformValues: UniformValues<SymbolUniformsType>, instanceCount: number) {
+function drawSymbolElements(buffers: SymbolBuffers, useZOffset: boolean, segments: SegmentVector, layer: SymbolStyleLayer, painter: Painter, program: Program<SymbolUniformsType>, depthMode: DepthMode, stencilMode: StencilMode, colorMode: ColorMode, uniformValues: UniformValues<SymbolUniformsType>, instanceCount: number) {
     const context = painter.context;
     const gl = context.gl;
-    const dynamicBuffers = [buffers.dynamicLayoutVertexBuffer, buffers.opacityVertexBuffer, buffers.iconTransitioningVertexBuffer, buffers.globeExtVertexBuffer, buffers.zOffsetVertexBuffer, buffers.orientationVertexBuffer];
+    const dynamicBuffers = [buffers.dynamicLayoutVertexBuffer, buffers.opacityVertexBuffer, buffers.iconTransitioningVertexBuffer, buffers.globeExtVertexBuffer, useZOffset ? buffers.zOffsetVertexBuffer : null, buffers.orientationVertexBuffer];
+    if (!useZOffset) {
+        // Without its buffer, the attribute reads its current value, which another program might have changed.
+        const attrIndex = program.getAttributeLocation(gl, 'a_auto_z_offset');
+        if (attrIndex !== -1) gl.vertexAttrib1f(attrIndex, 0);
+    }
 
     if (buffers.featureIdBuffer) {
         dynamicBuffers.push(buffers.featureIdBuffer);
