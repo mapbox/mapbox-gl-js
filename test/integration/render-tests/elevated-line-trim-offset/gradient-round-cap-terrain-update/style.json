@@ -17,7 +17,7 @@
   "sources": {
     "mapbox-dem": {
       "type": "raster-dem",
-      "tiles": ["asset://missing.png"],
+      "tiles": ["https://missing.invalid/missing.png"],
       "tileSize": 514
     },
     "gradient": {

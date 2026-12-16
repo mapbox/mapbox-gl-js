@@ -93,7 +93,7 @@
     "eraser": {
       "type": "vector",
       "tiles": [
-        "asset://missing/{z}/{x}/{y}.pbf"
+        "https://missing.invalid/{z}/{x}/{y}.pbf"
       ],
       "minzoom": 10
     }
