@@ -86,29 +86,13 @@ uniform highp sampler2D u_depthTexture;
 uniform highp vec2 u_inv_depth_size;
 uniform highp vec2 u_depth_range_unpack;
 
-#ifdef DEPTH_D24
-    highp float unpack_depth(highp float depth) {
-        return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);
-    }
-#else
-    // Unpack depth from RGBA. A piece of code copied in various libraries and WebGL
-    // shadow mapping examples.
-    // https://aras-p.info/blog/2009/07/30/encoding-floats-to-rgba-the-final/
-    highp float unpack_depth_rgba(highp vec4 rgba_depth)
-    {
-        const highp vec4 bit_shift = vec4(1.0 / (255.0 * 255.0 * 255.0), 1.0 / (255.0 * 255.0), 1.0 / 255.0, 1.0);
-        return storage_depth_to_native_ndc_z(dot(rgba_depth, bit_shift));
-    }
-#endif
+highp float unpack_depth(highp float depth) {
+    return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);
+}
 
 bool isOccluded() {
     highp vec2 coord = fragcoord_to_framebuffer_uv(gl_FragCoord.xy, u_inv_depth_size);
-
-    #ifdef DEPTH_D24
-        highp float depth = unpack_depth(texture(u_depthTexture, coord).r);
-    #else
-        highp float depth = unpack_depth_rgba(texture(u_depthTexture, coord));
-    #endif
+    highp float depth = unpack_depth(texture(u_depthTexture, coord).r);
 
     return v_depth > depth + native_depth_epsilon(0.0005);
 }

@@ -40,24 +40,6 @@ layout(location = 0) out vec4 glFragColor;
 layout(location = 1) out vec4 out_Target1;
 #endif
 
-highp float unpack_depth(highp vec4 rgba_depth)
-{
-    const highp vec4 bit_shift = vec4(1.0 / (255.0 * 255.0 * 255.0), 1.0 / (255.0 * 255.0), 1.0 / 255.0, 1.0);
-    return storage_depth_to_native_ndc_z(dot(rgba_depth, bit_shift));
-}
-
-// Pack depth to RGBA. A piece of code copied in various libraries and WebGL
-// shadow mapping examples.
-// https://aras-p.info/blog/2009/07/30/encoding-floats-to-rgba-the-final/
-highp vec4 pack_depth(highp float ndc_z) {
-    highp float depth = native_ndc_z_to_storage_depth(ndc_z);
-    const highp vec4 bit_shift = vec4(255.0 * 255.0 * 255.0, 255.0 * 255.0, 255.0, 1.0);
-    const highp vec4 bit_mask  = vec4(0.0, 1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0);
-    highp vec4 res = fract(depth * bit_shift);
-    res -= res.xxyz * bit_mask;
-    return res;
-}
-
 const float DITHER_THRESHOLDS[16] = float[16](
     1.0 / 17.0,  9.0 / 17.0,  3.0 / 17.0, 11.0 / 17.0,
     13.0 / 17.0,  5.0 / 17.0, 15.0 / 17.0,  7.0 / 17.0,

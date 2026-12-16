@@ -36,7 +36,7 @@ import type {ProgramUniformsStandardType} from '../../../3d-style/render/program
 import type {TerrainRasterUniformsType} from '../../terrain/terrain_raster_program';
 
 export type FogDefinesType = 'FOG';
-export type TerrainDepthAccessDefinesType = 'DEPTH_D24' | 'DEPTH_OCCLUSION';
+export type TerrainDepthAccessDefinesType = 'DEPTH_OCCLUSION';
 export const MAX_UBO_SIZE_VEC4 = 'MAX_UBO_SIZE_VEC4';
 
 type GlobalDefinesType =

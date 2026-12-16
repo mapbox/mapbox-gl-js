@@ -417,12 +417,10 @@ function drawLayerSymbols(
             if (!layer.hasOcclusionOpacityProperties) {
                 // Occlusion against terrain only
                 if (painter.terrain) {
-                    defines.push('DEPTH_D24');
                     defines.push('DEPTH_OCCLUSION');
                 }
             } else {
                 // Occlusion enabled
-                defines.push('DEPTH_D24');
                 defines.push('DEPTH_OCCLUSION');
             }
         };

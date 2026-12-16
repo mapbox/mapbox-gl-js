@@ -89,7 +89,6 @@ function drawCircles(painter: Painter, sourceCache: SourceCache, layer: CircleSt
         if (isGlobeProjection) {
             definesValues.push('PROJECTION_GLOBE_VIEW');
         }
-        definesValues.push('DEPTH_D24');
 
         if (painter.terrain && tr.depthOcclusionForSymbolsAndCircles) {
             definesValues.push('DEPTH_OCCLUSION');

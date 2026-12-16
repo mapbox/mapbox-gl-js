@@ -13,7 +13,7 @@
 // File-scope macros, not functions with inner #ifdefs: Adreno's GLSL compiler
 // miscompiles the latter in large programs (feature-cutout + instanced models).
 //
-// storage depth: packed RGBA / decoded D24 in [0, 1]
+// storage depth: depth texture sample in [0, 1]
 // native NDC z: clip.z after w-divide (GL [-1, 1], Metal/Vulkan [0, 1])
 // native clip z: homogeneous gl_Position.zw
 // image UV: texture() coordinates with (0,0) at the bottom-left of the image (GL)
@@ -22,13 +22,11 @@
 // window: pixel coordinates with (0,0) at the native framebuffer origin
 
 #ifdef CLIP_ZERO_TO_ONE
-#define storage_depth_to_native_ndc_z(z01) (z01)
 #define native_ndc_z_to_storage_depth(ndc_z) (ndc_z)
 #define native_clip_z_to_cutoff_depth(clip_z, clip_w) ((clip_z) * 2.0 - (clip_w))
 #define native_depth_epsilon(eps) ((eps) * 0.5)
 #define depth_range_to_native_ndc_z(z01, unpack) (((z01) * (unpack).x + (unpack).y) * 0.5 + 0.5)
 #else
-#define storage_depth_to_native_ndc_z(z01) ((z01) * 2.0 - 1.0)
 #define native_ndc_z_to_storage_depth(ndc_z) ((ndc_z) * 0.5 + 0.5)
 #define native_clip_z_to_cutoff_depth(clip_z, clip_w) (clip_z)
 #define native_depth_epsilon(eps) (eps)

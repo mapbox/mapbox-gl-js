@@ -161,24 +161,13 @@ float elevation(vec2 apos) {
     uniform highp float u_occluder_half_size;
     uniform highp float u_occlusion_depth_offset;
 
-    #ifdef DEPTH_D24
-        float unpack_depth(float depth) {
-            return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);
-        }
+    float unpack_depth(float depth) {
+        return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);
+    }
 
-        vec4 unpack_depth4(vec4 depth) {
-            return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);
-        }
-    #else // DEPTH_D24
-        // Unpack depth from RGBA. A piece of code copied in various libraries and WebGL
-        // shadow mapping examples.
-        // https://aras-p.info/blog/2009/07/30/encoding-floats-to-rgba-the-final/
-        highp float unpack_depth_rgba(vec4 rgba_depth)
-        {
-            const highp vec4 bit_shift = vec4(1.0 / (255.0 * 255.0 * 255.0), 1.0 / (255.0 * 255.0), 1.0 / 255.0, 1.0);
-            return storage_depth_to_native_ndc_z(dot(rgba_depth, bit_shift));
-        }
-    #endif // DEPTH_D24
+    vec4 unpack_depth4(vec4 depth) {
+        return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);
+    }
 
     highp vec2 occlusionDepthUv(highp vec2 ndc_xy) {
         return ndc_xy_to_depth_texture_uv(ndc_xy);
@@ -194,12 +183,7 @@ float elevation(vec2 apos) {
     bool isOccluded(vec4 frag) {
         vec3 coord = frag.xyz / frag.w;
         highp vec2 uv = occlusionDepthUv(coord.xy);
-
-        #ifdef DEPTH_D24
-            float depth = unpack_depth(texture(u_depth, uv).r);
-        #else // DEPTH_D24
-            float depth = unpack_depth_rgba(texture(u_depth, uv));
-        #endif // DEPTH_D24
+        float depth = unpack_depth(texture(u_depth, uv).r);
 
         return coord.z + occlusion_depth_bias > depth;
     }
@@ -208,24 +192,13 @@ float elevation(vec2 apos) {
         highp vec3 df = vec3(u_occluder_half_size * u_depth_size_inv, 0.0);
         highp vec2 uv = occlusionDepthUv(coord);
 
-        #ifdef DEPTH_D24
-            highp vec4 depth = vec4(
-                texture(u_depth, uv - df.xz).r,
-                texture(u_depth, uv + df.xz).r,
-                texture(u_depth, uv - df.zy).r,
-                texture(u_depth, uv + df.zy).r
-            );
-            depth = unpack_depth4(depth);
-        #else // DEPTH_D24
-            highp vec4 depth = vec4(
-                unpack_depth_rgba(texture(u_depth, uv - df.xz)),
-                unpack_depth_rgba(texture(u_depth, uv + df.xz)),
-                unpack_depth_rgba(texture(u_depth, uv - df.zy)),
-                unpack_depth_rgba(texture(u_depth, uv + df.zy))
-            );
-        #endif // DEPTH_D24
-
-        return depth;
+        highp vec4 depth = vec4(
+            texture(u_depth, uv - df.xz).r,
+            texture(u_depth, uv + df.xz).r,
+            texture(u_depth, uv - df.zy).r,
+            texture(u_depth, uv + df.zy).r
+        );
+        return unpack_depth4(depth);
     }
 
     // Used by symbols layer
@@ -244,11 +217,7 @@ float elevation(vec2 apos) {
 
         for (int y = 0; y < NY; ++y) {
             for (int x = 0; x < NX; ++x) {
-                #ifdef DEPTH_D24
-                    highp float depth = unpack_depth(texture(u_depth, uv - df + vec2(float(x) * oneStep.x, float(y) * oneStep.y)).r);
-                #else // DEPTH_24
-                    highp float depth = unpack_depth_rgba(texture(u_depth, uv - df + vec2(float(x) * oneStep.x, float(y) * oneStep.y)));
-                #endif // DEPTH_24
+                highp float depth = unpack_depth(texture(u_depth, uv - df + vec2(float(x) * oneStep.x, float(y) * oneStep.y)).r);
 
                 res += 1.0 - clamp(occlusion_fade_slope(coord.z + occlusion_depth_bias - depth), 0.0, 1.0);
             }
