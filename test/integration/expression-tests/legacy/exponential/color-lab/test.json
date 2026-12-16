@@ -53,7 +53,7 @@
     "test": {
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-646"],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "not-implemented: colorSpace hcl/lab in legacy functions (uses RGB) - MAPSNAT-646"}
+        {"platform-tag-contains": "native", "reason": "missing-feature: colorSpace hcl/lab in legacy functions (uses RGB) - MAPSNAT-646"}
       ]
     }
   }

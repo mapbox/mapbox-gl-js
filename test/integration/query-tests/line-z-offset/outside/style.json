@@ -12,7 +12,7 @@
       "skip-test": [
         {
           "platform-tag-contains": "web",
-          "reason": "not-implemented: queries of elevated lines in gl-js"
+          "reason": "missing-feature: queries of elevated lines in gl-js"
         }
       ]
     }

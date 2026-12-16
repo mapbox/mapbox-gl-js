@@ -12,7 +12,7 @@
         {"platform-tag-contains": "", "reason": "flaky: occlusion query draw calls in the last frame depend on the frame count"}
       ],
       "skip-test": [
-        {"platform-tag-contains": "web", "reason": "not-implemented: occlusion fade under global placement in gl-js - GLJS-2184"}
+        {"platform-tag-contains": "web", "reason": "missing-feature: occlusion fade under global placement in gl-js - GLJS-2184"}
       ],
       "tickets": ["https://mapbox.atlassian.net/browse/GLJS-2184"],
       "operations": [

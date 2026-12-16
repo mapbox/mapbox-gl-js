@@ -10,7 +10,7 @@
       "skip-test": [
         {
           "platform-tag-contains": "native",
-          "reason": "not-implemented: in gl-native"
+          "reason": "missing-feature: in gl-native"
         }
       ]
     }

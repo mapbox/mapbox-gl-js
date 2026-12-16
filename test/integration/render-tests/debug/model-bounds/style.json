@@ -1,7 +1,7 @@
 {
   "description": "Outlines the bounding box of each 3D model mesh when showModelBounds is on.",
   "version": 8,
-  "metadata": {"test": {"showModelBounds": true, "width": 128, "height": 128, "skip-test": [{"platform-tag-contains": "native", "reason": "not-implemented: GL JS debug overlay test"}]}},
+  "metadata": {"test": {"showModelBounds": true, "width": 128, "height": 128, "skip-test": [{"platform-tag-contains": "native", "reason": "missing-feature: GL JS debug overlay test"}]}},
   "center": [0, 0],
   "zoom": 18.3,
   "pitch": 45,

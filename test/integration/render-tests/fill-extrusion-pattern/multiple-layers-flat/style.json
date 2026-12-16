@@ -15,7 +15,7 @@
       "tickets": ["https://github.com/mapbox/mapbox-gl-js/issues/10181"],
       "skip-test": [
         {"platform-tag-contains": "web", "reason": "bug: inconsistent fill extrusion height across tile boundaries - mapbox/mapbox-gl-js#10181"},
-        {"platform-tag-contains": "native", "reason": "not-implemented: in gl-native"}
+        {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}
       ]
     }
   },

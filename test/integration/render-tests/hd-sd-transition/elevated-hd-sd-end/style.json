@@ -27,7 +27,7 @@
                 ]
             ],
             "skip-test": [
-                {"platform-tag-contains": "web", "reason": "not-applicable: native-only - elevated HD road markup (GeoJSON line with hd-road-markup elevation reference)"}
+                {"platform-tag-contains": "web", "reason": "by-design: native-only - elevated HD road markup (GeoJSON line with hd-road-markup elevation reference)"}
             ],
             "image-threshold": [
                 {"platform-tag-contains": "", "threshold": 0.00025}

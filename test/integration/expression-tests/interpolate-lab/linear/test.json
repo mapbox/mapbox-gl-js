@@ -41,7 +41,7 @@
     "test": {
       "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-646"],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "not-implemented: interpolate-hcl and interpolate-lab - MAPSNAT-646"}
+        {"platform-tag-contains": "native", "reason": "missing-feature: interpolate-hcl and interpolate-lab - MAPSNAT-646"}
       ]
     }
   }

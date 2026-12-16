@@ -188,7 +188,7 @@ Tests can be skipped on a per-platform basis directly in `style.json` under `met
 ]
 ```
 
-Start each reason with its kind: `bug`, `flaky`, `not-implemented`, `runner-limitation` or `not-applicable` (by design, for example `not-applicable: native-only`). Use the form `<kind>: <what> - <ticket>`. Each ticket mentioned in a reason must also be in `metadata.test.tickets` as a full URL.
+Start each reason with its kind: `bug`, `flaky`, `missing-feature`, `runner-limitation` or `by-design` (for example `by-design: native-only`). Use the form `<kind>: <what> - <ticket>`. Each ticket mentioned in a reason must also be in `metadata.test.tickets` as a full URL.
 
 The HTML report includes a section listing every skipped test with its matching rules and reasons, making it easy to audit what's being ignored and why.
 

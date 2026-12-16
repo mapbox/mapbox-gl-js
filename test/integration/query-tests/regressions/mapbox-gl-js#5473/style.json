@@ -10,7 +10,7 @@
             ],
             "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-224"],
             "skip-test": [
-                {"platform-tag-contains": "native", "reason": "not-implemented: queryRenderedFeatures on heatmap layers - MAPSNAT-224"}
+                {"platform-tag-contains": "native", "reason": "missing-feature: queryRenderedFeatures on heatmap layers - MAPSNAT-224"}
             ]
         }
     },

@@ -13,7 +13,7 @@
           "image": "./image/0.png"
       },
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "not-applicable: web-only"}
+        {"platform-tag-contains": "native", "reason": "by-design: web-only"}
       ]
     }
   },

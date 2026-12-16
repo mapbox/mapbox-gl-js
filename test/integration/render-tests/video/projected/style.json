@@ -9,7 +9,7 @@
         ["wait"]
       ],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "not-implemented: video source in gl-native"}
+        {"platform-tag-contains": "native", "reason": "missing-feature: video source in gl-native"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0005}
