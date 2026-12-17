@@ -27,9 +27,6 @@
         ["setTerrain", null],
         ["wait"],
         ["setTerrain", {"source": "rgbterrain"}]
-      ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}
       ]
     }
   },

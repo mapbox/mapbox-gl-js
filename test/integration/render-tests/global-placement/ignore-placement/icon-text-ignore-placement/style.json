@@ -10,7 +10,7 @@
       "skip-test": [
         {
           "platform-tag-contains": "native",
-          "reason": "missing-feature: in gl-native"
+          "reason": "missing-feature: *-allow-overlap and *-ignore-placement with global placement in gl-native"
         }
       ]
     }

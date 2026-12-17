@@ -7,8 +7,8 @@
       "height": 512,
       "pixelRatio": 2,
       "skip-test": [
-        {"platform-tag-contains": "metal", "reason": "by-design: rain is covered by OpenGL and gl-js only"},
-        {"platform-tag-contains": "vulkan", "reason": "by-design: rain is covered by OpenGL and gl-js only"}
+        {"platform-tag-contains": "metal", "reason": "missing-feature: the rain distortion effect is not supported on Metal and Vulkan"},
+        {"platform-tag-contains": "vulkan", "reason": "missing-feature: the rain distortion effect is not supported on Metal and Vulkan"}
       ]
     }
   },

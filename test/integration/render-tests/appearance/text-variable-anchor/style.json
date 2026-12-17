@@ -6,9 +6,10 @@
       "height": 256,
       "width": 256,
       "collisionDebug": true,
+      "tickets": ["https://mapbox.atlassian.net/browse/GLJS-1892", "https://mapbox.atlassian.net/browse/MAPSNAT-3653"],
       "skip-test": [
-        {"platform-tag-contains": "web", "reason": "missing-feature: this combination, text-variable-anchor is ignored"},
-        {"platform-tag-contains": "native", "reason": "missing-feature: this combination, text-variable-anchor is ignored"}
+        {"platform-tag-contains": "web", "reason": "missing-feature: text-variable-anchor with appearances, planned for global placement - GLJS-1892"},
+        {"platform-tag-contains": "native", "reason": "missing-feature: text-variable-anchor with appearances, planned for global placement - MAPSNAT-3653"}
       ]
     }
   },

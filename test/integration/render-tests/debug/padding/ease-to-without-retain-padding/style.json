@@ -21,7 +21,7 @@
         ]
       ],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "missing-feature: retainPadding in gl-native"}
+        {"platform-tag-contains": "native", "reason": "by-design: retainPadding camera option and padding debug drawing (showPadding) will not be implemented in gl-native"}
       ]
     }
   },

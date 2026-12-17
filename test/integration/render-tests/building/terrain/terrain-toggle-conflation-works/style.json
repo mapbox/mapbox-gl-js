@@ -11,7 +11,7 @@
         ["setZoom", 17.25]
       ],
       "skip-test": [
-        {"platform-tag-contains": "web", "reason": "missing-feature: hd-roads-markup/elevationId in gl-js"}
+        {"platform-tag-contains": "web", "reason": "missing-feature: gl-js still conflates the fill-extrusion layer with the building layer when terrain is enabled"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00154}

@@ -4,7 +4,7 @@
     "test": {
       "axonometric": true,
       "skip-test": [
-        {"platform-tag-contains": "web", "reason": "missing-feature: axonometric rendering in gl-js"}
+        {"platform-tag-contains": "web", "reason": "by-design: native-only - axonometric rendering"}
       ]
     }
   },

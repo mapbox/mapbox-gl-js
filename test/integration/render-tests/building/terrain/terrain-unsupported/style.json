@@ -6,7 +6,7 @@
       "width": 256,
       "height": 256,
       "skip-test": [
-        {"platform-tag-contains": "web", "reason": "missing-feature: hd-roads-markup/elevationId in gl-js"}
+        {"platform-tag-contains": "web", "reason": "missing-feature: building layer conflation with terrain in gl-js (not verified on web)"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00154}

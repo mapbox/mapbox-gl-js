@@ -34,7 +34,7 @@
       ],
       "tickets": ["https://github.com/mapbox/mapbox-gl-native/issues/16212"],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "missing-feature: padding debug drawing (showPadding) in gl-native; the native runner also lacks the easeTo operation - mapbox/mapbox-gl-native#16212 (closed-stale)"}
+        {"platform-tag-contains": "native", "reason": "by-design: padding debug drawing (showPadding) will not be implemented in gl-native; the native runner also lacks the easeTo operation - mapbox/mapbox-gl-native#16212 (closed-stale)"}
       ]
     }
   },

@@ -24,9 +24,6 @@
         ["wait"],
         ["setProjection", "winkelTripel"]
       ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}
-      ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.005}
       ]

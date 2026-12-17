@@ -15,7 +15,7 @@
         ]
       ],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}
+        {"platform-tag-contains": "native", "reason": "by-design: web-only - setCustomTexture takes a WebGL texture"}
       ]
     }
   },

@@ -7,7 +7,7 @@
       "height": 1024,
       "pixelRatio": 0.5,
       "skip-test": [
-        {"platform-tag-contains": "web", "reason": "missing-feature: conflation in gl-js"}
+        {"platform-tag-contains": "web", "reason": "missing-feature: landmark part styling with conflation in gl-js (not verified on web)"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.00055}

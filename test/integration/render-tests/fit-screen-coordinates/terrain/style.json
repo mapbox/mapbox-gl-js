@@ -20,8 +20,9 @@
         ["setTimer", 100],
         ["wait"]
       ],
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4569"],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}
+        {"platform-tag-contains": "native", "reason": "runner-limitation: the native runner does not support the fitScreenCoordinates operation - MAPSNAT-4569"}
       ]
     }
   },

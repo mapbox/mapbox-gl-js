@@ -10,9 +10,6 @@
           "source": "rgbterrain",
           "exaggeration": 0.0001
         }]
-      ],
-      "skip-test": [
-        {"platform-tag-contains": "native", "reason": "missing-feature: in gl-native"}
       ]
     }
   },

@@ -8,7 +8,7 @@
         ["setProjection", "albers"]
       ],
       "skip-test": [
-        {"platform-tag-contains": "native", "reason": "missing-feature: video source in gl-native"}
+        {"platform-tag-contains": "native", "reason": "by-design: web-only - video source"}
       ],
       "image-threshold": [
         {"platform-tag-contains": "", "threshold": 0.0005}
