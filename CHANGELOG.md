@@ -7,6 +7,7 @@
 - Fix vertically-shaped icon (`icon-text-fit != none` and `text-writing-mode: vertical`) being incorrectly rendered after appearance updates.
 - Reduce symbol and line vertex shader compile time by reading paint properties from a single buffer.
 - Fix queryRasterArrayValue call failure before ESM chunk is loaded.
+- Bypass Chromium bug affecting PMTiles by disabling browser cache for PMTiles range requests.
 
 ## 3.38.0-rc.1
 

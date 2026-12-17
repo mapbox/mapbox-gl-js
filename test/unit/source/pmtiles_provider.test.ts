@@ -143,5 +143,23 @@ describe('pmtiles_provider', () => {
 
             fetchSpy.mockRestore();
         });
+
+        test('bypasses the browser cache in Chromium on any platform', async () => {
+            const {default: PMTilesProvider} = await import('../../../src/source/pmtiles_provider');
+
+            const uaSpy = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+            );
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new ArrayBuffer(0)));
+
+            const url = 'http://example.com/test-chromium.pmtiles';
+            const provider = new PMTilesProvider({type: 'vector', url});
+            await provider.loadTile({z: 0, x: 0, y: 0}, {request: {url}, signal: new AbortController().signal}).catch(() => {});
+
+            expect(fetchSpy.mock.calls[0]?.[1]?.cache).toBe('no-store');
+
+            fetchSpy.mockRestore();
+            uaSpy.mockRestore();
+        });
     });
 });
