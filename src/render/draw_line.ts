@@ -226,6 +226,9 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
             painter.prepareDrawTile();
 
             const defines = [...baseDefines];
+            const shareElevatedProgram = !elevated && !image && !isDraping && !painter.terrain &&
+                !baseDefines.includes('VARIABLE_LINE_WIDTH') && !baseDefines.includes('VARIABLE_LINE_EMISSIVE_STRENGTH');
+            if (shareElevatedProgram) defines.push('ELEVATED');
             const renderElevatedRoads = bucket.elevationType === 'road';
             const shadowRenderer = painter.shadowRenderer;
             const renderWithShadows = renderElevatedRoads && !!shadowRenderer && shadowRenderer.enabled;
@@ -332,6 +335,8 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
             const uniformValues: UniformValues<LineUniformsType | LinePatternUniformsType> = image ?
                 linePatternUniformValues(painter, tile, layer, matrix, pixelRatio, lineWidthScale, lineFloorWidthScale, [trimStart, trimEnd], groundShadowFactor, patternTransition) :
                 lineUniformValues(painter, tile, layer, matrix, bucket.lineClipsArray.length, pixelRatio, lineWidthScale, lineFloorWidthScale, [trimStart, trimEnd], groundShadowFactor);
+            if (shareElevatedProgram) (uniformValues as UniformValues<LineUniformsType>)['u_is_offset_elevated'] = 0;
+            const zOffsetVertexBuffer = shareElevatedProgram ? null : bucket.zOffsetVertexBuffer;
 
             const updateAndBindGradientTexture = (
                 layerGradient: GradientTexture,
@@ -475,6 +480,11 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
             // u_opacity_multiplier, occlusion opacity) rather than calling program.draw directly.
             const drawWithSegments = (stencilMode: StencilMode, segs: SegmentVector | undefined, opacityMultiplier?: number) => {
                 if (!segs || segs.get().length === 0) return;
+                if (shareElevatedProgram) {
+                    // Unbound, the attribute reads its current value, which another program might have changed.
+                    const attrIndex = program.getAttributeLocation(gl, 'a_z_offset_width');
+                    if (attrIndex !== -1) gl.vertexAttrib4f(attrIndex, 0, 0, 0, 0);
+                }
                 if (lineOpacityForOcclusion != null) {
                     lineOpacityForOcclusion.value = lineOpacity * occlusionOpacity;
                     // The above mutation is still load-bearing for the `linePattern` (image)
@@ -494,14 +504,14 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
                         program.draw(painter, gl.TRIANGLES, depthMode,
                             stencilMode, colorMode, CullFaceMode.disabled, uniformValues,
                             layer.id, bucket.layoutVertexBuffer, bucket.indexBuffer, batchSegments.get(batchIndex)!,
-                            layer.paint, painter.transform.zoom, programConfiguration, [bucket.layoutVertexBuffer2, bucket.patternVertexBuffer, bucket.zOffsetVertexBuffer, bucket.elevationIdColVertexBuffer, bucket.elevationGroundScaleVertexBuffer],
+                            layer.paint, painter.transform.zoom, programConfiguration, [bucket.layoutVertexBuffer2, bucket.patternVertexBuffer, zOffsetVertexBuffer, bucket.elevationIdColVertexBuffer, bucket.elevationGroundScaleVertexBuffer],
                             undefined, uboBinder.getUBO(batchIndex));
                     }
                 } else {
                     program.draw(painter, gl.TRIANGLES, depthMode,
                         stencilMode, colorMode, CullFaceMode.disabled, uniformValues,
                         layer.id, bucket.layoutVertexBuffer, bucket.indexBuffer, segs,
-                        layer.paint, painter.transform.zoom, programConfiguration, [bucket.layoutVertexBuffer2, bucket.patternVertexBuffer, bucket.zOffsetVertexBuffer, bucket.elevationIdColVertexBuffer, bucket.elevationGroundScaleVertexBuffer]);
+                        layer.paint, painter.transform.zoom, programConfiguration, [bucket.layoutVertexBuffer2, bucket.patternVertexBuffer, zOffsetVertexBuffer, bucket.elevationIdColVertexBuffer, bucket.elevationGroundScaleVertexBuffer]);
                 }
                 if (opacityMultiplier !== undefined) {
                     uniformValues['u_opacity_multiplier'] = 1.0;
