@@ -1,0 +1,38 @@
+{
+  "description": "Restoring the WebGL context redraws an imported fragment that does not declare models.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "height": 32,
+      "width": 32,
+      "operations": [
+        ["wait"],
+        ["forceContextRestart"],
+        ["wait"]
+      ]
+    }
+  },
+  "center": [0, 0],
+  "zoom": 0,
+  "imports": [
+    {
+      "id": "basemap",
+      "url": "",
+      "data": {
+        "version": 8,
+        "sources": {},
+        "layers": [
+          {
+            "id": "background",
+            "type": "background",
+            "paint": {
+              "background-color": "#176b5b"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "sources": {},
+  "layers": []
+}

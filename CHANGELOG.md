@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Fix rendering after WebGL context restoration for imported styles without 3D models.
 - Fix feature state updates after removing import.
 - Fix `setFreeCameraOptions` not placing the camera where requested on the globe, for example when jumping from a zoomed-out globe to a camera zoomed in enough to switch to mercator, or near the poles.
 - Fix vertical text rendering after appearance updates.
