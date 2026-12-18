@@ -48,7 +48,7 @@ in float a_linesofar;
 
 uniform mat4 u_matrix;
 uniform mat2 u_pixels_to_tile_units;
-uniform vec2 u_units_to_pixels;
+#pragma mapbox: frame-uniform highp vec2 u_units_to_pixels;
 uniform lowp float u_device_pixel_ratio;
 uniform float u_width_scale;
 // Note: This value is zero if line-z-offset has feature dependencies,

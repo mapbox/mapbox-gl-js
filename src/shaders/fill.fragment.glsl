@@ -11,7 +11,7 @@ uniform float u_emissive_strength;
 uniform lowp float u_opacity_multiplier;
 
 #ifdef RENDER_SHADOWS
-uniform vec3 u_ground_shadow_factor;
+#pragma mapbox: frame-uniform highp vec3 u_ground_shadow_factor;
 
 in highp vec4 v_pos_light_view_0;
 in highp vec4 v_pos_light_view_1;

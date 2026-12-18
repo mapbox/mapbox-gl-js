@@ -8,18 +8,15 @@ import {rasterPoleUniformValues, rasterUniformValues} from './program/raster_pro
 import {CanonicalTileID} from '../source/tile_id';
 import rasterFade from './raster_fade';
 import {
-    calculateGlobeMercatorMatrix,
     getGridMatrix,
     globeNormalizeECEF,
     globePoleMatrixForTile,
     globeTileBounds,
-    globeToMercatorTransition,
     getLatitudinalLod,
     tileCornersToBounds,
 } from '../geo/projection/globe_util';
 import {GLOBE_ZOOM_THRESHOLD_MIN} from '../geo/projection/globe_constants';
 import {mat4} from "gl-matrix";
-import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 import {COLOR_MIX_FACTOR} from '../style/style_layer/raster_style_layer';
 import ColorMode from '../gl/color_mode';
 import {RasterUtils} from '../../modules/raster_utils_main';
@@ -231,16 +228,12 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
 
             let normalizeMatrix: Float32Array;
             let globeMatrix: Float32Array;
-            let globeMercatorMatrix: Float32Array;
-            let mercatorCenter: [number, number];
             let gridMatrix: Float32Array;
             let latitudinalLod = 0;
 
             if (renderingElevatedOnGlobe && source instanceof ImageSource && source.coordinates.length > 3) {
                 normalizeMatrix = Float32Array.from(globeNormalizeECEF(globeTileBounds(new CanonicalTileID(0, 0, 0))));
                 globeMatrix = Float32Array.from(tr.globeMatrix);
-                globeMercatorMatrix = Float32Array.from(calculateGlobeMercatorMatrix(tr));
-                mercatorCenter = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
                 perspectiveTransform = source.elevatedGlobePerspectiveTransform;
                 gridMatrix = source.elevatedGlobeGridMatrix || new Float32Array(9);
             } else if (renderingElevatedOnGlobe) {
@@ -248,16 +241,12 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 latitudinalLod = getLatitudinalLod(tileBounds.getCenter().lat);
                 normalizeMatrix = Float32Array.from(globeNormalizeECEF(globeTileBounds(coord.canonical)));
                 globeMatrix = Float32Array.from(tr.globeMatrix);
-                globeMercatorMatrix = Float32Array.from(calculateGlobeMercatorMatrix(tr));
-                mercatorCenter = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
                 perspectiveTransform = [0, 0];
                 gridMatrix = Float32Array.from(getGridMatrix(coord.canonical, tileBounds, latitudinalLod, tr.worldSize / tr._pixelsPerMercatorPixel));
             } else {
                 perspectiveTransform = source instanceof ImageSource ? source.perspectiveTransform : [0, 0];
                 normalizeMatrix = new Float32Array(16);
                 globeMatrix = new Float32Array(9);
-                globeMercatorMatrix = new Float32Array(16);
-                mercatorCenter = [0, 0];
                 gridMatrix = new Float32Array(9);
             }
 
@@ -266,11 +255,8 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 projMatrix,
                 normalizeMatrix,
                 globeMatrix,
-                globeMercatorMatrix,
                 gridMatrix,
                 parentTL || [0, 0],
-                globeToMercatorTransition(painter.transform.zoom),
-                mercatorCenter,
                 cutoffParams,
                 parentScaleBy || 1,
                 fade,
@@ -469,7 +455,7 @@ function drawPole(rasterElevation: number, isNorth: boolean, coord: OverscaledTi
     }
     const rasterColorMix = adjustColorMix(rasterConfig.mix);
 
-    const uniformValues = rasterPoleUniformValues(painter, projMatrix, normalizeMatrix, globeMatrix, globeToMercatorTransition(painter.transform.zoom), fade, layer, [0, 0], elevation, RASTER_COLOR_TEXTURE_UNIT, rasterColorMix, rasterConfig.offset, rasterConfig.range, emissiveStrength);
+    const uniformValues = rasterPoleUniformValues(painter, projMatrix, normalizeMatrix, globeMatrix, fade, layer, [0, 0], elevation, RASTER_COLOR_TEXTURE_UNIT, rasterColorMix, rasterConfig.offset, rasterConfig.range, emissiveStrength);
     const program = painter.getOrCreateProgram('raster', {defines});
 
     painter.uploadCommonUniforms(context, program, null);

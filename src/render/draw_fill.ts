@@ -10,7 +10,6 @@ import {
 import {HD} from '../../modules/hd_main';
 import StencilMode from '../gl/stencil_mode';
 import browser from '../util/browser';
-import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_utils';
 
 import type ColorMode from '../gl/color_mode';
 import type Painter from './painter';
@@ -127,14 +126,6 @@ function drawFillTiles(params: DrawFillParams, elevatedGeometry: boolean, multip
     const shadowRenderer = params.painter.shadowRenderer;
     const renderWithShadows = renderElevatedRoads && !!shadowRenderer && shadowRenderer.enabled;
     const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
-    let groundShadowFactor: [number, number, number] = [0, 0, 0];
-    if (renderWithShadows) {
-        const directionalLight = painter.style.directionalLight;
-        const ambientLight = painter.style.ambientLight;
-        if (directionalLight && ambientLight) {
-            groundShadowFactor = calculateGroundShadowFactor(painter.style, directionalLight, ambientLight);
-        }
-    }
 
     const image = patternProperty && patternProperty.constantOr(1);
     const isDraping = painter.terrain && painter.terrain.renderingToTexture;
@@ -244,16 +235,16 @@ function drawFillTiles(params: DrawFillParams, elevatedGeometry: boolean, multip
                 indexBuffer = bufferData.indexBuffer!;
                 segments = bufferData.triangleSegments;
                 uniformValues = image ?
-                    fillPatternUniformValues(tileMatrix, emissiveStrength, painter, tile, groundShadowFactor, patternTransition) :
-                    fillUniformValues(tileMatrix, emissiveStrength, groundShadowFactor);
+                    fillPatternUniformValues(tileMatrix, emissiveStrength, painter, tile, patternTransition) :
+                    fillUniformValues(tileMatrix, emissiveStrength);
             } else {
                 indexBuffer = bufferData.lineIndexBuffer!;
                 segments = bufferData.lineSegments;
                 const drawingBufferSize: [number, number] =
                     (painter.terrain && painter.terrain.renderingToTexture) ? painter.terrain.drapeBufferSize : [gl.drawingBufferWidth, gl.drawingBufferHeight];
                 uniformValues = (programName === 'fillOutlinePattern' && image) ?
-                    fillOutlinePatternUniformValues(tileMatrix, emissiveStrength, painter, tile, drawingBufferSize, groundShadowFactor, patternTransition) :
-                    fillOutlineUniformValues(tileMatrix, emissiveStrength, drawingBufferSize, groundShadowFactor);
+                    fillOutlinePatternUniformValues(tileMatrix, emissiveStrength, painter, tile, drawingBufferSize, patternTransition) :
+                    fillOutlineUniformValues(tileMatrix, emissiveStrength, drawingBufferSize);
             }
 
             painter.uploadCommonUniforms(painter.context, program, coord.toUnwrapped());

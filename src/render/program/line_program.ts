@@ -1,4 +1,4 @@
-import {Uniform1i, Uniform1f, Uniform2f, Uniform3f, Uniform4f, UniformMatrix2f, UniformMatrix4f} from '../uniform_binding';
+import {Uniform1i, Uniform1f, Uniform2f, Uniform4f, UniformMatrix2f, UniformMatrix4f} from '../uniform_binding';
 import pixelsToTileUnits from '../../source/pixels_to_tile_units';
 import {clamp} from '../../../src/util/util';
 import {lerp} from '../../../src/style-spec/util/lerp';
@@ -19,7 +19,6 @@ export type LineUniformsType = {
     ['u_width_scale']: Uniform1f;
     ['u_floor_width_scale']: Uniform1f;
     ['u_z_offset']: Uniform1f;
-    ['u_units_to_pixels']: Uniform2f;
     ['u_has_dash']: Uniform1i;
     ['u_has_border']: Uniform1i;
     ['u_dash_image']: Uniform1i;
@@ -37,7 +36,6 @@ export type LineUniformsType = {
     ['u_road_view_depth_bias']: Uniform1f;
     ['u_tile_to_meter']: Uniform1f;
     ['u_is_offset_elevated']: Uniform1i;
-    ['u_ground_shadow_factor']: Uniform3f;
     ['u_opacity_multiplier']: Uniform1f;
     ['u_lpp_color']: Uniform4f;
     ['u_lpp_border_color']: Uniform4f;
@@ -61,7 +59,6 @@ export type LinePatternUniformsType = {
     ['u_width_scale']: Uniform1f;
     ['u_floor_width_scale']: Uniform1f;
     ['u_z_offset']: Uniform1f;
-    ['u_units_to_pixels']: Uniform2f;
     ['u_image']: Uniform1i;
     ['u_tile_units_to_pixels']: Uniform1f;
     ['u_alpha_discard_threshold']: Uniform1f;
@@ -71,7 +68,6 @@ export type LinePatternUniformsType = {
     ['u_trim_color']: Uniform4f;
     ['u_zbias_factor']: Uniform1f;
     ['u_tile_to_meter']: Uniform1f;
-    ['u_ground_shadow_factor']: Uniform3f;
     ['u_pattern_transition']: Uniform1f;
     ['u_opacity_multiplier']: Uniform1f;
 };
@@ -85,7 +81,6 @@ const lineUniforms = (context: Context): LineUniformsType => ({
     'u_width_scale': new Uniform1f(context),
     'u_floor_width_scale': new Uniform1f(context),
     'u_z_offset': new Uniform1f(context),
-    'u_units_to_pixels': new Uniform2f(context),
     'u_dash_image': new Uniform1i(context),
     'u_has_dash': new Uniform1i(context),
     'u_has_border': new Uniform1i(context),
@@ -103,7 +98,6 @@ const lineUniforms = (context: Context): LineUniformsType => ({
     'u_road_view_depth_bias': new Uniform1f(context),
     'u_tile_to_meter': new Uniform1f(context),
     'u_is_offset_elevated': new Uniform1i(context),
-    'u_ground_shadow_factor': new Uniform3f(context),
     'u_opacity_multiplier': new Uniform1f(context),
     'u_lpp_color': new Uniform4f(context),
     'u_lpp_border_color': new Uniform4f(context),
@@ -128,7 +122,6 @@ const linePatternUniforms = (context: Context): LinePatternUniformsType => ({
     'u_floor_width_scale': new Uniform1f(context),
     'u_z_offset': new Uniform1f(context),
     'u_image': new Uniform1i(context),
-    'u_units_to_pixels': new Uniform2f(context),
     'u_tile_units_to_pixels': new Uniform1f(context),
     'u_alpha_discard_threshold': new Uniform1f(context),
     'u_trim_offset': new Uniform2f(context),
@@ -137,7 +130,6 @@ const linePatternUniforms = (context: Context): LinePatternUniformsType => ({
     'u_trim_color': new Uniform4f(context),
     'u_zbias_factor': new Uniform1f(context),
     'u_tile_to_meter': new Uniform1f(context),
-    'u_ground_shadow_factor': new Uniform3f(context),
     'u_pattern_transition': new Uniform1f(context),
     'u_opacity_multiplier': new Uniform1f(context),
 });
@@ -158,7 +150,6 @@ const lineUniformValues = (
     widthScale: number,
     floorWidthScale: number,
     trimOffset: [number, number],
-    groundShadowFactor: [number, number, number],
 ): UniformValues<LineUniformsType> => {
     const transform = painter.transform;
     const pixelsToTileUnits = transform.calculatePixelsToTileUnitsMatrix(tile);
@@ -171,10 +162,6 @@ const lineUniformValues = (
         'u_width_scale': widthScale,
         'u_floor_width_scale': floorWidthScale,
         'u_z_offset': 0,
-        'u_units_to_pixels': [
-            1 / transform.pixelsToGLUnits[0],
-            1 / transform.pixelsToGLUnits[1]
-        ],
         'u_has_dash': +hasDash(layer),
         'u_has_border': +(layer.paint.get('line-border-width').constantOr(1.0) !== 0.0),
         'u_dash_image': 0,
@@ -192,7 +179,6 @@ const lineUniformValues = (
         'u_road_view_depth_bias': 0,
         'u_tile_to_meter': tileToMeter(tile.tileID.canonical, 0.0),
         'u_is_offset_elevated': 1,
-        'u_ground_shadow_factor': groundShadowFactor,
         'u_opacity_multiplier': 1,
         // u_lpp_* defaults below are overwritten per-draw in draw_line.ts; they only need to be
         // valid/inert until then.
@@ -220,7 +206,6 @@ const linePatternUniformValues = (
     widthScale: number,
     floorWidthScale: number,
     trimOffset: [number, number],
-    groundShadowFactor: [number, number, number],
     transition: number,
 ): UniformValues<LinePatternUniformsType> => {
     const transform = painter.transform;
@@ -237,10 +222,6 @@ const linePatternUniformValues = (
         'u_z_offset': 0,
         'u_image': 0,
         'u_tile_units_to_pixels': calculateTileRatio(tile, transform),
-        'u_units_to_pixels': [
-            1 / transform.pixelsToGLUnits[0],
-            1 / transform.pixelsToGLUnits[1]
-        ],
         'u_alpha_discard_threshold': 0.0,
         'u_trim_offset': trimOffset,
         'u_trim_fade_range': layer.paint.get('line-trim-fade-range'),
@@ -248,7 +229,6 @@ const linePatternUniformValues = (
         'u_trim_color': layer.paint.get('line-trim-color').toPremultipliedRenderColor(ignoreLut ? null : layer.lut).toArray01(),
         'u_zbias_factor': calculateZBiasFactor(transform),
         'u_tile_to_meter': tileToMeter(tile.tileID.canonical, 0.0),
-        'u_ground_shadow_factor': groundShadowFactor,
         'u_pattern_transition': transition,
         'u_opacity_multiplier': 1,
     };

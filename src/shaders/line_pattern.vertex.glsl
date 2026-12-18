@@ -37,7 +37,7 @@ out highp float v_z_offset;
 
 uniform mat4 u_matrix;
 uniform float u_tile_units_to_pixels;
-uniform vec2 u_units_to_pixels;
+#pragma mapbox: frame-uniform highp vec2 u_units_to_pixels;
 uniform mat2 u_pixels_to_tile_units;
 uniform float u_device_pixel_ratio;
 uniform float u_width_scale;

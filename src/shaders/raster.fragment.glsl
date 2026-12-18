@@ -5,7 +5,9 @@
 uniform float u_fade_t;
 uniform float u_opacity;
 uniform highp float u_raster_elevation;
-uniform highp float u_zoom_transition;
+#ifndef FOG
+#pragma mapbox: frame-uniform highp float u_zoom_transition;
+#endif
 
 in vec2 v_pos0;
 in vec2 v_pos1;

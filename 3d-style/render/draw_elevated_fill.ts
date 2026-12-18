@@ -9,7 +9,6 @@ import {altitudeFromMercatorZ} from '../../src/geo/mercator_coordinate';
 import {easeIn} from '../../src/util/util';
 import {OrthographicPitchTranstionValue} from '../../src/geo/transform';
 import {number as lerp} from '../../src/style-spec/util/interpolate';
-import {calculateGroundShadowFactor} from './shadow_utils';
 import {
     elevatedStructuresDepthUniformValues,
     elevatedStructuresUniformValues,
@@ -49,14 +48,6 @@ export function drawElevatedStructures(params: DrawFillParams) {
     const shadowRenderer = params.painter.shadowRenderer;
     const renderWithShadows = !!shadowRenderer && shadowRenderer.enabled;
     const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
-    let groundShadowFactor: [number, number, number] = [0, 0, 0];
-    if (renderWithShadows) {
-        const directionalLight = painter.style.directionalLight;
-        const ambientLight = painter.style.ambientLight;
-        if (directionalLight && ambientLight) {
-            groundShadowFactor = calculateGroundShadowFactor(painter.style, directionalLight, ambientLight);
-        }
-    }
 
     const draw = (drawBridges: boolean) => {
         for (const coord of coords) {
@@ -100,7 +91,7 @@ export function drawElevatedStructures(params: DrawFillParams) {
                 shadowRenderer.setupShadows(tile.tileID.toUnwrapped(), program, 'vector-tile');
             }
 
-            const uniformValues = elevatedStructuresUniformValues(tileMatrix, groundShadowFactor);
+            const uniformValues = elevatedStructuresUniformValues(tileMatrix);
 
             painter.uploadCommonUniforms(painter.context, program, coord.toUnwrapped());
 

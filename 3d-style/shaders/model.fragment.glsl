@@ -84,7 +84,7 @@ in highp float v_cutout_factor;
 in highp float v_depth;
 uniform highp sampler2D u_depthTexture;
 uniform highp vec2 u_inv_depth_size;
-uniform highp vec2 u_depth_range_unpack;
+#pragma mapbox: frame-uniform highp vec2 u_depth_range_unpack;
 
 highp float unpack_depth(highp float depth) {
     return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);

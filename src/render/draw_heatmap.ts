@@ -8,7 +8,6 @@ import {
     heatmapUniformValues,
     heatmapTextureUniformValues
 } from './program/heatmap_program';
-import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 import Framebuffer from '../gl/framebuffer';
 
 import type Painter from './painter';
@@ -48,8 +47,6 @@ function drawHeatmap(painter: Painter, sourceCache: SourceCache, layer: HeatmapS
         const definesValues: DynamicDefinesType[] = isGlobeProjection ? ['PROJECTION_GLOBE_VIEW'] : [];
         const cullMode = isGlobeProjection ? CullFaceMode.frontCCW : CullFaceMode.disabled;
 
-        const mercatorCenter: [number, number] = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
-
         for (let i = 0; i < coords.length; i++) {
             const coord = coords[i]!;
 
@@ -74,7 +71,7 @@ function drawHeatmap(painter: Painter, sourceCache: SourceCache, layer: HeatmapS
 
             program.draw(painter, gl.TRIANGLES, DepthMode.disabled, stencilMode, colorMode, cullMode,
                 heatmapUniformValues(painter, coord,
-                    tile, invMatrix as Float32Array, mercatorCenter, zoom, layer.paint.get('heatmap-intensity')),
+                    tile, invMatrix as Float32Array, zoom, layer.paint.get('heatmap-intensity')),
                 layer.id, bucket.layoutVertexBuffer, bucket.indexBuffer,
                 bucket.segments, layer.paint, painter.transform.zoom,
                 programConfiguration, isGlobeProjection ? [bucket.globeExtVertexBuffer] : null);

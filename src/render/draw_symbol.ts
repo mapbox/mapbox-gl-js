@@ -7,15 +7,9 @@ import StencilMode from '../gl/stencil_mode';
 import DepthMode from '../gl/depth_mode';
 import CullFaceMode from '../gl/cull_face_mode';
 import {addDynamicAttributes} from '../data/bucket/symbol_bucket';
-import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_utils';
 import {getAnchorAlignment, WritingMode} from '../symbol/shaping_shared';
 import ONE_EM from '../symbol/one_em';
 import {evaluateVariableOffset} from '../symbol/symbol_layout_shared';
-import {
-    mercatorXfromLng,
-    mercatorYfromLat
-} from '../geo/mercator_coordinate';
-import {globeToMercatorTransition} from '../geo/projection/globe_util';
 import {
     symbolUniformValues
 } from './program/symbol_program';
@@ -344,10 +338,6 @@ function drawLayerSymbols(
 
     const depthModeForLayer = painter.depthModeForSublayer(0, DepthMode.ReadOnly);
     const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
-    const mercatorCenter: [number, number] = [
-        mercatorXfromLng(tr.center.lng),
-        mercatorYfromLat(tr.center.lat)
-    ];
     const variablePlacement = layer.layout.get('text-variable-anchor');
     const isGlobeProjection = tr.projection.name === 'globe';
     const tileRenderState: Array<SymbolTileRenderState> = [];
@@ -372,7 +362,6 @@ function drawLayerSymbols(
         if (bucket.fullyClipped) continue;
 
         const bucketIsGlobeProjection = bucket.projection.name === 'globe';
-        const globeToMercator = bucketIsGlobeProjection ? globeToMercatorTransition(tr.zoom) : 0.0;
         const tileMatrix = getSymbolTileProjectionMatrix(coord, bucket.getProjection(), tr);
         // Like tileMatrix, a bucket built for another projection needs its own fog tile matrix.
         const fogMatrix = bucket.getProjection().name !== tr.projection.name ?
@@ -392,18 +381,6 @@ function drawLayerSymbols(
         // tile units to world units and z is left as-is in meters. This has to be compensated so that
         // the basis of the normal vector used to orientate map aligned symbols remains orthogonal in world space
         const orientationNormalScale = (1 << tile.tileID.canonical.z) * EXTENT / painter.transform.worldSize;
-
-        const getGroundShadowFactor = (renderWithShadows: boolean): [number, number, number] => {
-            let groundShadowFactor: [number, number, number] = [0, 0, 0];
-            if (renderWithShadows) {
-                const directionalLight = painter.style.directionalLight;
-                const ambientLight = painter.style.ambientLight;
-                if (directionalLight && ambientLight) {
-                    groundShadowFactor = calculateGroundShadowFactor(painter.style, directionalLight, ambientLight);
-                }
-            }
-            return groundShadowFactor;
-        };
 
         const setUBODefines = (defines: DynamicDefinesType[]) => {
             defines.push(maxUBOSizeVec4Define(painter.context));
@@ -455,8 +432,6 @@ function drawLayerSymbols(
             const renderElevatedRoads = bucket.elevationType === 'road';
             const shadowRenderer = painter.shadowRenderer;
             const renderWithShadows = renderElevatedRoads && iconPitchWithMap && !!shadowRenderer && shadowRenderer.enabled;
-            const groundShadowFactor = getGroundShadowFactor(renderWithShadows);
-
             const depthMode = renderElevatedRoads && iconPitchWithMap && !painter.terrain ? depthModeFor3D : depthModeForLayer;
 
             const transitionProgress = layer.paint.get('icon-image-cross-fade');
@@ -519,8 +494,8 @@ function drawLayerSymbols(
 
             const colorAdjustmentMatrix = layer.getColorAdjustmentMatrix(iconSaturation, iconContrast, iconBrightnessMin, iconBrightnessMax);
             const uniformValues = symbolUniformValues(sizeData.kind, size, rotateInShader, iconPitchWithMap, painter,
-                matrix, uLabelPlaneMatrix, uglCoordMatrix, elevationFromSea, false, bucket.sdfIcons, texSize, [0, 0], true, coord, globeToMercator, mercatorCenter, invMatrix,
-                cameraUpVector, bucket.getProjection(), groundShadowFactor, orientationNormalScale, colorAdjustmentMatrix, transitionProgress, bucket.iconScaleFactor);
+                matrix, uLabelPlaneMatrix, uglCoordMatrix, elevationFromSea, false, bucket.sdfIcons, texSize, [0, 0], true, coord, invMatrix,
+                cameraUpVector, bucket.getProjection(), orientationNormalScale, colorAdjustmentMatrix, transitionProgress, bucket.iconScaleFactor);
             uniformValues['u_projected_pos_on_viewport'] = +(bucketIsGlobeProjection && projectedPosOnLabelSpace);
 
             const atlasTexture = tile.imageAtlasTexture ? tile.imageAtlasTexture : null;
@@ -572,8 +547,6 @@ function drawLayerSymbols(
             const renderElevatedRoads = bucket.elevationType === 'road';
             const shadowRenderer = painter.shadowRenderer;
             const renderWithShadows = renderElevatedRoads && textPitchWithMap && !!shadowRenderer && shadowRenderer.enabled;
-            const groundShadowFactor = getGroundShadowFactor(renderWithShadows);
-
             const depthMode = renderElevatedRoads && textPitchWithMap && !painter.terrain ? depthModeFor3D : depthModeForLayer;
 
             if (painter.terrainRenderModeElevated() && textPitchWithMap) {
@@ -648,8 +621,8 @@ function drawLayerSymbols(
             const cameraUpVector = bucketIsGlobeProjection && (isGlobeProjection || tr.mercatorFromTransition) && !textRotateWithMap ? getGlobeCameraUp() : mercatorCameraUp;
 
             const uniformValues = symbolUniformValues(sizeData.kind, size, rotateInShader, textPitchWithMap, painter,
-                matrix, uLabelPlaneMatrix, uglCoordMatrix, elevationFromSea, true, true, texSize, texSizeIcon, true, coord, globeToMercator, mercatorCenter, invMatrix,
-                cameraUpVector, bucket.getProjection(), groundShadowFactor, orientationNormalScale, null, null, bucket.textScaleFactor);
+                matrix, uLabelPlaneMatrix, uglCoordMatrix, elevationFromSea, true, true, texSize, texSizeIcon, true, coord, invMatrix,
+                cameraUpVector, bucket.getProjection(), orientationNormalScale, null, null, bucket.textScaleFactor);
             uniformValues['u_projected_pos_on_viewport'] = +(bucketIsGlobeProjection && projectedPosOnLabelSpace);
 
             const atlasTexture = tile.glyphAtlasTexture ? tile.glyphAtlasTexture : null;

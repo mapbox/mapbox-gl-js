@@ -1,8 +1,8 @@
 #ifdef FOG
 
-uniform mediump vec4 u_fog_color;
-uniform mediump vec2 u_fog_range;
-uniform mediump float u_fog_horizon_blend;
+#pragma mapbox: frame-uniform mediump vec4 u_fog_color;
+#pragma mapbox: frame-uniform mediump vec2 u_fog_range;
+#pragma mapbox: frame-uniform mediump float u_fog_horizon_blend;
 uniform mediump mat4 u_fog_matrix;
 out vec3 v_fog_pos;
 

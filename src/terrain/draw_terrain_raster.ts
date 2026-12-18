@@ -4,13 +4,9 @@ import {terrainRasterUniformValues} from './terrain_raster_program';
 import {globeRasterUniformValues} from './globe_raster_program';
 import assert from '../style-spec/util/assert';
 import {easeCubicInOut} from '../util/util';
-import browser from '../util/browser';
-import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 import StencilMode from '../gl/stencil_mode';
 import {mat4} from 'gl-matrix';
 import {
-    calculateGlobeMercatorMatrix,
-    globeToMercatorTransition,
     globePoleMatrixForTile,
     getGridMatrix,
     tileCornersToBounds,
@@ -19,7 +15,6 @@ import {
     globeUseCustomAntiAliasing,
     getLatitudinalLod
 } from '../geo/projection/globe_util';
-import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_utils';
 import {getCutoffParams} from '../render/cutoff';
 
 import type Program from '../render/program';
@@ -165,10 +160,7 @@ function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: So
     const colorMode = painter.colorModeForRenderPass();
     const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
     vertexMorphing.update(now);
-    const globeMercatorMatrix = calculateGlobeMercatorMatrix(tr);
-    const mercatorCenter: [number, number] = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
     const sharedBuffers = painter.globeSharedBuffers;
-    const viewport: [number, number] = [tr.width * browser.devicePixelRatio, tr.height * browser.devicePixelRatio];
     const globeMatrix = Float32Array.from(tr.globeMatrix);
     const elevationOptions = {useDenormalizedUpVectorScale: true};
 
@@ -211,10 +203,7 @@ function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: So
             const gridMatrix = getGridMatrix(coord.canonical, tileBounds, latitudinalLod, tr.worldSize / tr._pixelsPerMercatorPixel);
             const normalizeMatrix = globeNormalizeECEF(globeTileBounds(coord.canonical));
             const emissiveTexture = painter.isEmissiveMrtActive() ? 1.0 : 0.0;
-            const uniformValues = globeRasterUniformValues(
-                tr.expandedFarZProjMatrix, globeMatrix, globeMercatorMatrix, normalizeMatrix, globeToMercatorTransition(tr.zoom),
-                mercatorCenter, tr.frustumCorners.TL, tr.frustumCorners.TR, tr.frustumCorners.BR,
-                tr.frustumCorners.BL, tr.globeCenterInViewSpace, tr.globeRadius, viewport, skirtHeightValue, tr._farZ, emissiveTexture, gridMatrix);
+            const uniformValues = globeRasterUniformValues(globeMatrix, normalizeMatrix, skirtHeightValue, emissiveTexture, gridMatrix);
 
             setShaderMode(coord, shaderMode);
             if (!program) {
@@ -265,9 +254,7 @@ function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: So
 
                 const drawPole = (program: Program<GlobeRasterUniformsType>, vertexBuffer: VertexBuffer) => program.draw(
                     painter, gl.TRIANGLES, depthMode, StencilMode.disabled, colorMode, CullFaceMode.disabled,
-                    globeRasterUniformValues(tr.expandedFarZProjMatrix, poleMatrix, poleMatrix, normalizeMatrix, 0.0, mercatorCenter,
-                    tr.frustumCorners.TL, tr.frustumCorners.TR, tr.frustumCorners.BR, tr.frustumCorners.BL,
-                    tr.globeCenterInViewSpace, tr.globeRadius, viewport, 0, tr._farZ, emissiveTexture), "globe_pole_raster", vertexBuffer,
+                    globeRasterUniformValues(poleMatrix, normalizeMatrix, 0, emissiveTexture), "globe_pole_raster", vertexBuffer,
                     indexBuffer, segment);
 
                 terrain.setupElevationDraw(tile, program, elevationOptions);
@@ -322,15 +309,6 @@ function drawTerrainRaster(painter: Painter, terrain: Terrain, sourceCache: Sour
         const tr = painter.transform;
         const skirt = skirtHeight(tr.zoom, terrain.exaggeration(), terrain.sourceCache._source.tileSize);
 
-        let groundShadowFactor: [number, number, number] = [0, 0, 0];
-        if (shadowRenderer) {
-            const directionalLight = painter.style.directionalLight;
-            const ambientLight = painter.style.ambientLight;
-            if (directionalLight && ambientLight) {
-                groundShadowFactor = calculateGroundShadowFactor(painter.style, directionalLight, ambientLight);
-            }
-        }
-
         {
             programMode = -1;
 
@@ -365,7 +343,7 @@ function drawTerrainRaster(painter: Painter, terrain: Terrain, sourceCache: Sour
                 }
 
                 const emissiveTexture = painter.isEmissiveMrtActive() ? 1.0 : 0.0;
-                const uniformValues = terrainRasterUniformValues(coord.projMatrix, isEdgeTile(coord.canonical, tr.renderWorldCopies) ? skirt / 10 : skirt, groundShadowFactor, emissiveTexture);
+                const uniformValues = terrainRasterUniformValues(coord.projMatrix, isEdgeTile(coord.canonical, tr.renderWorldCopies) ? skirt / 10 : skirt, emissiveTexture);
                 setShaderMode(shaderMode);
                 if (!program) {
                     continue;

@@ -5,7 +5,6 @@ import CullFaceMode from '../gl/cull_face_mode';
 import EXTENT from '../style-spec/data/extent';
 import ResolvedImage from '../style-spec/expression/types/resolved_image';
 import FillExtrusionBucket, {
-    fillExtrusionHeightLift,
     ELEVATION_SCALE,
     ELEVATION_OFFSET,
 } from '../data/bucket/fill_extrusion_bucket';
@@ -17,11 +16,9 @@ import {
 import Point from '@mapbox/point-geometry';
 import {neighborCoord} from '../source/tile_id';
 import assert from '../style-spec/util/assert';
-import {mercatorXfromLng, mercatorYfromLat, getMetersPerPixelAtLatitude} from '../geo/mercator_coordinate';
-import {globeToMercatorTransition} from '../geo/projection/globe_util';
+import {getMetersPerPixelAtLatitude} from '../geo/mercator_coordinate';
 import Color from '../style-spec/util/color';
 import {lerp} from '../style-spec/util/lerp';
-import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_utils';
 import {RGBAImage} from '../util/image';
 import Texture from './texture';
 import {getCutoffParams} from './cutoff';
@@ -340,9 +337,6 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
     const zeroRoofRadius = edgeRadius > 0 && !layer.paint.get('fill-extrusion-rounded-roof');
     const roofEdgeRadius = zeroRoofRadius ? 0.0 : edgeRadius;
     const isGlobeProjection = tr.projection.name === 'globe';
-    const heightLift = isGlobeProjection ? fillExtrusionHeightLift() : 0;
-    const globeToMercator = isGlobeProjection ? globeToMercatorTransition(tr.zoom) : 0.0;
-    const mercatorCenter: [number, number] = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
 
     const floodLightColorUseTheme = layer.paint.get('fill-extrusion-flood-light-color-use-theme').constantOr('default') === 'none';
     const floodLightColor = (layer.paint.get('fill-extrusion-flood-light-color').toNonPremultipliedRenderColor(floodLightColorUseTheme ? null : layer.lut).toArray01().slice(0, 3) as [number, number, number]);
@@ -395,15 +389,6 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
     const drawDepth = isShadowPass && !!shadowRenderer;
     const cullFaceMode = isShadowPass ? CullFaceMode.disabled : CullFaceMode.backCCW;
     if (painter.shadowRenderer) painter.shadowRenderer.useNormalOffset = true;
-
-    let groundShadowFactor: [number, number, number] = [0, 0, 0];
-    if (shadowRenderer) {
-        const directionalLight = painter.style.directionalLight;
-        const ambientLight = painter.style.ambientLight;
-        if (directionalLight && ambientLight) {
-            groundShadowFactor = calculateGroundShadowFactor(painter.style, directionalLight, ambientLight);
-        }
-    }
 
     if (shadowRenderer && shadowRenderer.enabled && !isShadowPass) {
         baseDefines.push('RENDER_SHADOWS', 'NORMAL_OFFSET');
@@ -491,10 +476,10 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
             const lighting3DMode = program.fixedDefines.includes('LIGHTING_3D_MODE');
             if (image) {
                 uniformValues = fillExtrusionPatternUniformValues(matrix, painter, shouldUseVerticalGradient, opacity, ao, roofEdgeRadius, lineWidthScale, coord,
-                    tile, heightLift, heightAlignment, baseAlignment, globeToMercator, mercatorCenter, invMatrix, floodLightColor, verticalScale, patternTransition, lighting3DMode);
+                    tile, heightAlignment, baseAlignment, invMatrix, floodLightColor, verticalScale, patternTransition, lighting3DMode);
             } else {
                 uniformValues = fillExtrusionUniformValues(matrix, painter, shouldUseVerticalGradient, opacity, ao, roofEdgeRadius, lineWidthScale, coord,
-                    heightLift, heightAlignment, baseAlignment, globeToMercator, mercatorCenter, invMatrix, floodLightColor, verticalScale, floodLightIntensity, groundShadowFactor, frontCutoffParams, lighting3DMode);
+                    heightAlignment, baseAlignment, invMatrix, floodLightColor, verticalScale, floodLightIntensity, frontCutoffParams, lighting3DMode);
             }
         }
 

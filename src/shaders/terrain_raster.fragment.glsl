@@ -18,7 +18,7 @@ in vec4 v_pos_light_view_0;
 in vec4 v_pos_light_view_1;
 #endif
 
-uniform vec3 u_ground_shadow_factor;
+#pragma mapbox: frame-uniform highp vec3 u_ground_shadow_factor;
 
 void main() {
     vec4 image_color = texture(u_image0, v_pos0);

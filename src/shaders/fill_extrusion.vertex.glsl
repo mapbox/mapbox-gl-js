@@ -30,11 +30,11 @@ in ivec4 a_pos_3;         // Projected position on the globe
 in ivec4 a_pos_normal_3;  // Surface normal at the position
 
 uniform mat4 u_inv_rot_matrix;
-uniform vec2 u_merc_center;
+#pragma mapbox: frame-uniform highp vec2 u_merc_center;
 uniform vec3 u_tile_id;
-uniform float u_zoom_transition;
-uniform vec3 u_up_dir;
-uniform float u_height_lift;
+#pragma mapbox: frame-uniform highp float u_zoom_transition;
+#pragma mapbox: frame-uniform highp vec3 u_up_dir;
+#pragma mapbox: frame-uniform highp float u_height_lift;
 #endif
 
 #ifdef TERRAIN

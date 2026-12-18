@@ -15,6 +15,7 @@
     "./build/**/*",
     "./test/**/*",
     "./src/types/globals.d.ts",
+    "./src/types/glsl.d.ts",
     "./*.config.*",
     "./src/style-spec/test.js",
     "./src/style-spec/rollup.config.js",

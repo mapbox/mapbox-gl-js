@@ -216,10 +216,6 @@ class Atmosphere {
             const program = painter.getOrCreateProgram('globeAtmosphere', {defines: (defines as DynamicDefinesType[])});
 
             const uniforms = atmosphereUniformValues(
-                tr.frustumCorners.TL,
-                tr.frustumCorners.TR,
-                tr.frustumCorners.BR,
-                tr.frustumCorners.BL,
                 tr.frustumCorners.horizon,
                 transitionT,
                 horizonBlend,

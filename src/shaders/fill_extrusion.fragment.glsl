@@ -33,7 +33,7 @@ in highp vec3 v_normal;
 uniform vec3 u_flood_light_color;
 uniform highp float u_vertical_scale;
 uniform float u_flood_light_intensity;
-uniform vec3 u_ground_shadow_factor;
+#pragma mapbox: frame-uniform highp vec3 u_ground_shadow_factor;
 
 #if defined(LIGHTING_3D_MODE) && defined(FLOOD_LIGHT)
 in float v_flood_radius;

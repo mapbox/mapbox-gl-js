@@ -14,7 +14,6 @@ import {lineBlendReduceUniformValues} from './program/line_blend_reduce_program'
 import {maxUBOSizeVec4Define} from './program';
 import browser from '../util/browser';
 import {clamp, nextPowerOfTwo, warnOnce} from '../util/util';
-import {calculateGroundShadowFactor} from '../../3d-style/render/shadow_utils';
 import {renderColorRamp} from '../util/color_ramp';
 import EXTENT from '../style-spec/data/extent';
 import ResolvedImage from '../style-spec/expression/types/resolved_image';
@@ -232,13 +231,7 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
             const renderElevatedRoads = bucket.elevationType === 'road';
             const shadowRenderer = painter.shadowRenderer;
             const renderWithShadows = renderElevatedRoads && !!shadowRenderer && shadowRenderer.enabled;
-            let groundShadowFactor: [number, number, number] = [0, 0, 0];
             if (renderWithShadows) {
-                const directionalLight = painter.style.directionalLight;
-                const ambientLight = painter.style.ambientLight;
-                if (directionalLight && ambientLight) {
-                    groundShadowFactor = calculateGroundShadowFactor(painter.style, directionalLight, ambientLight);
-                }
                 defines.push('RENDER_SHADOWS', 'NORMAL_OFFSET');
             }
 
@@ -333,8 +326,8 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
             }
 
             const uniformValues: UniformValues<LineUniformsType | LinePatternUniformsType> = image ?
-                linePatternUniformValues(painter, tile, layer, matrix, pixelRatio, lineWidthScale, lineFloorWidthScale, [trimStart, trimEnd], groundShadowFactor, patternTransition) :
-                lineUniformValues(painter, tile, layer, matrix, bucket.lineClipsArray.length, pixelRatio, lineWidthScale, lineFloorWidthScale, [trimStart, trimEnd], groundShadowFactor);
+                linePatternUniformValues(painter, tile, layer, matrix, pixelRatio, lineWidthScale, lineFloorWidthScale, [trimStart, trimEnd], patternTransition) :
+                lineUniformValues(painter, tile, layer, matrix, bucket.lineClipsArray.length, pixelRatio, lineWidthScale, lineFloorWidthScale, [trimStart, trimEnd]);
             if (shareElevatedProgram) (uniformValues as UniformValues<LineUniformsType>)['u_is_offset_elevated'] = 0;
             const zOffsetVertexBuffer = shareElevatedProgram ? null : bucket.zOffsetVertexBuffer;
 

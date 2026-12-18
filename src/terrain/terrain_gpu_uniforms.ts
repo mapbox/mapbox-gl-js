@@ -25,12 +25,7 @@ export type TerrainUniformsType = {
     ['u_dem_scale_prev']: Uniform1f;
     ['u_dem_size']: Uniform1f;
     ['u_dem_lerp']: Uniform1f;
-    ["u_exaggeration"]: Uniform1f;
     ['u_depth']: Uniform1i;
-    ['u_depth_size_inv']: Uniform2f;
-    ['u_depth_range_unpack']: Uniform2f;
-    ['u_occluder_half_size']: Uniform1f;
-    ['u_occlusion_depth_offset']: Uniform1f;
     ['u_meter_to_dem']?: Uniform1f;
     ['u_label_plane_matrix_inv']?: UniformMatrix4f;
 };
@@ -44,12 +39,7 @@ export const terrainUniforms = (context: Context): TerrainUniformsType => ({
     'u_dem_scale_prev': new Uniform1f(context),
     'u_dem_size': new Uniform1f(context),
     'u_dem_lerp': new Uniform1f(context),
-    'u_exaggeration': new Uniform1f(context),
     'u_depth': new Uniform1i(context),
-    'u_depth_size_inv': new Uniform2f(context),
-    'u_depth_range_unpack': new Uniform2f(context),
-    'u_occluder_half_size': new Uniform1f(context),
-    'u_occlusion_depth_offset': new Uniform1f(context),
     'u_meter_to_dem': new Uniform1f(context),
     'u_label_plane_matrix_inv': new UniformMatrix4f(context),
 });
@@ -65,11 +55,6 @@ export function defaultTerrainUniforms(): UniformValues<TerrainUniformsType> {
         'u_dem_size': 0,
         'u_dem_lerp': 1.0,
         'u_depth': 3,
-        'u_depth_size_inv': [0, 0],
-        'u_depth_range_unpack': [0, 1],
-        'u_occluder_half_size': 16,
-        'u_occlusion_depth_offset': -0.0001,
-        'u_exaggeration': 0,
     };
 }
 

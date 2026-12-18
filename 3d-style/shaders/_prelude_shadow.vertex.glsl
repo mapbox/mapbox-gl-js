@@ -1,6 +1,6 @@
 #ifdef RENDER_SHADOWS
 
-uniform mediump vec3 u_shadow_direction;
+#pragma mapbox: frame-uniform mediump vec3 u_shadow_direction;
 uniform highp vec3 u_shadow_normal_offset; // [tileToMeter, offsetCascade0, offsetCascade1]
 
 vec3 shadow_normal_offset(vec3 normal) {

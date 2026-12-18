@@ -4,15 +4,15 @@
 uniform mat4 u_matrix;
 uniform mat4 u_normalize_matrix;
 uniform mat4 u_globe_matrix;
-uniform mat4 u_merc_matrix;
+#pragma mapbox: frame-uniform highp mat4 u_merc_matrix;
 uniform mat3 u_grid_matrix;
 uniform vec2 u_tl_parent;
 uniform float u_scale_parent;
 uniform vec2 u_perspective_transform;
 uniform vec2 u_texture_offset;
 uniform float u_raster_elevation;
-uniform float u_zoom_transition;
-uniform vec2 u_merc_center;
+#pragma mapbox: frame-uniform highp float u_zoom_transition;
+#pragma mapbox: frame-uniform highp vec2 u_merc_center;
 
 #ifdef ELEVATED
 // x: z-bias factor, y: 1.0 when the z-bias is applied, 0.0 otherwise

@@ -1,4 +1,5 @@
 /* eslint-disable camelcase */
+import fs from 'fs';
 import esbuild from 'rollup-plugin-esbuild';
 import resolve from '@rollup/plugin-node-resolve';
 import commonjs from '@rollup/plugin-commonjs';
@@ -10,6 +11,7 @@ import {createFilter} from '@rollup/pluginutils';
 import browserslistToEsbuild from 'browserslist-to-esbuild';
 import minifyStyleSpec from './rollup_plugin_minify_style_spec.js';
 import {eliminateDeadBranches} from './glsl_dead_code.ts';
+import {FRAME_PRELUDE_REGEX, createFrameUniformMap, parseFrameUniformGroups, processFrameUniforms} from './frame_uniforms.ts';
 
 import type {InputPluginOption, Plugin} from 'rollup';
 
@@ -102,6 +104,9 @@ export const plugins = ({
  */
 function glsl(include: string[]): Plugin {
     const filter = createFilter(include);
+    const frameByName = createFrameUniformMap(
+        fs.readFileSync(new URL('../src/shaders/_prelude_frame.glsl', import.meta.url), 'utf8')
+    );
 
     const COMMENT_REGEX = /\s*\/\/.*$/gm;
     const MULTILINE_REGEX = /\n+/g;
@@ -126,14 +131,21 @@ function glsl(include: string[]): Plugin {
                 filesAffected++;
             }
 
-            code = live
+            const isFramePrelude = FRAME_PRELUDE_REGEX.test(id);
+            const lowered = isFramePrelude ? live : processFrameUniforms(live, frameByName, id).source;
+
+            code = lowered
                 .replace(MULTILINE_REGEX, '\n') // collapse multi line breaks
                 .replace(INDENT_REGEX, '\n') // strip indentation
                 .replace(OPERATOR_REGEX, '$1') // strip whitespace around operators
                 .replace(LINEBREAK_REGEX, '$1'); // strip more line breaks
 
+            const extraExports = isFramePrelude ?
+                `\nexport const frameUniformGroups = ${JSON.stringify(parseFrameUniformGroups(code))};` :
+                '';
+
             return {
-                code: `export default ${JSON.stringify(code)};`,
+                code: `export default ${JSON.stringify(code)};${extraExports}`,
                 map: null
             };
         },

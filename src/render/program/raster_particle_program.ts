@@ -17,7 +17,6 @@ export type RasterParticleUniformsType = {
     ['u_matrix']: UniformMatrix4f;
     ['u_normalize_matrix']: UniformMatrix4f;
     ['u_globe_matrix']: UniformMatrix4f;
-    ['u_merc_matrix']: UniformMatrix4f;
     ['u_grid_matrix']: UniformMatrix3f;
     ['u_tl_parent']: Uniform2f;
     ['u_scale_parent']: Uniform1f;
@@ -26,8 +25,6 @@ export type RasterParticleUniformsType = {
     ['u_image0']: Uniform1i;
     ['u_image1']: Uniform1i;
     ['u_raster_elevation']: Uniform1f;
-    ['u_zoom_transition']: Uniform1f;
-    ['u_merc_center']: Uniform2f;
     ['u_cutoff_params']: Uniform4f;
 };
 
@@ -37,7 +34,6 @@ const rasterParticleUniforms = (context: Context): RasterParticleUniformsType =>
     'u_matrix': new UniformMatrix4f(context),
     'u_normalize_matrix': new UniformMatrix4f(context),
     'u_globe_matrix': new UniformMatrix4f(context),
-    'u_merc_matrix': new UniformMatrix4f(context),
     'u_grid_matrix': new UniformMatrix3f(context),
     'u_tl_parent': new Uniform2f(context),
     'u_scale_parent': new Uniform1f(context),
@@ -46,8 +42,6 @@ const rasterParticleUniforms = (context: Context): RasterParticleUniformsType =>
     'u_image0': new Uniform1i(context),
     'u_image1': new Uniform1i(context),
     'u_raster_elevation': new Uniform1f(context),
-    'u_zoom_transition': new Uniform1f(context),
-    'u_merc_center': new Uniform2f(context),
     'u_cutoff_params': new Uniform4f(context)
 });
 
@@ -55,11 +49,8 @@ const rasterParticleUniformValues = (
     matrix: Float32Array,
     normalizeMatrix: Float32Array,
     globeMatrix: Float32Array,
-    mercMatrix: Float32Array,
     gridMatrix: Float32Array,
     parentTL: [number, number],
-    zoomTransition: number,
-    mercatorCenter: [number, number],
     cutoffParams: [number, number, number, number],
     parentScaleBy: number,
     fade: {
@@ -71,7 +62,6 @@ const rasterParticleUniformValues = (
     'u_matrix': matrix,
     'u_normalize_matrix': normalizeMatrix,
     'u_globe_matrix': globeMatrix,
-    'u_merc_matrix': mercMatrix,
     'u_grid_matrix': gridMatrix,
     'u_tl_parent': parentTL,
     'u_scale_parent': parentScaleBy,
@@ -80,8 +70,6 @@ const rasterParticleUniformValues = (
     'u_image0': 0,
     'u_image1': 1,
     'u_raster_elevation': elevation,
-    'u_zoom_transition': zoomTransition,
-    'u_merc_center': mercatorCenter,
     'u_cutoff_params': cutoffParams
 });
 

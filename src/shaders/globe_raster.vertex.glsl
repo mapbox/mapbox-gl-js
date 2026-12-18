@@ -1,14 +1,14 @@
 #include "_prelude_fog.vertex.glsl"
 #include "_prelude_terrain.vertex.glsl"
 
-uniform mat4 u_proj_matrix;
+#pragma mapbox: frame-uniform highp mat4 u_proj_matrix;
 uniform mat4 u_normalize_matrix;
 uniform mat4 u_globe_matrix;
 #ifndef GLOBE_POLES
-uniform mat4 u_merc_matrix;
+#pragma mapbox: frame-uniform highp mat4 u_merc_matrix;
 #endif
-uniform float u_zoom_transition;
-uniform vec2 u_merc_center;
+#pragma mapbox: frame-uniform highp float u_zoom_transition;
+#pragma mapbox: frame-uniform highp vec2 u_merc_center;
 #ifndef GLOBE_POLES
 uniform mat3 u_grid_matrix;
 #endif

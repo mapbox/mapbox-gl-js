@@ -4,12 +4,11 @@ precision highp sampler2DShadow;
 uniform sampler2DShadow u_shadowmap_0;
 uniform sampler2DShadow u_shadowmap_1;
 
-uniform float u_shadow_intensity;
-uniform float u_shadow_map_resolution;
-uniform float u_shadow_texel_size;
+#pragma mapbox: frame-uniform mediump float u_shadow_intensity;
+#pragma mapbox: frame-uniform mediump float u_shadow_texel_size;
 uniform highp vec3 u_shadow_normal_offset; // [tileToMeter, offsetCascade0, offsetCascade1]
-uniform vec2 u_fade_range;
-uniform mediump vec3 u_shadow_direction;
+#pragma mapbox: frame-uniform mediump vec2 u_fade_range;
+#pragma mapbox: frame-uniform mediump vec3 u_shadow_direction;
 uniform highp vec3 u_shadow_bias;
 
 // Metal/SPIRV-Cross depth-compare sampling needs Y negated when mapping light-view NDC to

@@ -25,6 +25,7 @@ import type {OverscaledTileID, UnwrappedTileID} from '../../src/source/tile_id';
 import type Transform from '../../src/geo/transform';
 import type Framebuffer from '../../src/gl/framebuffer';
 import type Painter from '../../src/render/painter';
+import type FrameUniforms from '../../src/render/frame_uniforms';
 import type Program from '../../src/render/program';
 import type Style from '../../src/style/style';
 import type {TypedStyleLayer} from '../../src/style/style_layer/typed_style_layer';
@@ -183,6 +184,8 @@ export class ShadowRenderer {
     _receivers: ShadowReceivers;
     _depthMode: DepthMode;
     _uniformValues: UniformValues<ShadowUniformsType>;
+    _fadeRange: [number, number];
+    _shadowIntensity: number;
     shadowDirection!: vec3;
     useNormalOffset: boolean;
 
@@ -205,6 +208,8 @@ export class ShadowRenderer {
         this._receivers = new ShadowReceivers();
         this._depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, [0, 1]);
         this._uniformValues = defaultShadowUniformValues();
+        this._fadeRange = [0, 0];
+        this._shadowIntensity = 0;
         this._forceDisable = false;
         this._devtoolsFolder = null;
 
@@ -384,11 +389,8 @@ export class ShadowRenderer {
             cascade.far = far;
         }
         const fadeRangeIdx = this._cascades.length - 1;
-        this._uniformValues['u_fade_range'] = [this._cascades[fadeRangeIdx]!.far * 0.75, this._cascades[fadeRangeIdx]!.far];
-        this._uniformValues['u_shadow_intensity'] = shadowIntensity;
-        this._uniformValues['u_shadow_direction'] = [this.shadowDirection[0], this.shadowDirection[1], this.shadowDirection[2]];
-        this._uniformValues['u_shadow_texel_size'] = 1 / this._shadowParameters.shadowMapResolution;
-        this._uniformValues['u_shadow_map_resolution'] = this._shadowParameters.shadowMapResolution;
+        this._fadeRange = [this._cascades[fadeRangeIdx]!.far * 0.75, this._cascades[fadeRangeIdx]!.far];
+        this._shadowIntensity = shadowIntensity;
         this._uniformValues['u_shadowmap_0'] = TextureSlots.ShadowMap0;
         this._uniformValues['u_shadowmap_1'] = TextureSlots.ShadowMap0 + 1;
 
@@ -486,8 +488,6 @@ export class ShadowRenderer {
             baseDefines.push('NORMAL_OFFSET');
         }
 
-        const shadowColor = calculateGroundShadowFactor(style, directionalLight, ambientLight);
-
         const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
         const stencilMode = new StencilMode({func: gl.EQUAL, mask: 0xFF}, 0x00, 0xFF, gl.KEEP, gl.KEEP, gl.KEEP);
 
@@ -500,7 +500,7 @@ export class ShadowRenderer {
 
             painter.uploadCommonUniforms(context, program, unwrapped, null, cutoffParams);
 
-            const uniformValues = groundShadowUniformValues(painter.transform.calculateProjMatrix(unwrapped), shadowColor);
+            const uniformValues = groundShadowUniformValues(painter.transform.calculateProjMatrix(unwrapped));
 
             program.draw(painter, gl.TRIANGLES, depthMode, stencilMode, ColorMode.multiply, CullFaceMode.disabled,
                 uniformValues, "ground_shadow", painter.tileExtentBuffer, painter.quadTriangleIndexBuffer,
@@ -627,6 +627,20 @@ export class ShadowRenderer {
     // to call program.setShadowUniformValues(context, uniforms) instead of calling setupShadowsFromMatrix multiple times.
     getShadowUniformValues(): UniformValues<ShadowUniformsType> {
         return this._uniformValues;
+    }
+
+    // Values from the last updateShadowParameters(), so only valid while the renderer is enabled.
+    setFrameUniforms(frame: FrameUniforms) {
+        const style = this.painter.style;
+        const directionalLight = style.directionalLight;
+        const ambientLight = style.ambientLight;
+        const resolution = this._shadowParameters.shadowMapResolution;
+        frame.set('u_shadow_direction', this.shadowDirection);
+        frame.set('u_shadow_intensity', this._shadowIntensity);
+        frame.set('u_ground_shadow_factor', directionalLight && ambientLight ?
+            calculateGroundShadowFactor(style, directionalLight, ambientLight) : [0, 0, 0]);
+        frame.set('u_shadow_texel_size', 1 / resolution);
+        frame.set('u_fade_range', this._fadeRange);
     }
 
     getCurrentCascadeFrustum(): Frustum {

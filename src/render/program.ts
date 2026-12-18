@@ -18,6 +18,7 @@ import {Uniform1i} from './uniform_binding';
 import {warnOnce} from '../util/util';
 import browser from '../util/browser';
 import {MAX_UBO_SIZE_VEC4} from './program/program_uniforms';
+import {frameUniformBindings} from './frame_uniforms';
 
 import type ProgramConfiguration from '../data/program_configuration';
 import type Context from '../gl/context';
@@ -33,6 +34,8 @@ import type CullFaceMode from '../gl/cull_face_mode';
 import type {UniformBindings, UniformValues, IUniform} from './uniform_binding';
 import type {BinderUniform} from '../data/program_configuration';
 import type Painter from './painter';
+import type FrameUniforms from './frame_uniforms';
+import type {ScopedUniformBinding} from './frame_uniforms';
 import type {Segment} from "../data/segment";
 import type {PaintPropertiesUBO} from '../data/bucket/paint_property_ubo';
 import type {ProgramUniformsType, DynamicDefinesType} from '../render/program/program_uniforms';
@@ -150,6 +153,8 @@ class Program<Us extends UniformBindings> {
     lightsUniforms: LightsUniformsType | undefined;
     globeUniforms: GlobeUniformsType | undefined;
     shadowUniforms: ShadowUniformsType | undefined;
+    frameUniforms: ReadonlyArray<ScopedUniformBinding>;
+    frameUniformGeneration: number;
 
     name: ProgramName;
     configuration: ProgramConfiguration | null | undefined;
@@ -196,6 +201,8 @@ class Program<Us extends UniformBindings> {
         this._fixedUniformsFn = fixedUniforms;
         this._pending = true;
         this._precompiled = precompiled;
+        this.frameUniforms = [];
+        this.frameUniformGeneration = -1;
         this.attributes = {};
 
         this.configuration = configuration;
@@ -305,6 +312,7 @@ class Program<Us extends UniformBindings> {
 
         this.fixedUniforms = this._fixedUniformsFn(context);
         this.activeUniforms = Object.entries<IUniform<unknown>>(this.fixedUniforms).filter(([name, uniform]) => uniform.fetchUniformLocation(this.program, name));
+        this.frameUniforms = frameUniformBindings(context, this.program);
         this.binderUniforms = this.configuration ? this.configuration.getUniforms(context) : [];
 
         if (this.forceManualRenderingForInstanceIDShaders) {
@@ -374,6 +382,14 @@ class Program<Us extends UniformBindings> {
             const uniform = uniforms[name];
             if (uniform) uniform.set(this.program, name, values[name]);
         }
+    }
+
+    _setFrameUniformValues(context: Context, frame: FrameUniforms) {
+        this._ensureReady();
+        if (this.failedToCreate || this.frameUniformGeneration === frame.generation) return;
+        context.program.set(this.program);
+        frame.bind(this.program, this.frameUniforms);
+        this.frameUniformGeneration = frame.generation;
     }
 
     setTerrainUniformValues(context: Context, terrainUniformValues: UniformValues<TerrainUniformsType>) {
@@ -461,6 +477,7 @@ class Program<Us extends UniformBindings> {
         debugProgram._ensureReady();
 
         context.program.set(debugProgram.program);
+        debugProgram._setFrameUniformValues(context, painter.frameUniforms);
 
         // The debug program is a distinct WebGLProgram from the one that was just drawn with, so
         // its uniform blocks default to binding point 0 until re-bound here. Without this, a
@@ -538,6 +555,7 @@ class Program<Us extends UniformBindings> {
         // Revert to non-wireframe parameters
         indexBuffer.bind();
         context.program.set(this.program);
+        this._setFrameUniformValues(context, painter.frameUniforms);
         context.setDepthMode(depthMode);
         context.setStencilMode(stencilMode);
         context.setColorMode(colorMode);
@@ -583,6 +601,7 @@ class Program<Us extends UniformBindings> {
         if (this.failedToCreate) return;
 
         context.program.set(this.program);
+        this._setFrameUniformValues(context, painter.frameUniforms);
         context.setDepthMode(depthMode);
         context.setStencilMode(stencilMode);
         context.setColorMode(colorMode);

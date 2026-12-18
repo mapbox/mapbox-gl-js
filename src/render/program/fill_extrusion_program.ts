@@ -7,8 +7,6 @@ import {
     UniformMatrix4f
 } from '../uniform_binding';
 import {mat3, mat4, vec3} from 'gl-matrix';
-import {CanonicalTileID} from '../../source/tile_id';
-import EXTENT from '../../style-spec/data/extent';
 
 import type Context from '../../gl/context';
 import type Painter from '../painter';
@@ -45,18 +43,13 @@ export type FillExtrusionUniformsType = {
     ['u_base_type']: Uniform1i;
     // globe uniforms:
     ['u_tile_id']: Uniform3f;
-    ['u_zoom_transition']: Uniform1f;
     ['u_inv_rot_matrix']: UniformMatrix4f;
-    ['u_merc_center']: Uniform2f;
-    ['u_up_dir']: Uniform3f;
-    ['u_height_lift']: Uniform1f;
     ['u_ao']: Uniform2f;
     ['u_edge_radius']: Uniform1f;
     ['u_width_scale']: Uniform1f;
     ['u_flood_light_color']: Uniform3f;
     ['u_vertical_scale']: Uniform1f;
     ['u_flood_light_intensity']: Uniform1f;
-    ['u_ground_shadow_factor']: Uniform3f;
     ['u_front_cutoff_params']: Uniform3f;
 };
 
@@ -83,11 +76,7 @@ export type FillExtrusionPatternUniformsType = {
     ['u_base_type']: Uniform1i;
     // globe uniforms:
     ['u_tile_id']: Uniform3f;
-    ['u_zoom_transition']: Uniform1f;
     ['u_inv_rot_matrix']: UniformMatrix4f;
-    ['u_merc_center']: Uniform2f;
-    ['u_up_dir']: Uniform3f;
-    ['u_height_lift']: Uniform1f;
     // pattern uniforms:
     ['u_texsize']: Uniform2f;
     ['u_image']: Uniform1i;
@@ -112,15 +101,10 @@ const fillExtrusionUniforms = (context: Context): FillExtrusionUniformsType => (
     'u_base_type': new Uniform1i(context),
     // globe uniforms:
     'u_tile_id': new Uniform3f(context),
-    'u_zoom_transition': new Uniform1f(context),
     'u_inv_rot_matrix': new UniformMatrix4f(context),
-    'u_merc_center': new Uniform2f(context),
-    'u_up_dir': new Uniform3f(context),
-    'u_height_lift': new Uniform1f(context),
     'u_flood_light_color': new Uniform3f(context),
     'u_vertical_scale': new Uniform1f(context),
     'u_flood_light_intensity': new Uniform1f(context),
-    'u_ground_shadow_factor': new Uniform3f(context),
     'u_front_cutoff_params': new Uniform3f(context)
 });
 
@@ -147,11 +131,7 @@ const fillExtrusionPatternUniforms = (context: Context): FillExtrusionPatternUni
     'u_base_type': new Uniform1i(context),
     // globe uniforms:
     'u_tile_id': new Uniform3f(context),
-    'u_zoom_transition': new Uniform1f(context),
     'u_inv_rot_matrix': new UniformMatrix4f(context),
-    'u_merc_center': new Uniform2f(context),
-    'u_up_dir': new Uniform3f(context),
-    'u_height_lift': new Uniform1f(context),
     // pattern uniforms
     'u_image': new Uniform1i(context),
     'u_texsize': new Uniform2f(context),
@@ -174,16 +154,12 @@ const fillExtrusionUniformValues = (
     edgeRadius: number,
     lineWidthScale: number,
     coord: OverscaledTileID,
-    heightLift: number,
     heightAlignment: string,
     baseAlignment: string,
-    zoomTransition: number,
-    mercatorCenter: [number, number],
     invMatrix: mat4,
     floodLightColor: [number, number, number],
     verticalScale: number,
     floodLightIntensity: number,
-    groundShadowFactor: [number, number, number],
     frontCutoffParams: [number, number, number] = [0, 0, 1],
     lighting3DMode: boolean = false,
 ): UniformValues<FillExtrusionUniformsType> => {
@@ -216,11 +192,7 @@ const fillExtrusionUniformValues = (
         'u_vertical_gradient': +shouldUseVerticalGradient,
         'u_opacity': opacity,
         'u_tile_id': [0, 0, 0] as [number, number, number],
-        'u_zoom_transition': 0,
         'u_inv_rot_matrix': identityMatrix as Float32Array,
-        'u_merc_center': [0, 0] as [number, number],
-        'u_up_dir': [0, 0, 0] as [number, number, number],
-        'u_height_lift': 0,
         'u_height_type': fillExtrusionAlignmentType[heightAlignment]!,
         'u_base_type': fillExtrusionAlignmentType[baseAlignment]!,
         'u_ao': aoIntensityRadius,
@@ -229,17 +201,12 @@ const fillExtrusionUniformValues = (
         'u_flood_light_color': floodLightColor,
         'u_vertical_scale': verticalScale,
         'u_flood_light_intensity': floodLightIntensity,
-        'u_ground_shadow_factor': groundShadowFactor,
         'u_front_cutoff_params': frontCutoffParams,
     };
 
     if (tr.projection.name === 'globe') {
         uniformValues['u_tile_id'] = [coord.canonical.x, coord.canonical.y, 1 << coord.canonical.z];
-        uniformValues['u_zoom_transition'] = zoomTransition;
         uniformValues['u_inv_rot_matrix'] = invMatrix as Float32Array;
-        uniformValues['u_merc_center'] = mercatorCenter;
-        uniformValues['u_up_dir'] = tr.projection.upVector(new CanonicalTileID(0, 0, 0), mercatorCenter[0] * EXTENT, mercatorCenter[1] * EXTENT);
-        uniformValues['u_height_lift'] = heightLift;
     }
 
     return uniformValues;
@@ -266,11 +233,8 @@ const fillExtrusionPatternUniformValues = (
     lineWidthScale: number,
     coord: OverscaledTileID,
     tile: Tile,
-    heightLift: number,
     heightAlignment: string,
     baseAlignment: string,
-    zoomTransition: number,
-    mercatorCenter: [number, number],
     invMatrix: mat4,
     floodLightColor: [number, number, number],
     verticalScale: number,
@@ -279,7 +243,7 @@ const fillExtrusionPatternUniformValues = (
 ): UniformValues<FillExtrusionPatternUniformsType> => {
     const uniformValues = fillExtrusionUniformValues(
         matrix, painter, shouldUseVerticalGradient, opacity, aoIntensityRadius, edgeRadius, lineWidthScale, coord,
-        heightLift, heightAlignment, baseAlignment, zoomTransition, mercatorCenter, invMatrix, floodLightColor, verticalScale, 1.0, [0, 0, 0], [0, 0, 1], lighting3DMode);
+        heightAlignment, baseAlignment, invMatrix, floodLightColor, verticalScale, 1.0, [0, 0, 1], lighting3DMode);
     const heightFactorUniform = {
         'u_height_factor': -Math.pow(2, coord.overscaledZ) / tile.tileSize / 8
     };

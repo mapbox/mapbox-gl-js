@@ -26,6 +26,7 @@ vec3 elevationVector(vec2 pos) {
 #ifdef TERRAIN
 
     uniform highp sampler2D u_dem;
+    #pragma mapbox: frame-uniform highp float u_exaggeration;
 #ifdef TERRAIN_VERTEX_MORPHING
     uniform highp sampler2D u_dem_prev;
 #endif // TERRAIN_VERTEX_MORPHING
@@ -36,7 +37,6 @@ vec3 elevationVector(vec2 pos) {
     uniform float u_dem_scale_prev;
     uniform float u_dem_size; // Texture size without 1px border padding
     uniform float u_dem_lerp;
-    uniform float u_exaggeration;
     uniform float u_meter_to_dem;
     uniform mat4 u_label_plane_matrix_inv;
 
@@ -156,10 +156,10 @@ float elevation(vec2 apos) {
 #ifdef DEPTH_OCCLUSION
 
     uniform highp sampler2D u_depth;
-    uniform highp vec2 u_depth_size_inv;
-    uniform highp vec2 u_depth_range_unpack;
-    uniform highp float u_occluder_half_size;
-    uniform highp float u_occlusion_depth_offset;
+    #pragma mapbox: frame-uniform highp vec2 u_depth_size_inv;
+    #pragma mapbox: frame-uniform highp vec2 u_depth_range_unpack;
+    #pragma mapbox: frame-uniform highp float u_occluder_half_size;
+    #pragma mapbox: frame-uniform highp float u_occlusion_depth_offset;
 
     float unpack_depth(float depth) {
         return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);

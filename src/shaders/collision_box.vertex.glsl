@@ -17,8 +17,8 @@ uniform float u_camera_to_center_distance;
 #ifdef PROJECTION_GLOBE_VIEW
 uniform vec3 u_tile_id;
 uniform mat4 u_inv_rot_matrix;
-uniform vec2 u_merc_center;
-uniform float u_zoom_transition;
+#pragma mapbox: frame-uniform highp vec2 u_merc_center;
+#pragma mapbox: frame-uniform highp float u_zoom_transition;
 #endif
 
 out float v_placed;

@@ -6,18 +6,18 @@ uniform sampler2D u_image0;
 uniform sampler2D u_image1;
 uniform float u_emissive_texture_available;
 #endif
-uniform float u_far_z_cutoff;
+#pragma mapbox: frame-uniform mediump float u_far_z_cutoff;
 
 in vec2 v_pos0;
 
 #ifndef FOG
-uniform highp vec3 u_frustum_tl;
-uniform highp vec3 u_frustum_tr;
-uniform highp vec3 u_frustum_br;
-uniform highp vec3 u_frustum_bl;
-uniform highp vec3 u_globe_pos;
-uniform highp float u_globe_radius;
-uniform vec2 u_viewport;
+#pragma mapbox: frame-uniform highp vec3 u_frustum_tl;
+#pragma mapbox: frame-uniform highp vec3 u_frustum_tr;
+#pragma mapbox: frame-uniform highp vec3 u_frustum_br;
+#pragma mapbox: frame-uniform highp vec3 u_frustum_bl;
+#pragma mapbox: frame-uniform highp vec3 u_globe_pos;
+#pragma mapbox: frame-uniform highp float u_globe_radius;
+#pragma mapbox: frame-uniform highp vec2 u_viewport;
 #endif
 
 void main() {

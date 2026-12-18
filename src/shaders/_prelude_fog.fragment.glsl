@@ -1,21 +1,20 @@
 #ifdef FOG
 
-uniform mediump vec4 u_fog_color;
-uniform mediump vec2 u_fog_range;
-uniform mediump float u_fog_horizon_blend;
-uniform mediump vec2 u_fog_vertical_limit;
-uniform mediump float u_fog_temporal_offset;
+#pragma mapbox: frame-uniform mediump vec4 u_fog_color;
+#pragma mapbox: frame-uniform mediump vec2 u_fog_range;
+#pragma mapbox: frame-uniform mediump float u_fog_horizon_blend;
+#pragma mapbox: frame-uniform mediump vec2 u_fog_vertical_limit;
 in vec3 v_fog_pos;
 
-uniform highp vec3 u_frustum_tl;
-uniform highp vec3 u_frustum_tr;
-uniform highp vec3 u_frustum_br;
-uniform highp vec3 u_frustum_bl;
-uniform highp vec3 u_globe_pos;
-uniform highp float u_globe_radius;
-uniform highp vec2 u_viewport;
-uniform float u_globe_transition;
-uniform int u_is_globe;
+#pragma mapbox: frame-uniform highp vec3 u_frustum_tl;
+#pragma mapbox: frame-uniform highp vec3 u_frustum_tr;
+#pragma mapbox: frame-uniform highp vec3 u_frustum_br;
+#pragma mapbox: frame-uniform highp vec3 u_frustum_bl;
+#pragma mapbox: frame-uniform highp vec3 u_globe_pos;
+#pragma mapbox: frame-uniform highp float u_globe_radius;
+#pragma mapbox: frame-uniform highp vec2 u_viewport;
+#pragma mapbox: frame-uniform highp float u_zoom_transition;
+#pragma mapbox: frame-uniform highp int u_is_globe;
 
 float fog_range(float depth) {
     // Map [near, far] to [0, 1] without clamping
@@ -69,7 +68,7 @@ vec3 fog_apply(vec3 color, vec3 pos, float opacity_limit) {
     float opacity;
     if (u_is_globe == 1) {
         float glow_progress = globe_glow_progress();
-        float t = mix(glow_progress, depth, u_globe_transition);
+        float t = mix(glow_progress, depth, u_zoom_transition);
         opacity = fog_opacity(fog_range(t));
     } else {
         opacity = fog_opacity(fog_range(depth));

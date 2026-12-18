@@ -7,8 +7,6 @@ import {collisionCircleLayout} from '../data/bucket/symbol_attributes';
 import SegmentVector from '../data/segment';
 import {mat4} from 'gl-matrix';
 import {getCollisionDebugTileProjectionMatrix} from '../geo/projection/projection_util';
-import {globeToMercatorTransition} from '../geo/projection/globe_util';
-import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 
 import type VertexBuffer from '../gl/vertex_buffer';
 import type IndexBuffer from '../gl/index_buffer';
@@ -35,10 +33,6 @@ function drawCollisionDebug(painter: Painter, sourceCache: SourceCache, layer: S
     const context = painter.context;
     const gl = context.gl;
     const tr = painter.transform;
-    const mercatorCenter: [number, number] = [
-        mercatorXfromLng(tr.center.lng),
-        mercatorYfromLat(tr.center.lat)
-    ];
     const symbolPlacement = layer.layout.get('symbol-placement');
     const textVariableAnchor = layer.layout.get('text-variable-anchor');
     const iconRotateWithMap = layer.layout.get('icon-rotation-alignment') === 'map';
@@ -64,7 +58,6 @@ function drawCollisionDebug(painter: Painter, sourceCache: SourceCache, layer: S
         const updateIconTextFit = bucket.hasIconTextFit() && hasVariableAnchors && bucket.hasIconData();
         const projectedPosOnLabelSpace = isIconPlacedAlongLine || isTextPlacedAlongLine || (isText && hasVariableAnchors) || updateIconTextFit;
         const bucketIsGlobeProjection = bucket.projection.name === 'globe';
-        const globeToMercator = bucketIsGlobeProjection ? globeToMercatorTransition(tr.zoom) : 0.0;
 
         if (bucketIsGlobeProjection) {
             defines.push('PROJECTION_GLOBE_VIEW');
@@ -111,7 +104,7 @@ function drawCollisionDebug(painter: Painter, sourceCache: SourceCache, layer: S
             DepthMode.disabled, StencilMode.disabled,
             painter.colorModeForRenderPass(),
             CullFaceMode.disabled,
-            collisionUniformValues(posMatrix, invMatrix, tr, globeToMercator, mercatorCenter, tile, tileId, bucket.getProjection()),
+            collisionUniformValues(posMatrix, invMatrix, tr, tile, tileId, bucket.getProjection()),
             layer.id, buffers.layoutVertexBuffer, buffers.indexBuffer,
             buffers.segments, null, tr.zoom, null,
             [buffers.collisionVertexBuffer, buffers.collisionVertexBufferExt]);

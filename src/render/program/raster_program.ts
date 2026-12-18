@@ -36,7 +36,6 @@ export type RasterUniformsType = {
     ['u_matrix']: UniformMatrix4f;
     ['u_normalize_matrix']: UniformMatrix4f;
     ['u_globe_matrix']: UniformMatrix4f;
-    ['u_merc_matrix']: UniformMatrix4f;
     ['u_grid_matrix']: UniformMatrix3f;
     ['u_tl_parent']: Uniform2f;
     ['u_scale_parent']: Uniform1f;
@@ -51,8 +50,6 @@ export type RasterUniformsType = {
     ['u_spin_weights']: Uniform3f;
     ['u_perspective_transform']: Uniform2f;
     ['u_raster_elevation']: Uniform1f;
-    ['u_zoom_transition']: Uniform1f;
-    ['u_merc_center']: Uniform2f;
     ['u_cutoff_params']: Uniform4f;
     ['u_colorization_mix']: Uniform4f;
     ['u_colorization_offset']: Uniform1f;
@@ -70,7 +67,6 @@ const rasterUniforms = (context: Context): RasterUniformsType => ({
     'u_matrix': new UniformMatrix4f(context),
     'u_normalize_matrix': new UniformMatrix4f(context),
     'u_globe_matrix': new UniformMatrix4f(context),
-    'u_merc_matrix': new UniformMatrix4f(context),
     'u_grid_matrix': new UniformMatrix3f(context),
     'u_tl_parent': new Uniform2f(context),
     'u_scale_parent': new Uniform1f(context),
@@ -85,8 +81,6 @@ const rasterUniforms = (context: Context): RasterUniformsType => ({
     'u_spin_weights': new Uniform3f(context),
     'u_perspective_transform': new Uniform2f(context),
     'u_raster_elevation': new Uniform1f(context),
-    'u_zoom_transition': new Uniform1f(context),
-    'u_merc_center': new Uniform2f(context),
     'u_cutoff_params': new Uniform4f(context),
     'u_colorization_mix': new Uniform4f(context),
     'u_colorization_offset': new Uniform1f(context),
@@ -103,11 +97,8 @@ const rasterUniformValues = (
     matrix: mat4,
     normalizeMatrix: mat4,
     globeMatrix: mat4,
-    mercMatrix: mat4,
     gridMatrix: mat3,
     parentTL: [number, number],
-    zoomTransition: number,
-    mercatorCenter: [number, number],
     cutoffParams: [number, number, number, number],
     parentScaleBy: number,
     fade: {
@@ -128,7 +119,6 @@ const rasterUniformValues = (
     'u_matrix': matrix,
     'u_normalize_matrix': normalizeMatrix,
     'u_globe_matrix': globeMatrix,
-    'u_merc_matrix': mercMatrix,
     'u_grid_matrix': gridMatrix,
     'u_tl_parent': parentTL,
     'u_scale_parent': parentScaleBy,
@@ -147,8 +137,6 @@ const rasterUniformValues = (
     'u_spin_weights': spinWeights(layer.paint.get('raster-hue-rotate')),
     'u_perspective_transform': perspectiveTransform,
     'u_raster_elevation': elevation,
-    'u_zoom_transition': zoomTransition,
-    'u_merc_center': mercatorCenter,
     'u_cutoff_params': cutoffParams,
     'u_colorization_mix': computeRasterColorMix(COLOR_RAMP_RES, colorMix, colorRange),
     'u_colorization_offset': computeRasterColorOffset(COLOR_RAMP_RES, colorOffset, colorRange),
@@ -168,7 +156,6 @@ const rasterPoleUniformValues = (
     matrix: mat4,
     normalizeMatrix: mat4,
     globeMatrix: mat4,
-    zoomTransition: number,
     fade: {
         mix: number;
         opacity: number;
@@ -186,10 +173,7 @@ const rasterPoleUniformValues = (
     matrix,
     normalizeMatrix,
     globeMatrix,
-    new Float32Array(16),
     new Float32Array(9),
-    [0, 0],
-    zoomTransition,
     [0, 0],
     [0, 0, 0, 0],
     1,

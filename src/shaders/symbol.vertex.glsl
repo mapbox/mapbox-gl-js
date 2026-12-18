@@ -79,7 +79,7 @@ uniform bool u_is_text;
 uniform bool u_elevation_from_sea;
 uniform bool u_pitch_with_map;
 uniform bool u_rotate_symbol;
-uniform highp float u_aspect_ratio;
+#pragma mapbox: frame-uniform highp float u_aspect_ratio;
 uniform highp float u_camera_to_center_distance;
 // u_now is in milliseconds, the same wrapping uint32 counter as a_fade_ref_time.x. Integers rather
 // than floats because a float32 carries only 24 bits of mantissa: exact to 1ms for the first
@@ -91,7 +91,7 @@ uniform highp int u_now;
 uniform float u_fade_duration;
 #endif
 #ifdef LEGACY_PLACEMENT_FADE
-uniform float u_fade_change;
+#pragma mapbox: frame-uniform highp float u_fade_change;
 #endif
 uniform vec2 u_texsize;
 #ifdef PROJECTION_GLOBE_VIEW
@@ -105,9 +105,9 @@ uniform bool u_is_halo;
 #ifdef PROJECTION_GLOBE_VIEW
 uniform vec3 u_tile_id;
 uniform mat4 u_inv_rot_matrix;
-uniform vec2 u_merc_center;
+#pragma mapbox: frame-uniform highp vec2 u_merc_center;
 uniform vec3 u_camera_forward;
-uniform float u_zoom_transition;
+#pragma mapbox: frame-uniform highp float u_zoom_transition;
 uniform vec3 u_ecef_origin;
 uniform mat4 u_tile_matrix;
 // Set when the CPU has already projected a_projected_pos (line labels, variable anchors), including the

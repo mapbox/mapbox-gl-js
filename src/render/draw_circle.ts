@@ -3,7 +3,6 @@ import DepthMode from '../gl/depth_mode';
 import CullFaceMode from '../gl/cull_face_mode';
 import {circleUniformValues, circleDefinesValues} from './program/circle_program';
 import SegmentVector from '../data/segment';
-import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 import assert from '../style-spec/util/assert';
 
 import type {OverscaledTileID} from '../source/tile_id';
@@ -68,8 +67,6 @@ function drawCircles(painter: Painter, sourceCache: SourceCache, layer: CircleSt
 
     const colorMode = painter.colorModeForDrapableLayerRenderPass(emissiveStrength);
     const isGlobeProjection = tr.projection.name === 'globe';
-    const mercatorCenter: [number, number] = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
-
     const segmentsRenderStates: Array<SegmentsTileRenderState> = [];
 
     for (let i = 0; i < coords.length; i++) {
@@ -102,7 +99,7 @@ function drawCircles(painter: Painter, sourceCache: SourceCache, layer: CircleSt
 
         const program = painter.getOrCreateProgram('circle', {config: programConfiguration, defines: definesValues, overrideFog: affectedByFog});
         const invMatrix = tr.projection.createInversionMatrix(tr, coord.canonical);
-        const uniformValues = circleUniformValues(painter, coord, tile, invMatrix, mercatorCenter, layer);
+        const uniformValues = circleUniformValues(painter, coord, tile, invMatrix, layer);
 
         const state: TileRenderState = {
             programConfiguration,

@@ -12,16 +12,13 @@ import {computeRasterColorMix, computeRasterColorOffset} from './raster';
 import {COLOR_RAMP_RES} from '../style/style_layer/raster_particle_style_layer';
 import {neighborCoord} from '../source/tile_id';
 import {
-    calculateGlobeMercatorMatrix,
     getGridMatrix,
     globeNormalizeECEF,
     globeTileBounds,
-    globeToMercatorTransition,
     getLatitudinalLod,
     tileCornersToBounds} from '../geo/projection/globe_util';
 import RasterParticleState from './raster_particle_state';
 import Texture from './texture';
-import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
 import rasterFade from './raster_fade';
 import assert from '../style-spec/util/assert';
 import {RGBAImage} from '../util/image';
@@ -471,21 +468,15 @@ function renderTextureToMap(painter: Painter, sourceCache: SourceCache, layer: R
 
         let normalizeMatrix: Float32Array;
         let globeMatrix: Float32Array;
-        let globeMercatorMatrix: Float32Array;
-        let mercatorCenter: [number, number];
         let gridMatrix: Float32Array;
 
         if (isGlobeProjection) {
             normalizeMatrix = Float32Array.from(globeNormalizeECEF(globeTileBounds(coord.canonical)));
             globeMatrix = Float32Array.from(tr.globeMatrix);
-            globeMercatorMatrix = Float32Array.from(calculateGlobeMercatorMatrix(tr));
-            mercatorCenter = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
             gridMatrix = Float32Array.from(getGridMatrix(coord.canonical, tileBounds, latitudinalLod, tr.worldSize / tr._pixelsPerMercatorPixel));
         } else {
             normalizeMatrix = new Float32Array(16);
             globeMatrix = new Float32Array(9);
-            globeMercatorMatrix = new Float32Array(16);
-            mercatorCenter = [0, 0];
             gridMatrix = new Float32Array(9);
         }
 
@@ -493,11 +484,8 @@ function renderTextureToMap(painter: Painter, sourceCache: SourceCache, layer: R
             projMatrix as Float32Array,
             normalizeMatrix,
             globeMatrix,
-            globeMercatorMatrix,
             gridMatrix,
             parentTL || [0, 0],
-            globeToMercatorTransition(painter.transform.zoom),
-            mercatorCenter,
             cutoffParams,
             parentScaleBy || 1,
             fade,

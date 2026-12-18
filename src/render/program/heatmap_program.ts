@@ -1,9 +1,7 @@
-import {Uniform1i, Uniform1f, Uniform2f, Uniform3f, UniformMatrix4f} from '../uniform_binding';
+import {Uniform1i, Uniform1f, Uniform3f, UniformMatrix4f} from '../uniform_binding';
 import pixelsToTileUnits from '../../source/pixels_to_tile_units';
-import {CanonicalTileID} from '../../source/tile_id';
 import {mat4} from 'gl-matrix';
-import {globeToMercatorTransition, globePixelsToTileUnits} from '../../geo/projection/globe_util';
-import EXTENT from '../../style-spec/data/extent';
+import {globePixelsToTileUnits} from '../../geo/projection/globe_util';
 
 import type Context from '../../gl/context';
 import type Tile from '../../source/tile';
@@ -17,10 +15,7 @@ export type HeatmapUniformsType = {
     ['u_intensity']: Uniform1f;
     ['u_matrix']: UniformMatrix4f;
     ['u_inv_rot_matrix']: UniformMatrix4f;
-    ['u_merc_center']: Uniform2f;
     ['u_tile_id']: Uniform3f;
-    ['u_zoom_transition']: Uniform1f;
-    ['u_up_dir']: Uniform3f;
 };
 
 export type HeatmapTextureUniformsType = {
@@ -34,10 +29,7 @@ const heatmapUniforms = (context: Context): HeatmapUniformsType => ({
     'u_intensity': new Uniform1f(context),
     'u_matrix': new UniformMatrix4f(context),
     'u_inv_rot_matrix': new UniformMatrix4f(context),
-    'u_merc_center': new Uniform2f(context),
-    'u_tile_id': new Uniform3f(context),
-    'u_zoom_transition': new Uniform1f(context),
-    'u_up_dir': new Uniform3f(context)
+    'u_tile_id': new Uniform3f(context)
 });
 
 const heatmapTextureUniforms = (context: Context): HeatmapTextureUniformsType => ({
@@ -53,7 +45,6 @@ const heatmapUniformValues = (
     coord: OverscaledTileID,
     tile: Tile,
     invMatrix: Float32Array,
-    mercatorCenter: [number, number],
     zoom: number,
     intensity: number,
 ): UniformValues<HeatmapUniformsType> => {
@@ -66,20 +57,12 @@ const heatmapUniformValues = (
         'u_extrude_scale': extrudeScale,
         'u_intensity': intensity,
         'u_inv_rot_matrix': identityMatrix as Float32Array,
-        'u_merc_center': [0, 0] as [number, number],
-        'u_tile_id': [0, 0, 0] as [number, number, number],
-        'u_zoom_transition': 0,
-        'u_up_dir': [0, 0, 0] as [number, number, number]
+        'u_tile_id': [0, 0, 0] as [number, number, number]
     };
 
     if (isGlobe) {
         values['u_inv_rot_matrix'] = invMatrix;
-        values['u_merc_center'] = mercatorCenter;
         values['u_tile_id'] = [coord.canonical.x, coord.canonical.y, 1 << coord.canonical.z];
-        values['u_zoom_transition'] = globeToMercatorTransition(transform.zoom);
-        const x = mercatorCenter[0] * EXTENT;
-        const y = mercatorCenter[1] * EXTENT;
-        values['u_up_dir'] = transform.projection.upVector(new CanonicalTileID(0, 0, 0), x, y);
     }
 
     return values;

@@ -13,6 +13,11 @@ uniform float u_horizon_angle;
 in highp vec3 v_ray_dir;
 in highp vec3 v_horizon_dir;
 
+#ifndef FOG
+#pragma mapbox: frame-uniform highp vec3 u_globe_pos;
+#pragma mapbox: frame-uniform highp float u_globe_radius;
+#endif
+
 void main() {
     highp vec3 dir = normalize(v_ray_dir);
 

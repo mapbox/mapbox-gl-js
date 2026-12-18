@@ -269,6 +269,7 @@ uniform ${precision} ${type} u_${name};
         } else if (operation === 'initialize-attribute') {
             return '';
         }
+        return '';
     }) as (substring: string, ...args: string[]) => string);
 
     vertexSource = vertexSource.replace(PRAGMA_REGEX, ((_: string, operation: string, precision: string, type: string, name: string) => {
@@ -385,6 +386,7 @@ uniform ${precision} ${type} u_${name};
                 }
             }
         }
+        return '';
     }) as (substring: string, ...args: string[]) => string);
 
     // Parsed after the pragmas expand, as they add `#ifdef`s of their own (e.g. `HAS_ATTRIBUTE_a_<name>`).

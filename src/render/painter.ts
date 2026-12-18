@@ -12,7 +12,8 @@ import Program from './program';
 import {assertRebuildsFromDeviceNeutralKey} from './precompile_programs';
 import {programUniforms} from './program/program_uniforms';
 import Context from '../gl/context';
-import {fogUniformValues} from '../render/fog';
+import FrameUniforms from './frame_uniforms';
+import {setFogFrameUniforms} from '../render/fog';
 import DepthMode from '../gl/depth_mode';
 import StencilMode from '../gl/stencil_mode';
 import ColorMode from '../gl/color_mode';
@@ -35,7 +36,10 @@ import {DebugModule} from '../../modules/debug';
 import custom from './draw_custom';
 import sky from './draw_sky';
 import Atmosphere from './draw_atmosphere';
-import {GlobeSharedBuffers, globeToMercatorTransition} from '../geo/projection/globe_util';
+import {GlobeSharedBuffers, calculateGlobeMercatorMatrix, globeToMercatorTransition} from '../geo/projection/globe_util';
+import {mercatorXfromLng, mercatorYfromLat} from '../geo/mercator_coordinate';
+import {CanonicalTileID} from '../source/tile_id';
+import {fillExtrusionHeightLift} from '../data/bucket/fill_extrusion_bucket';
 import {defaultTerrainUniforms} from '../terrain/terrain_gpu_uniforms';
 import {
     createTerrainRenderer,
@@ -318,6 +322,7 @@ class Painter {
     _shadowRenderer?: ShadowRenderer;
     _lightsUniforms: UniformValues<LightsUniformsType> | null = null;
     _fogUniforms: UniformValues<FogUniformsType> | null = null;
+    frameUniforms: FrameUniforms;
     _destroyed?: boolean;
     _devtools?: IDevTools;
     _wireframeDebugCache: WireframeDebugCache;
@@ -388,6 +393,7 @@ class Painter {
 
     constructor(gl: WebGL2RenderingContext, contextCreateOptions: ContextOptions, transform: Transform, worldview: string | undefined, emissiveColorPrecision?: EmissiveColorPrecision) {
         this.context = new Context(gl, contextCreateOptions);
+        this.frameUniforms = new FrameUniforms(this.context);
         this._forceFullRgbaEmissive = emissiveColorPrecision === 'exact';
 
         this.transform = transform;
@@ -480,7 +486,8 @@ class Painter {
         this.renderDefaultSouthPole = true;
         this.layersWithOcclusionOpacity = [];
 
-        const emptyDepth = new RGBAImage({width: 1, height: 1}, Uint8Array.of(0, 0, 0, 0));
+        // Unpacks to the far plane, so nothing is occluded without a depth copy.
+        const emptyDepth = new RGBAImage({width: 1, height: 1}, Uint8Array.of(255, 255, 255, 255));
         this.emptyDepthTexture = new Texture(this.context, emptyDepth, gl.RGBA8);
 
         this._clippingActiveLastFrame = false;
@@ -992,15 +999,13 @@ class Painter {
         this.style = style;
         this.options = options;
 
-        // Light and fog uniforms are constant across the frame apart from the per-tile fog matrix;
-        // build them once here instead of once per tile draw in uploadCommonUniforms.
+        // Light uniforms are constant across the frame; build them once here instead of once per
+        // tile draw in uploadCommonUniforms. The fog values are in the frame uniforms, apart from
+        // the per-tile fog matrix.
         const {directionalLight, ambientLight} = style;
         this._lightsUniforms = style.enable3dLights() && directionalLight && ambientLight ?
             lightsUniformValues(directionalLight, ambientLight, style) : null;
-        const tr = this.transform;
-        this._fogUniforms = style.fog ? fogUniformValues(this, style.fog, style.fog.getOpacity(tr.pitch),
-            tr.frustumCorners.TL, tr.frustumCorners.TR, tr.frustumCorners.BR, tr.frustumCorners.BL,
-            tr.globeCenterInViewSpace, tr.globeRadius, [this.width, this.height]) : null;
+        this._fogUniforms = style.fog ? {'u_fog_matrix': this.identityMat} : null;
 
         // Update FRC coverage polygon GPU buffers from current snapshot
         if (this.frcCoverageSnapshot && !this.frcCoverageSnapshot.empty()) {
@@ -1356,6 +1361,10 @@ class Painter {
         // Following line is billing related code. Do not change. See LICENSE.txt
         if (!isMapAuthenticated(this.context.gl)) return;
 
+        this.depthRangeFor3D = [0, 1];
+
+        this._uploadFrameUniforms();
+
         // Offscreen pass ===============================================
         // We first do all rendering that requires rendering to a separate
         // framebuffer, and then save those for rendering back to the map
@@ -1371,8 +1380,6 @@ class Painter {
 
             this.renderLayer(this, sourceCache, layer, coords);
         }
-
-        this.depthRangeFor3D = [0, 1];
 
         // Shadow pass ==================================================
         if (this._shadowRenderer) {
@@ -1990,6 +1997,7 @@ class Painter {
             }
         }
         this._tileTextures = {};
+        this.frameUniforms.destroy();
         if (this.debugOverlayTexture) {
             this.debugOverlayTexture.destroy();
         }
@@ -2012,6 +2020,45 @@ class Painter {
         if (this.terrain) {
             this.terrain.prepareDrawTile();
         }
+    }
+
+    _uploadFrameUniforms() {
+        const frame = this.frameUniforms;
+        const tr = this.transform;
+        const terrain = this.terrain;
+
+        frame.set('u_exaggeration', terrain ? terrain.exaggeration() : 0);
+
+        frame.set('u_aspect_ratio', tr.width / tr.height);
+        frame.set('u_fade_change', this.options.fadeDuration ? this.symbolFadeChange : 1);
+
+        // Inverse of tr.pixelsToGLUnits, which is unset until the first resize.
+        frame.set('u_units_to_pixels', [tr.width / 2, -tr.height / 2]);
+
+        // The depth copy is made at this size in blitDepth().
+        frame.set('u_depth_size_inv', [1 / Math.ceil(this.width), 1 / Math.ceil(this.height)]);
+        // -1.0 + 2.0 * (depth - u_depth_range.x) / (u_depth_range.y - u_depth_range.x)
+        const [near, far] = this.depthRangeFor3D;
+        frame.set('u_depth_range_unpack', [2 / (far - near), -1 - 2 * near / (far - near)]);
+        frame.set('u_occluder_half_size', this.occlusionParams.occluderSize * 0.5);
+        frame.set('u_occlusion_depth_offset', this.occlusionParams.depthOffset);
+        frame.set('u_far_z_cutoff', tr._farZ);
+
+        const shadowRenderer = this.shadowRenderer;
+        if (shadowRenderer) shadowRenderer.setFrameUniforms(frame);
+
+        // Set in mercator too: a symbol bucket stays globe for a while after the projection changes.
+        const mercatorCenter: [number, number] = [mercatorXfromLng(tr.center.lng), mercatorYfromLat(tr.center.lat)];
+        frame.set('u_proj_matrix', tr.expandedFarZProjMatrix);
+        frame.set('u_merc_matrix', calculateGlobeMercatorMatrix(tr));
+        frame.set('u_up_dir', tr.projection.upVector(new CanonicalTileID(0, 0, 0), mercatorCenter[0] * EXTENT, mercatorCenter[1] * EXTENT));
+        frame.set('u_zoom_transition', globeToMercatorTransition(tr.zoom));
+        frame.set('u_height_lift', fillExtrusionHeightLift());
+        frame.set('u_merc_center', mercatorCenter);
+
+        setFogFrameUniforms(frame, this);
+
+        frame.upload();
     }
 
     uploadCommonLightUniforms(context: Context, program: Program<LightsUniformsType>, lightOverrides?: LightOverrides) {
@@ -2127,35 +2174,17 @@ class Painter {
         const context = this.context;
         const gl = context.gl;
 
-        const uniformsPresent = !!uniforms;
-        if (!uniforms) {
-            uniforms = defaultTerrainUniforms();
-        }
-
         context.activeTexture.set(gl.TEXTURE3);
         if (useDepthForOcclusion && this.depthFBO && this.depthTexture) {
             this.depthTexture.bind(gl.NEAREST, gl.CLAMP_TO_EDGE);
-            uniforms['u_depth_size_inv'] = [1 / this.depthFBO.width, 1 / this.depthFBO.height];
-
-            const getUnpackDepthRangeParams = (depthRange: [number, number]): [number, number] => {
-                // -1.0 + 2.0 * (depth - u_depth_range.x) / (u_depth_range.y - u_depth_range.x)
-                const a = 2 / (depthRange[1] - depthRange[0]);
-                const b = -1 - 2 * depthRange[0] / (depthRange[1] - depthRange[0]);
-                return [a, b];
-            };
-
-            uniforms['u_depth_range_unpack'] = getUnpackDepthRangeParams(this.depthRangeFor3D);
-
-            uniforms['u_occluder_half_size'] = this.occlusionParams.occluderSize * 0.5;
-            uniforms['u_occlusion_depth_offset'] = this.occlusionParams.depthOffset;
         } else {
             this.emptyDepthTexture.bind(gl.NEAREST, gl.CLAMP_TO_EDGE);
         }
 
         context.activeTexture.set(gl.TEXTURE0);
 
-        if (!uniformsPresent) {
-            program.setTerrainUniformValues(context, uniforms);
+        if (!uniforms) {
+            program.setTerrainUniformValues(context, defaultTerrainUniforms());
         }
     }
 

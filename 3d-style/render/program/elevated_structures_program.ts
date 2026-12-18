@@ -15,7 +15,6 @@ export type ElevatedStructuresDepthUniformsType = {
 
 export type ElevatedStructuresUniformsType = {
     ['u_matrix']: UniformMatrix4f;
-    ['u_ground_shadow_factor']: Uniform3f;
     ['u_opacity_multiplier']: Uniform1f;
 };
 
@@ -34,7 +33,6 @@ const elevatedStructuresDepthUniforms = (context: Context): ElevatedStructuresDe
 
 const elevatedStructuresUniforms = (context: Context): ElevatedStructuresUniformsType => ({
     'u_matrix': new UniformMatrix4f(context),
-    'u_ground_shadow_factor': new Uniform3f(context),
     'u_opacity_multiplier': new Uniform1f(context),
 });
 
@@ -51,9 +49,8 @@ const elevatedStructuresDepthUniformValues = (matrix: mat4, depthBias: number): 
     'u_depth_bias': depthBias,
 });
 
-const elevatedStructuresUniformValues = (matrix: mat4, groundShadowFactor: [number, number, number]): UniformValues<ElevatedStructuresUniformsType> => ({
+const elevatedStructuresUniformValues = (matrix: mat4): UniformValues<ElevatedStructuresUniformsType> => ({
     'u_matrix': matrix,
-    'u_ground_shadow_factor': groundShadowFactor,
     'u_opacity_multiplier': 1.0,
 });
 

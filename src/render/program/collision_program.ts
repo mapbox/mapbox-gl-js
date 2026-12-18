@@ -17,8 +17,6 @@ export type CollisionUniformsType = {
     ['u_inv_rot_matrix']: UniformMatrix4f;
     ['u_camera_to_center_distance']: Uniform1f;
     ['u_extrude_scale']: Uniform2f;
-    ['u_zoom_transition']: Uniform1f
-    ['u_merc_center']: Uniform2f
     ['u_tile_id']: Uniform3f
 };
 
@@ -34,8 +32,6 @@ const collisionUniforms = (context: Context): CollisionUniformsType => ({
     'u_inv_rot_matrix': new UniformMatrix4f(context),
     'u_camera_to_center_distance': new Uniform1f(context),
     'u_extrude_scale': new Uniform2f(context),
-    'u_zoom_transition': new Uniform1f(context),
-    'u_merc_center': new Uniform2f(context),
     'u_tile_id': new Uniform3f(context),
 });
 
@@ -50,8 +46,6 @@ const collisionUniformValues = (
     matrix: mat4,
     invMatrix: mat4,
     transform: Transform,
-    globeToMercator: number,
-    mercatorCenter: [number, number],
     tile: Tile,
     tileId: [number, number, number],
     projection: Projection,
@@ -64,9 +58,7 @@ const collisionUniformValues = (
         'u_camera_to_center_distance': transform.getCameraToCenterDistance(projection),
         'u_extrude_scale': [transform.pixelsToGLUnits[0] / pixelRatio,
             transform.pixelsToGLUnits[1] / pixelRatio],
-        'u_zoom_transition': globeToMercator,
-        'u_tile_id': tileId,
-        'u_merc_center': mercatorCenter
+        'u_tile_id': tileId
     };
 };
 

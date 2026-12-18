@@ -1,6 +1,8 @@
+import fs from 'fs';
 import {createFilter} from '@rollup/pluginutils';
 import arraybuffer from 'vite-plugin-arraybuffer';
 import {playwright} from '@vitest/browser-playwright';
+import {FRAME_PRELUDE_REGEX, createFrameUniformMap, parseFrameUniformGroups, processFrameUniforms} from './build/frame_uniforms.ts';
 
 import type {BrowserConfigOptions, InlineConfig} from 'vitest/node';
 import type {UserConfig} from 'vite';
@@ -21,12 +23,20 @@ export function chromiumBrowser(extraLaunchOptions: Record<string, unknown> = {}
 
 function glsl(include: string[]) {
     const filter = createFilter(include);
+    const frameByName = createFrameUniformMap(
+        fs.readFileSync(new URL('./src/shaders/_prelude_frame.glsl', import.meta.url), 'utf8')
+    );
     return {
         name: 'glsl',
         transform(code: string, id: string) {
             if (!filter(id)) return;
+            const isFramePrelude = FRAME_PRELUDE_REGEX.test(id);
+            const lowered = isFramePrelude ? code : processFrameUniforms(code, frameByName, id).source;
+            const extraExports = isFramePrelude ?
+                `\nexport const frameUniformGroups = ${JSON.stringify(parseFrameUniformGroups(code))};` :
+                '';
             return {
-                code: `export default ${JSON.stringify(code)};`
+                code: `export default ${JSON.stringify(lowered)};${extraExports}`
             };
         }
     };

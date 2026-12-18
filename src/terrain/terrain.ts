@@ -805,8 +805,6 @@ export class Terrain extends Elevation {
         const gl = context.gl;
         const uniforms = defaultTerrainUniforms();
 
-        uniforms['u_exaggeration'] = this.exaggeration();
-
         let demTile: Tile | null = null;
         let prevDemTile: Tile | null = null;
         let morphingPhase = 1.0;
