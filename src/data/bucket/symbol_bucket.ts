@@ -793,7 +793,7 @@ export class SymbolBuffers {
         if (vertexCount === 0) return;
         const refTime = this.fade.refTime[part]!;
         const state = fadeState(this.fade.visible[part] === 1, this.fade.running[part] === 0);
-        for (let i = 0; i < vertexCount; i++) this.fadeVertexArray.emplace(vertexStart + i, refTime, state);
+        for (let i = 0; i < vertexCount; i++) this.fadeVertexArray.set(vertexStart + i, refTime, state);
         this._minFadeStateChangeIndex = Math.min(this._minFadeStateChangeIndex, vertexStart);
         this._maxFadeStateChangeIndex = Math.max(this._maxFadeStateChangeIndex, vertexStart + vertexCount - 1);
     }
@@ -1474,7 +1474,7 @@ class SymbolBucket implements Bucket, SymbolSource {
         const hideAll = (buffer: SymbolBuffers) => {
             const vertexCount = buffer.fadeVertexArray.length;
             if (vertexCount === 0) return;
-            for (let i = 0; i < vertexCount; i++) buffer.fadeVertexArray.emplace(i, 0, FADE_SETTLED_HIDDEN);
+            for (let i = 0; i < vertexCount; i++) buffer.fadeVertexArray.set(i, 0, FADE_SETTLED_HIDDEN);
             buffer._minFadeStateChangeIndex = 0;
             buffer._maxFadeStateChangeIndex = vertexCount - 1;
         };

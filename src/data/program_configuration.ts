@@ -298,12 +298,12 @@ class SourceExpressionBinder implements AttributeBinder {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             const color = packColor(value.toPremultipliedRenderColor(lut));
             for (let i = start; i < end; i++) {
-                this.paintVertexArray.emplace(i, color[0], color[1]);
+                this.paintVertexArray.set(i, color[0], color[1]);
             }
         } else {
             for (let i = start; i < end; i++) {
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                this.paintVertexArray.emplace(i, value);
+                this.paintVertexArray.set(i, value);
             }
             // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             this.maxValue = Math.max(this.maxValue, Math.abs(value));
@@ -384,12 +384,12 @@ class CompositeExpressionBinder implements AttributeBinder, UniformBinder {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             const maxColor = packColor(max.toPremultipliedRenderColor(lut));
             for (let i = start; i < end; i++) {
-                this.paintVertexArray.emplace(i, minColor[0], minColor[1], maxColor[0], maxColor[1]);
+                this.paintVertexArray.set(i, minColor[0], minColor[1], maxColor[0], maxColor[1]);
             }
         } else {
             for (let i = start; i < end; i++) {
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                this.paintVertexArray.emplace(i, min, max);
+                this.paintVertexArray.set(i, min, max);
             }
             // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             this.maxValue = Math.max(this.maxValue, Math.abs(min), Math.abs(max));
@@ -475,7 +475,7 @@ class PatternCompositeBinder implements AttributeBinder {
         if (primaryPos) {
             const {tl, br, pixelRatio} = primaryPos;
             for (let i = start; i < end; i++) {
-                this.paintVertexArray.emplace(i, tl[0], tl[1], br[0], br[1], pixelRatio!);
+                this.paintVertexArray.set(i, tl[0], tl[1], br[0], br[1], pixelRatio!);
             }
         }
 
@@ -484,7 +484,7 @@ class PatternCompositeBinder implements AttributeBinder {
             const {tl, br} = secondaryPos;
 
             for (let i = start; i < end; i++) {
-                this.paintTransitionVertexArray.emplace(i, tl[0], tl[1], br[0], br[1]);
+                this.paintTransitionVertexArray.set(i, tl[0], tl[1], br[0], br[1]);
             }
         }
 

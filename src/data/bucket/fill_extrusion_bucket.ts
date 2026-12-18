@@ -799,7 +799,7 @@ export class GroundEffect {
         assert(this.hiddenByLandmarkVertexArray.length === this.vertexArray.length);
         if (groundVertexCount === 0) return;
         for (let i = offset; i < vertexArrayBounds; ++i) {
-            this.hiddenByLandmarkVertexArray.emplace(i, hide ? 1 : 0);
+            this.hiddenByLandmarkVertexArray.set(i, hide ? 1 : 0);
         }
         this._needsHiddenByLandmarkUpdate = true;
     }
@@ -1853,7 +1853,7 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
             return;
         }
         for (let i = offset; i < vertexArrayBounds; ++i) {
-            this.centroidVertexArray.emplace(i, c.x, c.y);
+            this.centroidVertexArray.set(i, c.x, c.y);
         }
         this.needsCentroidUpdate = true;
     }

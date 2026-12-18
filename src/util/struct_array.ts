@@ -67,7 +67,7 @@ export type StructArrayLayout = {
 
 export interface IStructArrayLayout {
     _refreshViews: () => void;
-    emplace: (...args: number[]) => number;
+    set: (...args: number[]) => number;
     emplaceBack: (...args: number[]) => number;
 }
 
@@ -244,8 +244,8 @@ class StructArray implements IStructArrayLayout {
         throw new Error('StructArray#_refreshViews() must be implemented by each concrete StructArray layout');
     }
 
-    emplace(..._: number[]): number {
-        throw new Error('StructArray#emplace() must be implemented by each concrete StructArray layout');
+    set(..._: number[]): number {
+        throw new Error('StructArray#set() must be implemented by each concrete StructArray layout');
     }
 
     emplaceBack(..._: number[]): number {

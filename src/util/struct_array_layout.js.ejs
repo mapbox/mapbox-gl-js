@@ -55,10 +55,10 @@ for (const member of members) {
     override emplaceBack(<%=argNamesTyped.join(', ')%>): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, <%=argNames.join(', ')%>);
+        return this.set(i, <%=argNames.join(', ')%>);
     }
 
-    override emplace(i: number, <%=argNamesTyped.join(', ')%>): number {
+    override set(i: number, <%=argNamesTyped.join(', ')%>): number {
 <%
 {
 for (const size of usedTypeSizes) {

@@ -921,11 +921,11 @@ export class BuildingBucket implements BucketWithGroundEffect {
                             const normalizedEdgeDistance = Math.min(0xFFFF, Math.floor(edgeDistanceTile));
                             const r1 = normalizedEdgeDistance | 0x1;
 
-                            building.layoutFacadeDataArray.emplace(partVertexOffset + v, r1, g1, b1, a1);
-                            building.layoutFacadeVerticalRangeArray.emplace(partVertexOffset + v, normalizedStartTile, normalizedEndTile);
+                            building.layoutFacadeDataArray.set(partVertexOffset + v, r1, g1, b1, a1);
+                            building.layoutFacadeVerticalRangeArray.set(partVertexOffset + v, normalizedStartTile, normalizedEndTile);
                         } else {
-                            building.layoutFacadeDataArray.emplace(partVertexOffset + v, 0, 0, 0, 0);
-                            building.layoutFacadeVerticalRangeArray.emplace(partVertexOffset + v, 0, 0);
+                            building.layoutFacadeDataArray.set(partVertexOffset + v, 0, 0, 0, 0);
+                            building.layoutFacadeVerticalRangeArray.set(partVertexOffset + v, 0, 0);
                         }
                     }
                 }
@@ -1363,7 +1363,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                     const c1 = (r << 8) | g;
                     const c2 = (b << 8) | e;
 
-                    building.layoutColorArray.emplace(vertexOffset, c1, c2);
+                    building.layoutColorArray.set(vertexOffset, c1, c2);
 
                     if (buildingFeature.hasFauxFacade) {
                         const r = windowColor.r * 255;
@@ -1373,7 +1373,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                         const c1 = (r << 8) | g;
                         const c2 = (b << 8) | e;
 
-                        building.layoutFacadePaintArray.emplace(vertexOffset, c1, c2);
+                        building.layoutFacadePaintArray.set(vertexOffset, c1, c2);
                     }
                 }
             }
@@ -1390,7 +1390,7 @@ export class BuildingBucket implements BucketWithGroundEffect {
                     const c1 = (r << 8) | g;
                     const c2 = (b << 8) | e;
 
-                    building.entranceBloom.layoutColorArray.emplace(vertexOffset, c1, c2);
+                    building.entranceBloom.layoutColorArray.set(vertexOffset, c1, c2);
                 }
             }
         };

@@ -140,10 +140,10 @@ function drawCollisionDebug(painter: Painter, sourceCache: SourceCache, layer: S
             const collision = batch.circleArray[circleIdx + 3]!;
 
             // 4 floats per vertex, 4 vertices per quad
-            vertexData.emplace(vertexOffset++, x, y, radius, collision, 0);
-            vertexData.emplace(vertexOffset++, x, y, radius, collision, 1);
-            vertexData.emplace(vertexOffset++, x, y, radius, collision, 2);
-            vertexData.emplace(vertexOffset++, x, y, radius, collision, 3);
+            vertexData.set(vertexOffset++, x, y, radius, collision, 0);
+            vertexData.set(vertexOffset++, x, y, radius, collision, 1);
+            vertexData.set(vertexOffset++, x, y, radius, collision, 2);
+            vertexData.set(vertexOffset++, x, y, radius, collision, 3);
         }
     }
     if (!quadTriangles || quadTriangles.length < circleCount * 2) {

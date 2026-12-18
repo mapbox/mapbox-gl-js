@@ -23,10 +23,10 @@ class StructArrayLayout2i4 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1);
+        return this.set(i, v0, v1);
     }
 
-    override emplace(i: number, v0: number, v1: number): number {
+    override set(i: number, v0: number, v1: number): number {
         const o2 = i * 2;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -53,10 +53,10 @@ class StructArrayLayout3i6 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2);
+        return this.set(i, v0, v1, v2);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number): number {
+    override set(i: number, v0: number, v1: number, v2: number): number {
         const o2 = i * 3;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -86,10 +86,10 @@ class StructArrayLayout2i2ui8 extends StructArray implements IStructArrayLayout 
     override emplaceBack(v0: number, v1: number, v2: number, v3: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3);
+        return this.set(i, v0, v1, v2, v3);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number): number {
         const o2 = i * 4;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -118,10 +118,10 @@ class StructArrayLayout1f4 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0);
+        return this.set(i, v0);
     }
 
-    override emplace(i: number, v0: number): number {
+    override set(i: number, v0: number): number {
         const o4 = i * 1;
         this.float32[o4 + 0] = v0;
         return i;
@@ -149,10 +149,10 @@ class StructArrayLayout2i1f8 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2);
+        return this.set(i, v0, v1, v2);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number): number {
+    override set(i: number, v0: number, v1: number, v2: number): number {
         const o2 = i * 4;
         const o4 = i * 2;
         this.int16[o2 + 0] = v0;
@@ -181,10 +181,10 @@ class StructArrayLayout3i8 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2);
+        return this.set(i, v0, v1, v2);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number): number {
+    override set(i: number, v0: number, v1: number, v2: number): number {
         const o2 = i * 4;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -212,10 +212,10 @@ class StructArrayLayout4i8 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3);
+        return this.set(i, v0, v1, v2, v3);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number): number {
         const o2 = i * 4;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -244,10 +244,10 @@ class StructArrayLayout5i10 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4);
+        return this.set(i, v0, v1, v2, v3, v4);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number): number {
         const o2 = i * 5;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -281,10 +281,10 @@ class StructArrayLayout2i4ub1f1f16 extends StructArray implements IStructArrayLa
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6, v7);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number): number {
         const o2 = i * 8;
         const o1 = i * 16;
         const o4 = i * 4;
@@ -319,10 +319,10 @@ class StructArrayLayout3f12 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2);
+        return this.set(i, v0, v1, v2);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number): number {
+    override set(i: number, v0: number, v1: number, v2: number): number {
         const o4 = i * 3;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -352,10 +352,10 @@ class StructArrayLayout4ui1f12 extends StructArray implements IStructArrayLayout
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4);
+        return this.set(i, v0, v1, v2, v3, v4);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number): number {
         const o2 = i * 6;
         const o4 = i * 3;
         this.uint16[o2 + 0] = v0;
@@ -386,10 +386,10 @@ class StructArrayLayout4ui8 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3);
+        return this.set(i, v0, v1, v2, v3);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number): number {
         const o2 = i * 4;
         this.uint16[o2 + 0] = v0;
         this.uint16[o2 + 1] = v1;
@@ -418,10 +418,10 @@ class StructArrayLayout6i12 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5);
+        return this.set(i, v0, v1, v2, v3, v4, v5);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
         const o2 = i * 6;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -455,10 +455,10 @@ class StructArrayLayout4i4ui4i24 extends StructArray implements IStructArrayLayo
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number): number {
         const o2 = i * 12;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -497,10 +497,10 @@ class StructArrayLayout3i3f20 extends StructArray implements IStructArrayLayout 
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5);
+        return this.set(i, v0, v1, v2, v3, v4, v5);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
         const o2 = i * 10;
         const o4 = i * 5;
         this.int16[o2 + 0] = v0;
@@ -532,10 +532,10 @@ class StructArrayLayout4f16 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3);
+        return this.set(i, v0, v1, v2, v3);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number): number {
         const o4 = i * 4;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -564,10 +564,10 @@ class StructArrayLayout1ul4 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0);
+        return this.set(i, v0);
     }
 
-    override emplace(i: number, v0: number): number {
+    override set(i: number, v0: number): number {
         const o4 = i * 1;
         this.uint32[o4 + 0] = v0;
         return i;
@@ -593,10 +593,10 @@ class StructArrayLayout2l8 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1);
+        return this.set(i, v0, v1);
     }
 
-    override emplace(i: number, v0: number, v1: number): number {
+    override set(i: number, v0: number, v1: number): number {
         const o4 = i * 2;
         this.int32[o4 + 0] = v0;
         this.int32[o4 + 1] = v1;
@@ -623,10 +623,10 @@ class StructArrayLayout2ui4 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1);
+        return this.set(i, v0, v1);
     }
 
-    override emplace(i: number, v0: number, v1: number): number {
+    override set(i: number, v0: number, v1: number): number {
         const o2 = i * 2;
         this.uint16[o2 + 0] = v0;
         this.uint16[o2 + 1] = v1;
@@ -660,10 +660,10 @@ class StructArrayLayout5i4f1i1ul2ui40 extends StructArray implements IStructArra
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number): number {
         const o2 = i * 20;
         const o4 = i * 10;
         this.int16[o2 + 0] = v0;
@@ -704,10 +704,10 @@ class StructArrayLayout3i2i2i16 extends StructArray implements IStructArrayLayou
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
         const o2 = i * 8;
         this.int16[o2 + 0] = v0;
         this.int16[o2 + 1] = v1;
@@ -742,10 +742,10 @@ class StructArrayLayout2f1f2i16 extends StructArray implements IStructArrayLayou
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4);
+        return this.set(i, v0, v1, v2, v3, v4);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number): number {
         const o4 = i * 4;
         const o2 = i * 8;
         this.float32[o4 + 0] = v0;
@@ -780,10 +780,10 @@ class StructArrayLayout2f2f1f2i24 extends StructArray implements IStructArrayLay
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
         const o4 = i * 6;
         const o2 = i * 12;
         this.float32[o4 + 0] = v0;
@@ -817,10 +817,10 @@ class StructArrayLayout2ub4f20 extends StructArray implements IStructArrayLayout
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5);
+        return this.set(i, v0, v1, v2, v3, v4, v5);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
         const o1 = i * 20;
         const o4 = i * 5;
         this.uint8[o1 + 0] = v0;
@@ -852,10 +852,10 @@ class StructArrayLayout3ui6 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2);
+        return this.set(i, v0, v1, v2);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number): number {
+    override set(i: number, v0: number, v1: number, v2: number): number {
         const o2 = i * 3;
         this.uint16[o2 + 0] = v0;
         this.uint16[o2 + 1] = v1;
@@ -895,10 +895,10 @@ class StructArrayLayout3i2f2ui3ul3ui2f3ub1ul1i1ub60 extends StructArray implemen
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number, v16: number, v17: number, v18: number, v19: number, v20: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number, v16: number, v17: number, v18: number, v19: number, v20: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number, v16: number, v17: number, v18: number, v19: number, v20: number): number {
         const o2 = i * 30;
         const o4 = i * 15;
         const o1 = i * 60;
@@ -955,10 +955,10 @@ class StructArrayLayout2f9i15ui1ul4f1ub1ui80 extends StructArray implements IStr
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number, v16: number, v17: number, v18: number, v19: number, v20: number, v21: number, v22: number, v23: number, v24: number, v25: number, v26: number, v27: number, v28: number, v29: number, v30: number, v31: number, v32: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number, v16: number, v17: number, v18: number, v19: number, v20: number, v21: number, v22: number, v23: number, v24: number, v25: number, v26: number, v27: number, v28: number, v29: number, v30: number, v31: number, v32: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number, v16: number, v17: number, v18: number, v19: number, v20: number, v21: number, v22: number, v23: number, v24: number, v25: number, v26: number, v27: number, v28: number, v29: number, v30: number, v31: number, v32: number): number {
         const o4 = i * 20;
         const o2 = i * 40;
         const o1 = i * 80;
@@ -1018,10 +1018,10 @@ class StructArrayLayout6f24 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5);
+        return this.set(i, v0, v1, v2, v3, v4, v5);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number): number {
         const o4 = i * 6;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -1052,10 +1052,10 @@ class StructArrayLayout5f20 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4);
+        return this.set(i, v0, v1, v2, v3, v4);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number): number {
         const o4 = i * 5;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -1085,10 +1085,10 @@ class StructArrayLayout7f28 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number): number {
         const o4 = i * 7;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -1120,10 +1120,10 @@ class StructArrayLayout11f44 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number): number {
         const o4 = i * 11;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -1159,10 +1159,10 @@ class StructArrayLayout9f36 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7, v8);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6, v7, v8);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number): number {
         const o4 = i * 9;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -1196,10 +1196,10 @@ class StructArrayLayout2f8 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1);
+        return this.set(i, v0, v1);
     }
 
-    override emplace(i: number, v0: number, v1: number): number {
+    override set(i: number, v0: number, v1: number): number {
         const o4 = i * 2;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -1229,10 +1229,10 @@ class StructArrayLayout1ul2ui1ul12 extends StructArray implements IStructArrayLa
     override emplaceBack(v0: number, v1: number, v2: number, v3: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3);
+        return this.set(i, v0, v1, v2, v3);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number): number {
         const o4 = i * 3;
         const o2 = i * 6;
         this.uint32[o4 + 0] = v0;
@@ -1262,10 +1262,10 @@ class StructArrayLayout1ui2 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0);
+        return this.set(i, v0);
     }
 
-    override emplace(i: number, v0: number): number {
+    override set(i: number, v0: number): number {
         const o2 = i * 1;
         this.uint16[o2 + 0] = v0;
         return i;
@@ -1291,10 +1291,10 @@ class StructArrayLayout4b4 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3);
+        return this.set(i, v0, v1, v2, v3);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number): number {
         const o1 = i * 4;
         this.int8[o1 + 0] = v0;
         this.int8[o1 + 1] = v1;
@@ -1323,10 +1323,10 @@ class StructArrayLayout16f64 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15);
+        return this.set(i, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15);
     }
 
-    override emplace(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number): number {
+    override set(i: number, v0: number, v1: number, v2: number, v3: number, v4: number, v5: number, v6: number, v7: number, v8: number, v9: number, v10: number, v11: number, v12: number, v13: number, v14: number, v15: number): number {
         const o4 = i * 16;
         this.float32[o4 + 0] = v0;
         this.float32[o4 + 1] = v1;
@@ -1367,10 +1367,10 @@ class StructArrayLayout1i2 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0);
+        return this.set(i, v0);
     }
 
-    override emplace(i: number, v0: number): number {
+    override set(i: number, v0: number): number {
         const o2 = i * 1;
         this.int16[o2 + 0] = v0;
         return i;
@@ -1395,10 +1395,10 @@ class StructArrayLayout1ub1 extends StructArray implements IStructArrayLayout {
     override emplaceBack(v0: number): number {
         const i = this.length;
         this.resize(i + 1);
-        return this.emplace(i, v0);
+        return this.set(i, v0);
     }
 
-    override emplace(i: number, v0: number): number {
+    override set(i: number, v0: number): number {
         const o1 = i * 1;
         this.uint8[o1 + 0] = v0;
         return i;
