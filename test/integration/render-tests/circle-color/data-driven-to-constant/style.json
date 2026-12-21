@@ -1,0 +1,32 @@
+{
+  "description": "A circle turns red immediately when a constant replaces its data-driven color.",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 32,
+      "height": 32,
+      "operations": [
+        ["setPaintProperty", "circle", "circle-color", "red"]
+      ]
+    }
+  },
+  "sources": {
+    "point": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {"color": "blue"},
+        "geometry": {"type": "Point", "coordinates": [0, 0]}
+      }
+    }
+  },
+  "layers": [{
+    "id": "circle",
+    "type": "circle",
+    "source": "point",
+    "paint": {
+      "circle-color": ["get", "color"],
+      "circle-color-transition": {"duration": 300}
+    }
+  }]
+}

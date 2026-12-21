@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Fix a crash when `setPaintProperty` replaces a data-driven color with a constant.
 - Compute frame-wide shader uniforms once per frame and reduce redundant per-draw uniform work.
 - Fix feature state updates after removing import.
 - Fix `setFreeCameraOptions` not placing the camera where requested on the globe, for example when jumping from a zoomed-out globe to a camera zoomed in enough to switch to mercator, or near the poles.

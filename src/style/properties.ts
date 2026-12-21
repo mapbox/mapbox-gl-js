@@ -183,10 +183,8 @@ export function possiblyEvaluateTransition<T, R>(
         // Transition from prior value is now complete.
         state.prior = null;
         return finalValue;
-    } else if (state.value.isDataDriven()) {
-        // Transitions to data-driven properties are not supported.
-        // We snap immediately to the data-driven value so that, when we perform layout,
-        // we see the data-driven function and can use it to populate vertex buffers.
+    } else if (state.value.isDataDriven() || prior.value.isDataDriven()) {
+        // Snap in both directions so the paint value matches the new tile's attributes or uniforms.
         state.prior = null;
         return finalValue;
     } else if (now < state.begin) {

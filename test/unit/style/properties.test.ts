@@ -104,6 +104,18 @@ describe('paint transitions', () => {
         expect(layer.paint.get('circle-radius').evaluate({properties: {r: 7}}, {})).toEqual(7);
     });
 
+    test('snaps from a data-driven value even during a transition delay', () => {
+        const layer = createStyleLayer({id: 'circle', type: 'circle', source: 's', paint: {'circle-radius': ['get', 'r']}});
+        layer.updateTransitions({transition: {}, now: 0});
+        layer.recalculate(new EvaluationParameters(0, {now: 0}), []);
+
+        setPaint(layer, 'circle-radius', 9, 0, 100, 50);
+        layer.recalculate(new EvaluationParameters(0, {now: 25}), []);
+
+        expect(layer.paint.get('circle-radius').constantOr(null)).toEqual(9);
+        expect(layer.hasTransition()).toEqual(false);
+    });
+
     test('ends the transition when snapping to a data-driven value', () => {
         const layer = createStyleLayer({id: 'circle', type: 'circle', source: 's', paint: {'circle-radius': 1}});
         layer.updateTransitions({transition: {}, now: 0});
