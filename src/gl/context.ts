@@ -366,7 +366,8 @@ class Context {
             this.depthTest.set(true);
             this.depthFunc.set(depthMode.func);
             this.depthMask.set(depthMode.mask);
-            this.depthRange.set(depthMode.range);
+            // Undo any depth range set for or by a custom layer.
+            this.depthRange.set([0, 1]);
         }
     }
 

@@ -580,8 +580,8 @@ function drawLineTiles(painter: Painter, sourceCache: SourceCache, layer: LineSt
         }
     };
 
-    let depthMode = painter.depthModeForSublayer(0, DepthMode.ReadOnly);
-    const depthModeFor3D = new DepthMode(painter.depthOcclusion ? gl.GREATER : gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    let depthMode = painter.depthModeFor2D();
+    const depthModeFor3D = new DepthMode(painter.depthOcclusion ? gl.GREATER : gl.LEQUAL, DepthMode.ReadOnly);
 
     if (layer.hasNonElevatedBuckets) {
         const terrainEnabledImmediateMode = !isDraping && painter.terrain;

@@ -157,17 +157,9 @@ float elevation(vec2 apos) {
 
     uniform highp sampler2D u_depth;
     #pragma mapbox: frame-uniform highp vec2 u_depth_size_inv;
-    #pragma mapbox: frame-uniform highp vec2 u_depth_range_unpack;
     #pragma mapbox: frame-uniform highp float u_occluder_half_size;
     #pragma mapbox: frame-uniform highp float u_occlusion_depth_offset;
 
-    float unpack_depth(float depth) {
-        return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);
-    }
-
-    vec4 unpack_depth4(vec4 depth) {
-        return depth_range_to_native_ndc_z(depth, u_depth_range_unpack);
-    }
 
     highp vec2 occlusionDepthUv(highp vec2 ndc_xy) {
         return ndc_xy_to_depth_texture_uv(ndc_xy);
@@ -183,7 +175,7 @@ float elevation(vec2 apos) {
     bool isOccluded(vec4 frag) {
         vec3 coord = frag.xyz / frag.w;
         highp vec2 uv = occlusionDepthUv(coord.xy);
-        float depth = unpack_depth(texture(u_depth, uv).r);
+        float depth = storage_depth_to_native_ndc_z(texture(u_depth, uv).r);
 
         return coord.z + occlusion_depth_bias > depth;
     }
@@ -198,7 +190,7 @@ float elevation(vec2 apos) {
             texture(u_depth, uv - df.zy).r,
             texture(u_depth, uv + df.zy).r
         );
-        return unpack_depth4(depth);
+        return storage_depth_to_native_ndc_z(depth);
     }
 
     // Used by symbols layer
@@ -217,7 +209,7 @@ float elevation(vec2 apos) {
 
         for (int y = 0; y < NY; ++y) {
             for (int x = 0; x < NX; ++x) {
-                highp float depth = unpack_depth(texture(u_depth, uv - df + vec2(float(x) * oneStep.x, float(y) * oneStep.y)).r);
+                highp float depth = storage_depth_to_native_ndc_z(texture(u_depth, uv - df + vec2(float(x) * oneStep.x, float(y) * oneStep.y)).r);
 
                 res += 1.0 - clamp(occlusion_fade_slope(coord.z + occlusion_depth_bias - depth), 0.0, 1.0);
             }

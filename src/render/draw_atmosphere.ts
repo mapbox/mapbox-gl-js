@@ -176,7 +176,7 @@ class Atmosphere {
         const context = painter.context;
         const gl = context.gl;
         const tr = painter.transform;
-        const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, [0, 1]);
+        const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly);
 
         const transitionT = globeToMercatorTransition(tr.zoom);
 

@@ -336,8 +336,8 @@ function drawLayerSymbols(
     const hasSortKey = layer.layout.get('symbol-sort-key').constantOr(1) !== undefined;
     let sortFeaturesByKey = false;
 
-    const depthModeForLayer = painter.depthModeForSublayer(0, DepthMode.ReadOnly);
-    const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    const depthModeForLayer = painter.depthModeFor2D();
+    const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly);
     const variablePlacement = layer.layout.get('text-variable-anchor');
     const isGlobeProjection = tr.projection.name === 'globe';
     const tileRenderState: Array<SymbolTileRenderState> = [];

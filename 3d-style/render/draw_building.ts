@@ -208,7 +208,7 @@ function drawGroundEffect(painter: Painter, source: SourceCache, layer: Building
     const gl = painter.context.gl;
     // Depth-test against 3D geometry on the real depth buffer. Push the ground quads away
     // from the camera so roofs at height 0 win instead of z-fighting.
-    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly);
     painter.context.setPolygonOffset(true, 0, 4);
 
     const attenuation = lerp(0.1, 3, attenuationFactor);
@@ -365,7 +365,7 @@ function draw(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, 
         const floodLightGroundAttenuation = layer.paint.get('building-flood-light-ground-attenuation');
         const floodLightEnabled = floodLightIntensity > 0;
 
-        const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
+        const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite);
         const twoPass = layer.hasBlended3DDepthPrepass();
 
         // Draws all the buildings into only the depth buffer. No colors are drawn.
@@ -433,7 +433,7 @@ function draw(painter: Painter, source: SourceCache, layer: BuildingStyleLayer, 
             "HAS_ATTRIBUTE_a_bloom_attenuation"
         ];
 
-        const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+        const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly);
         const blendMode = ColorMode.alphaBlended;
 
         drawTiles({

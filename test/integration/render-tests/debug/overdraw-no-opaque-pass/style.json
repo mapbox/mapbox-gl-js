@@ -8,21 +8,70 @@
       "height": 64
     }
   },
-  "center": [0, 0],
+  "center": [
+    0,
+    0
+  ],
   "zoom": 1,
   "sources": {
     "translucent": {
       "type": "geojson",
       "data": {
         "type": "Polygon",
-        "coordinates": [[[-8, -8], [-8, 8], [4, 8], [4, -8], [-8, -8]]]
+        "coordinates": [
+          [
+            [
+              -8,
+              -8
+            ],
+            [
+              -8,
+              8
+            ],
+            [
+              4,
+              8
+            ],
+            [
+              4,
+              -8
+            ],
+            [
+              -8,
+              -8
+            ]
+          ]
+        ]
       }
     },
     "opaque": {
       "type": "geojson",
       "data": {
         "type": "Polygon",
-        "coordinates": [[[-4, -8], [-4, 8], [8, 8], [8, -8], [-4, -8]]]
+        "coordinates": [
+          [
+            [
+              -4,
+              -8
+            ],
+            [
+              -4,
+              8
+            ],
+            [
+              8,
+              8
+            ],
+            [
+              8,
+              -8
+            ],
+            [
+              -4,
+              -8
+            ]
+          ]
+        ]
       }
     }
   },

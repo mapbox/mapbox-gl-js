@@ -30,7 +30,7 @@ function drawSky(painter: Painter, sourceCache: SourceCache, layer: SkyLayer) {
 
     const context = painter.context;
     const type = layer.paint.get('sky-type');
-    const depthMode = new DepthMode(context.gl.LEQUAL, DepthMode.ReadOnly, [0, 1]);
+    const depthMode = new DepthMode(context.gl.LEQUAL, DepthMode.ReadOnly);
     const temporalOffset = (painter.frameCounter / 1000.0) % 1;
 
     if (type === 'atmosphere') {

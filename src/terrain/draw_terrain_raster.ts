@@ -158,7 +158,7 @@ function drawTerrainForGlobe(painter: Painter, terrain: Terrain, sourceCache: So
     };
 
     const colorMode = painter.colorModeForRenderPass();
-    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
+    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite);
     vertexMorphing.update(now);
     const sharedBuffers = painter.globeSharedBuffers;
     const globeMatrix = Float32Array.from(tr.globeMatrix);
@@ -304,7 +304,7 @@ function drawTerrainRaster(painter: Painter, terrain: Terrain, sourceCache: Sour
         };
 
         const colorMode = painter.colorModeForRenderPass();
-        const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
+        const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite);
         vertexMorphing.update(now);
         const tr = painter.transform;
         const skirt = skirtHeight(tr.zoom, terrain.exaggeration(), terrain.sourceCache._source.tileSize);

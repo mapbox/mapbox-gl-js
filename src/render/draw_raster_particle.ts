@@ -497,7 +497,7 @@ function renderTextureToMap(painter: Painter, sourceCache: SourceCache, layer: R
         painter.uploadCommonUniforms(context, program, unwrappedTileID);
 
         if (isGlobeProjection) {
-            const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+            const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly);
             const skirtHeightValue = 0;
             const sharedBuffers = painter.globeSharedBuffers;
             if (sharedBuffers) {
@@ -508,7 +508,7 @@ function renderTextureToMap(painter: Painter, sourceCache: SourceCache, layer: R
                 program.draw(painter, gl.TRIANGLES, depthMode, stencilMode, ColorMode.alphaBlended, painter.renderElevatedRasterBackface ? CullFaceMode.frontCCW : CullFaceMode.backCCW, uniformValues, layer.id, buffer, indexBuffer, segments);
             }
         } else {
-            const depthMode = painter.depthModeForSublayer(0, DepthMode.ReadOnly);
+            const depthMode = painter.depthModeFor2D();
             const stencilMode = stencilModes[coord.overscaledZ];
             const {tileBoundsBuffer, tileBoundsIndexBuffer, tileBoundsSegments} = painter.getTileBoundsBuffers(tile);
 

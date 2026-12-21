@@ -41,6 +41,8 @@ export const GL_NATIVE_ONLY_DEFINES: ReadonlyArray<string> = Object.freeze([
     // Native-only indicator cutout.
     'INDICATOR_CUTOUT',
     'PAINT_TABLE',
+    // Native-only location indicator depth compression.
+    'DEPTH_COMPRESS',
     // Guards native-specific code paths in shared GLSL.
     'NATIVE'
 ]);

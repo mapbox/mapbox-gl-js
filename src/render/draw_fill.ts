@@ -125,7 +125,7 @@ function drawFillTiles(params: DrawFillParams, elevatedGeometry: boolean, multip
     const renderElevatedRoads = activeElevationType === 'road';
     const shadowRenderer = params.painter.shadowRenderer;
     const renderWithShadows = renderElevatedRoads && !!shadowRenderer && shadowRenderer.enabled;
-    const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly);
 
     const image = patternProperty && patternProperty.constantOr(1);
     const isDraping = painter.terrain && painter.terrain.renderingToTexture;
@@ -287,7 +287,7 @@ function drawFillTiles(params: DrawFillParams, elevatedGeometry: boolean, multip
     };
 
     if (painter.renderPass === 'translucent') {
-        const depthMode = painter.depthModeForSublayer(1, DepthMode.ReadOnly);
+        const depthMode = painter.depthModeFor2D();
         draw(depthMode, false);
     }
 
@@ -301,7 +301,7 @@ function drawFillTiles(params: DrawFillParams, elevatedGeometry: boolean, multip
         // or stroke color is translucent. If we wouldn't clip to outside
         // the current shape, some pixels from the outline stroke overlapped
         // the (non-antialiased) fill.
-        const depthMode = painter.depthModeForSublayer(layer.getPaintProperty('fill-outline-color') ? 2 : 0, DepthMode.ReadOnly);
+        const depthMode = painter.depthModeFor2D();
         draw(depthMode, true);
     }
 }

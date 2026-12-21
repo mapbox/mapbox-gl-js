@@ -57,8 +57,8 @@ function drawCircles(painter: Painter, sourceCache: SourceCache, layer: CircleSt
 
     const terrainEnabled = !!(painter.terrain && painter.terrain.enabled);
     const elevationReference = layer.layout.get('circle-elevation-reference');
-    const depthModeForLayer = painter.depthModeForSublayer(0, DepthMode.ReadOnly);
-    const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    const depthModeForLayer = painter.depthModeFor2D();
+    const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly);
     const depthMode = elevationReference !== 'none' && !terrainEnabled ? depthModeFor3D : depthModeForLayer;
 
     // Turn off stencil testing to allow circles to be drawn across boundaries,

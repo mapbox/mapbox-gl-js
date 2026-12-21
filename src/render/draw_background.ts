@@ -1,5 +1,4 @@
 import StencilMode from '../gl/stencil_mode';
-import DepthMode from '../gl/depth_mode';
 import CullFaceMode from '../gl/cull_face_mode';
 import Tile from '../source/tile';
 import {
@@ -51,7 +50,7 @@ function drawBackground(painter: Painter, sourceCache: SourceCache, layer: Backg
     if (painter.renderPass !== 'translucent') return;
 
     const stencilMode = StencilMode.disabled;
-    const depthMode = painter.depthModeForSublayer(0, DepthMode.ReadOnly);
+    const depthMode = painter.depthModeFor2D();
 
     const colorMode = painter.colorModeForDrapableLayerRenderPass(emissiveStrength);
     const programName = image ? 'backgroundPattern' : 'background';

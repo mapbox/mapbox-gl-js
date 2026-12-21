@@ -72,6 +72,10 @@ out lowp vec4 v_color_mix;
 out highp float v_depth;
 #endif
 
+#ifdef DEPTH_COMPRESS
+uniform highp float u_depth_scale;
+#endif
+
 #if defined(FEATURE_CUTOUT_VERTEX) || defined(ROUTE_CORRIDOR)
 out highp float v_cutout_factor;
 #endif
@@ -234,7 +238,10 @@ void main() {
     v_depth = gl_Position.z / gl_Position.w;
 #endif
 
-
+#ifdef DEPTH_COMPRESS
+    // After v_depth: terrain occlusion compares against uncompressed depth.
+    gl_Position.z = compress_clip_z_toward_near(gl_Position.z, gl_Position.w, u_depth_scale);
+#endif
 
 #ifdef HAS_ATTRIBUTE_a_normal_4n
 #ifdef MODEL_POSITION_ON_GPU

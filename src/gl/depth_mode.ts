@@ -1,20 +1,18 @@
-import type {DepthFuncType, DepthMaskType, DepthRangeType} from './types';
+import type {DepthFuncType, DepthMaskType} from './types';
 
 const ALWAYS = 0x0207;
 
 class DepthMode {
     func: DepthFuncType;
     mask: DepthMaskType;
-    range: DepthRangeType;
 
     // DepthMask enums
     static ReadOnly: boolean;
     static ReadWrite: boolean;
 
-    constructor(depthFunc: DepthFuncType, depthMask: DepthMaskType, depthRange: DepthRangeType) {
+    constructor(depthFunc: DepthFuncType, depthMask: DepthMaskType) {
         this.func = depthFunc;
         this.mask = depthMask;
-        this.range = depthRange;
     }
 
     static disabled: Readonly<DepthMode>;
@@ -23,6 +21,6 @@ class DepthMode {
 DepthMode.ReadOnly = false;
 DepthMode.ReadWrite = true;
 
-DepthMode.disabled = new DepthMode(ALWAYS, DepthMode.ReadOnly, [0, 1]);
+DepthMode.disabled = new DepthMode(ALWAYS, DepthMode.ReadOnly);
 
 export default DepthMode;

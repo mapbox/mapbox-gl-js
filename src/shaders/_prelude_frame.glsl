@@ -11,7 +11,6 @@ layout(std140) uniform FrameUniforms {
 
     // Depth occlusion against the depth buffer copy
     highp vec2 u_depth_size_inv;
-    highp vec2 u_depth_range_unpack;
     highp float u_occluder_half_size;
     highp float u_occlusion_depth_offset;
     mediump float u_far_z_cutoff;

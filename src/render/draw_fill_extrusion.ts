@@ -84,7 +84,7 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
 
     if (painter.depthPrepassPhase) {
         if (!rtt) {
-            const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
+            const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite);
             drawExtrusionTiles(painter, source, layer, coords, depthMode, StencilMode.disabled, ColorMode.disabled, conflateLayer);
         }
         PerformanceUtils.measureWithDetails(PerformanceUtils.GROUP_RENDERING, `FillExtrusion.draw(depth-prepass)`, "FillExtrusion", perfStartTime);
@@ -114,7 +114,7 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
         const color = layer.paint.get('fill-extrusion-color').constantOr(Color.white);
 
         if (!rtt && color.a !== 0.0) {
-            const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
+            const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite);
 
             // Fully opaque, unpatterned extrusions write depth and color in a single pass.
             if (opacity === 1 && noPattern) {
@@ -179,7 +179,7 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
             const passImmediate = (aoPass: boolean) => {
                 // Depth-test against 3D geometry on the real depth buffer. Push the ground quads away
                 // from the camera so roofs at height 0 win instead of z-fighting.
-                const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+                const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly);
                 painter.context.setPolygonOffset(true, 0, 4);
                 const t = aoPass ? layer.paint.get('fill-extrusion-ambient-occlusion-ground-attenuation') : layer.paint.get('fill-extrusion-flood-light-ground-attenuation');
 
@@ -220,7 +220,7 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
                 };
 
                 const passDraped = (aoPass: boolean, renderNeighbors: boolean, framebufferCopyTexture?: Texture) => {
-                    const depthMode = painter.depthModeForSublayer(1, DepthMode.ReadOnly, gl.LEQUAL, false);
+                    const depthMode = painter.depthModeFor2D();
                     const t = aoPass ? layer.paint.get('fill-extrusion-ambient-occlusion-ground-attenuation') : layer.paint.get('fill-extrusion-flood-light-ground-attenuation');
 
                     const attenuation = lerp(0.1, 3, t);

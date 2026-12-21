@@ -163,7 +163,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                 depthMode = DepthMode.disabled;
                 projMatrix = coord.projMatrix;
             } else if (renderingWithElevation) {
-                depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
+                depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite);
                 projMatrix = isGlobeProjection ? painter.transform.expandedFarZProjMatrix : painter.transform.calculateProjMatrix(unwrappedTileID, align);
             } else {
                 // Overlapping tiles are deduplicated by the overlap stencil, not by depth.
@@ -301,7 +301,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                     }
                 }
             } else if (renderingElevatedOnGlobe) {
-                depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+                depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly);
                 const sharedBuffers = painter.globeSharedBuffers;
                 if (sharedBuffers) {
                     if (isElevationReferenceTerrainGroundLevel) {
@@ -323,7 +323,7 @@ function drawRaster(painter: Painter, sourceCache: SourceCache, layer: RasterSty
                     program.draw(painter, gl.TRIANGLES, depthMode, (elevatedStencilMode || stencilMode)!, painter.colorModeForRenderPass(), cullFaceMode, uniformValues, layer.id, buffer, indexBuffer, segments);
                 }
             } else if (renderingElevatedOnTerrain) {
-                depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+                depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly);
 
                 painter.terrain.setupElevationDraw(tile, program);
                 painter.uploadCommonUniforms(context, program, tile.tileID.toUnwrapped());
@@ -420,7 +420,7 @@ function drawPole(rasterElevation: number, isNorth: boolean, coord: OverscaledTi
     const defines = rasterConfig.defines;
     defines.push("GLOBE_POLES");
 
-    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
+    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite);
     const projMatrix = painter.transform.expandedFarZProjMatrix;
     const normalizeMatrix = Float32Array.from(globeNormalizeECEF(globeTileBounds(new CanonicalTileID(0, 0, 0))));
     const fade = {opacity: 1, mix: 0};

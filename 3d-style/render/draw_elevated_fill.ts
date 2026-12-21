@@ -47,7 +47,7 @@ export function drawElevatedStructures(params: DrawFillParams) {
     const programName = 'elevatedStructures';
     const shadowRenderer = params.painter.shadowRenderer;
     const renderWithShadows = !!shadowRenderer && shadowRenderer.enabled;
-    const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    const depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadOnly);
 
     const draw = (drawBridges: boolean) => {
         for (const coord of coords) {
@@ -213,8 +213,8 @@ export function drawDepthPrepass(painter: Painter, sourceCache: SourceCache | un
     // Step 2 (Reset):      Carve "see-through" holes to the ground by lifting undergound polygons (excluding tunnels)
     //                      to the ground plane (z=0) and setting depth value to maximum.
     // Step 3 (Geometry):   Render road geometries to the depth buffer
-    const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
-    const depthModeReset = new DepthMode(painter.context.gl.GREATER, DepthMode.ReadWrite, painter.depthRangeFor3D);
+    const depthModeFor3D = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite);
+    const depthModeReset = new DepthMode(painter.context.gl.GREATER, DepthMode.ReadWrite);
     const depthBias = computeDepthBias(painter.transform);
     const cameraMercPos = painter.transform.getFreeCameraOptions().position;
 
@@ -293,7 +293,7 @@ export function drawGroundShadowMask(painter: Painter, sourceCache: SourceCache 
     assert(!(painter.terrain && painter.terrain.enabled));
 
     const gl = painter.context.gl;
-    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly);
     const stencilMode = new StencilMode({func: gl.ALWAYS, mask: 0xFF}, 0xFF, 0xFF, gl.KEEP, gl.KEEP, gl.REPLACE);
     const cameraMercPos = painter.transform.getFreeCameraOptions().position;
     // Link lazily (below) and reuse across tiles; stays unlinked while the mask has no geometry to draw.

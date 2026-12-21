@@ -513,7 +513,7 @@ class Program<Us extends UniformBindings> {
         // Debug wireframe uses premultiplied alpha blending (alpha channel is left unchanged)
         context.setColorMode(new ColorMode([gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE],
             Color.transparent, [true, true, true, false]));
-        context.setDepthMode(new DepthMode(depthMode.func === gl.LESS ? gl.LEQUAL : depthMode.func, DepthMode.ReadOnly, depthMode.range));
+        context.setDepthMode(new DepthMode(depthMode.func === gl.LESS ? gl.LEQUAL : depthMode.func, DepthMode.ReadOnly));
         context.setStencilMode(StencilMode.disabled);
 
         const stats = context.performanceStatistics;

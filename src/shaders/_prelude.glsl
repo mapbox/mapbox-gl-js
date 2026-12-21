@@ -22,15 +22,17 @@
 // window: pixel coordinates with (0,0) at the native framebuffer origin
 
 #ifdef CLIP_ZERO_TO_ONE
+#define storage_depth_to_native_ndc_z(z01) (z01)
 #define native_ndc_z_to_storage_depth(ndc_z) (ndc_z)
 #define native_clip_z_to_cutoff_depth(clip_z, clip_w) ((clip_z) * 2.0 - (clip_w))
 #define native_depth_epsilon(eps) ((eps) * 0.5)
-#define depth_range_to_native_ndc_z(z01, unpack) (((z01) * (unpack).x + (unpack).y) * 0.5 + 0.5)
+#define compress_clip_z_toward_near(clip_z, clip_w, s) ((clip_z) * (s))
 #else
+#define storage_depth_to_native_ndc_z(z01) ((z01) * 2.0 - 1.0)
 #define native_ndc_z_to_storage_depth(ndc_z) ((ndc_z) * 0.5 + 0.5)
 #define native_clip_z_to_cutoff_depth(clip_z, clip_w) (clip_z)
 #define native_depth_epsilon(eps) (eps)
-#define depth_range_to_native_ndc_z(z01, unpack) ((z01) * (unpack).x + (unpack).y)
+#define compress_clip_z_toward_near(clip_z, clip_w, s) (((clip_z) + (clip_w)) * (s) - (clip_w))
 #endif
 
 #ifdef VIEWPORT_ORIGIN_TOP_LEFT

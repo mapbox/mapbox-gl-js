@@ -206,7 +206,7 @@ export class ShadowRenderer {
         this._cascades = [];
         this._groundShadowTiles = [];
         this._receivers = new ShadowReceivers();
-        this._depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite, [0, 1]);
+        this._depthMode = new DepthMode(painter.context.gl.LEQUAL, DepthMode.ReadWrite);
         this._uniformValues = defaultShadowUniformValues();
         this._fadeRange = [0, 0];
         this._shadowIntensity = 0;
@@ -488,7 +488,7 @@ export class ShadowRenderer {
             baseDefines.push('NORMAL_OFFSET');
         }
 
-        const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+        const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadOnly);
         const stencilMode = new StencilMode({func: gl.EQUAL, mask: 0xFF}, 0x00, 0xFF, gl.KEEP, gl.KEEP, gl.KEEP);
 
         for (const id of this._groundShadowTiles) {

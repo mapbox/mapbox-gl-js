@@ -32,7 +32,7 @@ void main() {
 
     highp float cutoutFactor = get_cutout_factors(gl_FragCoord).y;
     highp float cutoutDepthNDC = sample_cutout_depth_bilinear(u_cutout_depth_image, uv);
-    highp float fragDepthNDC = gl_FragCoord.z / u_feature_cutout_params.w;
+    highp float fragDepthNDC = gl_FragCoord.z;
     // Prevent cutting above ground
     highp float groundThreshold = -0.001;
     highp float groundLimit = clamp((fragDepthNDC + groundThreshold - cutoutDepthNDC) / groundThreshold + 0.5, 0.0, 1.0);

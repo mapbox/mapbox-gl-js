@@ -84,7 +84,6 @@ import type VertexBuffer from '../gl/vertex_buffer';
 import type GlyphManager from './glyph_manager';
 import type {ContextOptions} from '../gl/context';
 import type {CutoffParams} from '../render/cutoff';
-import type {DepthRangeType, DepthMaskType, DepthFuncType} from '../gl/types';
 import type {LightOverrides, LightsUniformsType} from '../../3d-style/render/lights';
 import type {FogUniformsType} from '../render/fog';
 import type {OverscaledTileID, UnwrappedTileID} from '../source/tile_id';
@@ -98,7 +97,7 @@ import type {IDevTools} from '../ui/control/devtools';
 import type {ShadowCullCache} from './draw_fill_extrusion';
 import type {ActiveClip, ClipDescription, ClipIndex} from '../../3d-style/source/clip_index';
 
-export type RenderPass = 'offscreen' | 'opaque' | 'translucent' | 'sky' | 'shadow' | 'light-beam';
+export type RenderPass = 'offscreen' | 'translucent' | 'sky' | 'shadow' | 'light-beam';
 export type DepthPrePass = 'initialize' | 'reset' | 'geometry';
 export type EmissiveMode = 'constant' | 'dual-source-blending' | 'mrt-fallback' | 'mrt-full-rgba';
 export type EmissiveColorPrecision = 'approximate' | 'exact';
@@ -260,7 +259,6 @@ class Painter {
     glyphManager!: GlyphManager;
     modelManager!: ModelManager;
     buildingTileBorderManager?: InstanceType<NonNullable<typeof HD.BuildingTileBorderManager>>;
-    depthRangeFor3D!: DepthRangeType;
     depthOcclusion!: boolean;
     frcCoverageSnapshot: FrcCoverageSnapshot | null;
     elevationCoverageSnapshot: ElevationCoverageSnapshot | null;
@@ -270,7 +268,7 @@ class Painter {
     // Lazy-constructed when the HD chunk loads (HD.FrcCoverageRenderer).
     // Null when SD-HD conflation is not in use and HD hasn't been loaded.
     frcCoverageRenderer: FrcCoverageRenderer | null;
-    opaquePassCutoff!: number;
+    firstLayer3D!: number;
     frameCounter: number;
     frameTimeDelta: number;
     lastPaintStartTimeStamp: number;
@@ -486,7 +484,7 @@ class Painter {
         this.renderDefaultSouthPole = true;
         this.layersWithOcclusionOpacity = [];
 
-        // Unpacks to the far plane, so nothing is occluded without a depth copy.
+        // Far plane depth, so nothing is occluded when no depth was captured.
         const emptyDepth = new RGBAImage({width: 1, height: 1}, Uint8Array.of(255, 255, 255, 255));
         this.emptyDepthTexture = new Texture(this.context, emptyDepth, gl.RGBA8);
 
@@ -887,8 +885,6 @@ class Painter {
             const a = 1 / numOverdrawSteps;
 
             return new ColorMode([gl.CONSTANT_COLOR, gl.ONE, gl.CONSTANT_COLOR, gl.ONE], new Color(a, a, a, 0), [true, true, true, true]);
-        } else if (this.renderPass === 'opaque') {
-            return ColorMode.unblended;
         } else {
             return ColorMode.alphaBlended;
         }
@@ -923,18 +919,10 @@ class Painter {
         }
     }
 
-    /*
-     * 2D layers are ordered by draw order only and never touch the depth buffer.
-     * The parameters are kept for call-site compatibility and ignored.
-     */
-    depthModeForSublayer(
-        _n: number,
-        _mask: DepthMaskType,
-        _func?: DepthFuncType | null,
-        _skipOpaquePassCutoff: boolean = false,
-    ): Readonly<DepthMode> {
+    // 2D layers ignore depth, except for the occlusion-aware ones drawn in the depth-occlusion pass.
+    depthModeFor2D(): Readonly<DepthMode> {
         if (this.depthOcclusion) {
-            return new DepthMode(this.context.gl.GREATER, DepthMode.ReadOnly, this.depthRangeFor3D);
+            return new DepthMode(this.context.gl.GREATER, DepthMode.ReadOnly);
         }
         return DepthMode.disabled;
     }
@@ -1217,7 +1205,7 @@ class Painter {
         // The longest cutoff range will be used for cutting shadows if any layer has non-zero cutoffRange
         this.longestCutoffRange = 0.0;
         this.maxFrontCutoffRawStart = 0;
-        this.opaquePassCutoff = Infinity;
+        this.firstLayer3D = Infinity;
         this._lastOcclusionLayer = -1;
         this.layersWithOcclusionOpacity = [];
         for (let i = 0; i < orderedLayers.length; i++) {
@@ -1235,8 +1223,8 @@ class Painter {
                 }
             }
             if (layer.is3D(drapingEnabled)) {
-                if (this.opaquePassCutoff === Infinity) {
-                    this.opaquePassCutoff = i;
+                if (this.firstLayer3D === Infinity) {
+                    this.firstLayer3D = i;
                 }
                 this._lastOcclusionLayer = i;
             }
@@ -1259,9 +1247,9 @@ class Painter {
 
         if (this.terrain) {
             this.terrain.updateTileBinding(coordsDescendingSymbol);
-            // All render to texture is done in translucent pass to remove need
-            // for depth buffer allocation per tile.
-            this.opaquePassCutoff = 0;
+            // 2D custom layers below the first 3D layer get their depth pinned just in front of the far plane,
+            // so they can't occlude 3D layers drawn after them. With terrain, none of them counts as below 3D.
+            this.firstLayer3D = 0;
 
             // Calling updateTileBinding() has possibly changed drape first layer order.
             layerIds = getLayerIds();
@@ -1360,8 +1348,6 @@ class Painter {
 
         // Following line is billing related code. Do not change. See LICENSE.txt
         if (!isMapAuthenticated(this.context.gl)) return;
-
-        this.depthRangeFor3D = [0, 1];
 
         this._uploadFrameUniforms();
 
@@ -2037,9 +2023,6 @@ class Painter {
 
         // The depth copy is made at this size in blitDepth().
         frame.set('u_depth_size_inv', [1 / Math.ceil(this.width), 1 / Math.ceil(this.height)]);
-        // -1.0 + 2.0 * (depth - u_depth_range.x) / (u_depth_range.y - u_depth_range.x)
-        const [near, far] = this.depthRangeFor3D;
-        frame.set('u_depth_range_unpack', [2 / (far - near), -1 - 2 * near / (far - near)]);
         frame.set('u_occluder_half_size', this.occlusionParams.occluderSize * 0.5);
         frame.set('u_occlusion_depth_offset', this.occlusionParams.depthOffset);
         frame.set('u_far_z_cutoff', tr._farZ);

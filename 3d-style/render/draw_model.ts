@@ -259,7 +259,7 @@ function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLay
 
     assert(opacity > 0);
     const context = painter.context;
-    const depthMode = new DepthMode(context.gl.LEQUAL, sortedMesh.isLightMesh ? DepthMode.ReadOnly : DepthMode.ReadWrite, painter.depthRangeFor3D);
+    const depthMode = new DepthMode(context.gl.LEQUAL, sortedMesh.isLightMesh ? DepthMode.ReadOnly : DepthMode.ReadWrite);
     const tr = painter.transform;
 
     const mesh = sortedMesh.mesh;
@@ -549,10 +549,6 @@ function evaluateFeatureStateForMaterialOverrides(layer: ModelStyleLayer, featur
 }
 
 function drawModels(painter: Painter, sourceCache: SourceCache, layer: ModelStyleLayer, coords: Array<OverscaledTileID>) {
-    if (painter.renderPass === 'opaque') {
-        return;
-    }
-
     // early return if totally transparent
     const opacity = layer.paint.get('model-opacity').constantOr(1.0);
 
@@ -1006,7 +1002,7 @@ function drawInstancedNode(painter: Painter, layer: ModelStyleLayer, layerValues
     const context = painter.context;
     const isShadowPass = painter.renderPass === 'shadow';
     const shadowRenderer = painter.shadowRenderer;
-    const depthMode = isShadowPass && shadowRenderer ? shadowRenderer.getShadowPassDepthMode() : new DepthMode(context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
+    const depthMode = isShadowPass && shadowRenderer ? shadowRenderer.getShadowPassDepthMode() : new DepthMode(context.gl.LEQUAL, DepthMode.ReadWrite);
     const affectedByFog = painter.isTileAffectedByFog(coord);
 
     const isGlobe = painter.transform.projection.name === 'globe';
@@ -1164,8 +1160,8 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
     const isShadowPass = painter.renderPass === 'shadow';
     const layerFogMatrix = fog && !isShadowPass ? fogBaseMatrix(tr) : null;
 
-    const depthModeRW = new DepthMode(context.gl.LEQUAL, DepthMode.ReadWrite, painter.depthRangeFor3D);
-    const depthModeRO = new DepthMode(context.gl.LEQUAL, DepthMode.ReadOnly, painter.depthRangeFor3D);
+    const depthModeRW = new DepthMode(context.gl.LEQUAL, DepthMode.ReadWrite);
+    const depthModeRO = new DepthMode(context.gl.LEQUAL, DepthMode.ReadOnly);
 
     const aabb = new Aabb([Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]);
     const isLightBeamPass = painter.renderPass === 'light-beam';

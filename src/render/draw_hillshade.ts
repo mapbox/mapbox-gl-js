@@ -38,7 +38,7 @@ function drawHillshade(painter: Painter, sourceCache: SourceCache, layer: Hillsh
         if (tile.needsHillshadePrepare && painter.renderPass === 'offscreen') {
             prepareHillshade(painter, tile, layer);
         } else if (painter.renderPass === 'translucent') {
-            const depthMode = painter.depthModeForSublayer(0, DepthMode.ReadOnly);
+            const depthMode = painter.depthModeFor2D();
             const emissiveStrength = layer.paint.get('hillshade-emissive-strength');
 
             const colorMode = painter.colorModeForDrapableLayerRenderPass(emissiveStrength);
