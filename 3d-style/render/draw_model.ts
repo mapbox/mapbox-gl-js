@@ -254,7 +254,11 @@ function setupMeshDraw(definesValues: Array<string>, dynamicBuffers: Array<Verte
     }
 }
 
-function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLayer, layerValues: ModelLayerUniformValues, modelParameters: ModelParameters, stencilMode: StencilMode, colorMode: ColorMode) {
+// depthOnly selects the depth prepass program: the color pass vertex shader with a fragment shader
+// that keeps only the color pass discards (no shadow sampling, PBR lighting or fog). Both programs
+// get the same defines and uniform values, so they write identical depth and drop identical
+// fragments. The caller still passes the matching disabled color mode.
+function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLayer, layerValues: ModelLayerUniformValues, modelParameters: ModelParameters, stencilMode: StencilMode, colorMode: ColorMode, depthOnly: boolean = false) {
     const opacity = sortedMesh.modelOpacity;
 
     assert(opacity > 0);
@@ -307,7 +311,7 @@ function drawMesh(sortedMesh: SortedMesh, painter: Painter, layer: ModelStyleLay
         programOptions.defines!.push('RENDER_CUTOFF');
     }
 
-    const program = painter.getOrCreateProgram('model', programOptions);
+    const program = painter.getOrCreateProgram(depthOnly ? 'modelDepthPrepass' : 'model', programOptions);
 
     const uniformValues = modelUniformValues(
         sortedMesh.worldViewProjection,
@@ -722,7 +726,7 @@ function drawSortedMeshes(painter: Painter, layer: ModelStyleLayer, transparentM
     for (const opaqueMesh of opaqueMeshes) {
         if (opaqueMesh.modelOpacity !== 1.0) {
             // If we have layer opacity draw with two passes opaque meshes
-            drawMesh(opaqueMesh, painter, layer, layerValues, modelParametersVector[opaqueMesh.modelIndex]!, StencilMode.disabled, ColorMode.disabled);
+            drawMesh(opaqueMesh, painter, layer, layerValues, modelParametersVector[opaqueMesh.modelIndex]!, StencilMode.disabled, ColorMode.disabled, true);
             needsStencilClear = true;
         }
     }
@@ -1531,10 +1535,22 @@ function drawBatchedModels(painter: Painter, source: SourceCache, layer: ModelSt
                         }
 
                         if (!isLight && (nodeInfo.hasTranslucentParts || opacity < 1.0)) {
-
-                            program.draw(painter, context.gl.TRIANGLES, depthModeRW, StencilMode.disabled, ColorMode.disabled, CullFaceMode.backCCW,
+                            // Depth-only pass with the prepass program: same vertex shader, defines and
+                            // values as the color draw below, but a fragment shader with only the discards
+                            // (no shadow sampling or PBR), so the depth it writes matches what the color
+                            // pass keeps.
+                            const depthProgram = painter.getOrCreateProgram('modelDepthPrepass', programOptions);
+                            if (shadowRenderer && shadowRenderer.enabled) {
+                                // The shared vertex shader reads the light matrices; the values were
+                                // computed for the color program above.
+                                depthProgram.setShadowUniformValues(context, shadowRenderer.getShadowUniformValues());
+                            }
+                            painter.uploadCommonUniforms(context, depthProgram, null, nodeFogMatrix);
+                            if (partStyleUBO) {
+                                partStyleUBO.bind(context, depthProgram.program);
+                            }
+                            depthProgram.draw(painter, context.gl.TRIANGLES, depthModeRW, StencilMode.disabled, ColorMode.disabled, CullFaceMode.backCCW,
                                 uniformValues, layer.id, mesh.vertexBuffer, mesh.indexBuffer, mesh.segments, layer.paint, painter.transform.zoom,
-
                                 undefined, dynamicBuffers);
                         }
 

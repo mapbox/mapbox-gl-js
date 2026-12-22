@@ -13,6 +13,7 @@ import buildingBloomFrag from './building_bloom.fragment.glsl';
 import buildingBloomVert from './building_bloom.vertex.glsl';
 import buildingDepthFrag from './building_depth.fragment.glsl';
 import buildingDepthVert from './building_depth.vertex.glsl';
+import buildingDepthPrepassFrag from './building_depth_prepass.fragment.glsl';
 import elevatedStructuresDepthFrag from './elevated_structures_depth.fragment.glsl';
 import elevatedStructuresDepthVert from './elevated_structures_depth.vertex.glsl';
 import elevatedStructuresModelFrag from './elevated_structures_model.fragment.glsl';
@@ -39,6 +40,8 @@ export default {
     building: compile(buildingFrag, buildingVert),
     buildingBloom: compile(buildingBloomFrag, buildingBloomVert),
     buildingDepth: compile(buildingDepthFrag, buildingDepthVert),
+    // Depth-only pass of translucent buildings: the color pass vertex shader with a fragment shader that keeps only its discards.
+    buildingDepthPrepass: compile(buildingDepthPrepassFrag, buildingVert),
     rasterParticle: compile(rasterParticleFrag, rasterParticleVert),
     rasterParticleDraw: compile(rasterParticleDrawFrag, rasterParticleDrawVert),
     rasterParticleTexture: compile(rasterParticleTextureFrag, rasterParticleTextureVert),

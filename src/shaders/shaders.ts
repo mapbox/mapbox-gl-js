@@ -39,6 +39,7 @@ import lineBlendReduceFrag from './line_blend_reduce.fragment.glsl';
 import lineBlendReduceVert from './line_blend_reduce.vertex.glsl';
 import fillExtrusionFrag from './fill_extrusion.fragment.glsl';
 import fillExtrusionVert from './fill_extrusion.vertex.glsl';
+import fillExtrusionDepthPrepassFrag from './fill_extrusion_depth_prepass.fragment.glsl';
 import fillExtrusionPatternFrag from './fill_extrusion_pattern.fragment.glsl';
 import fillExtrusionPatternVert from './fill_extrusion_pattern.vertex.glsl';
 import hillshadePrepareFrag from './hillshade_prepare.fragment.glsl';
@@ -165,6 +166,8 @@ export default {
     lineBlendComposite: compile(lineBlendCompositeFrag, lineBlendCompositeVert),
     lineBlendReduce: compile(lineBlendReduceFrag, lineBlendReduceVert),
     fillExtrusion: compile(fillExtrusionFrag, fillExtrusionVert),
+    // Depth-only pass of translucent extrusions: the color pass vertex shader with a fragment shader that keeps only its discards.
+    fillExtrusionDepthPrepass: compile(fillExtrusionDepthPrepassFrag, fillExtrusionVert),
     fillExtrusionPattern: compile(fillExtrusionPatternFrag, fillExtrusionPatternVert),
     hillshadePrepare: compile(hillshadePrepareFrag, hillshadePrepareVert),
     hillshade: compile(hillshadeFrag, hillshadeVert),

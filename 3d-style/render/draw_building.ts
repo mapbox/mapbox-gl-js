@@ -141,19 +141,24 @@ function drawTiles(params: DrawParams) {
 
             uniformValues = buildingUniformValues(matrix, normalMatrix, params.opacity, params.facadeAOIntensity, cameraPos, bucket.tileToMeter, params.facadeEmissiveChance, params.floodLightColor, params.floodLightIntensity, frontCutoffParams);
 
-            programWithoutFacades =  painter.getOrCreateProgram('building',
-                {config: programConfiguration, defines: tileDefines, overrideFog: false});
-
-            // Use cheaper non-facade shader for depth-only pass (used by two pass translucent rendering)
             if (params.depthOnly === true) {
-                programWithFacades = programWithoutFacades;
+                // Depth-only pass of the two-pass translucent rendering. The prepass program shares the
+                // vertex shader, defines and uniform values of the color pass, and its fragment shader
+                // keeps only the color pass discards, so it writes depth exactly where the color pass
+                // draws. Facades only affect color, so one program serves both geometries.
+                programWithFacades = programWithoutFacades = painter.getOrCreateProgram('buildingDepthPrepass',
+                    {config: programConfiguration, defines: tileDefines, overrideFog: false});
             } else {
+                programWithoutFacades = painter.getOrCreateProgram('building',
+                    {config: programConfiguration, defines: tileDefines, overrideFog: false});
                 const facadeDefines = tileDefines.concat(["BUILDING_FAUX_FACADE", "HAS_ATTRIBUTE_a_faux_facade_color_emissive"]);
-                programWithFacades =  painter.getOrCreateProgram('building',
-                {config: programConfiguration, defines: facadeDefines, overrideFog: false});
+                programWithFacades = painter.getOrCreateProgram('building',
+                    {config: programConfiguration, defines: facadeDefines, overrideFog: false});
             }
 
             if (shadowRenderer) {
+                // The shared vertex shader reads the light matrices in both passes; only the color pass
+                // fragment shader samples the shadow map.
                 shadowRenderer.setupShadowsFromMatrix(tileMatrix, programWithoutFacades, true);
 
                 if (programWithFacades !== programWithoutFacades) {
@@ -168,7 +173,7 @@ function drawTiles(params: DrawParams) {
             uniformValues = buildingBloomUniformValues(matrix);
         }
 
-        const renderBuilding = (building: BuildingGeometry, program: Program<ProgramUniformsType['building' | 'buildingDepth' | 'buildingBloom']>) => {
+        const renderBuilding = (building: BuildingGeometry, program: Program<ProgramUniformsType['building' | 'buildingDepthPrepass' | 'buildingDepth' | 'buildingBloom']>) => {
             if (!isBloomPass) {
                 const segments = building.segmentsBucket;
                 let dynamicBuffers = [building.layoutNormalBuffer, building.layoutCentroidBuffer, building.layoutColorBuffer, building.layoutFloodLightDataBuffer];

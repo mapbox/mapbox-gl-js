@@ -85,7 +85,7 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
     if (painter.depthPrepassPhase) {
         if (!rtt) {
             const depthMode = new DepthMode(gl.LEQUAL, DepthMode.ReadWrite);
-            drawExtrusionTiles(painter, source, layer, coords, depthMode, StencilMode.disabled, ColorMode.disabled, conflateLayer);
+            drawExtrusionTiles(painter, source, layer, coords, depthMode, StencilMode.disabled, ColorMode.disabled, conflateLayer, true);
         }
         PerformanceUtils.measureWithDetails(PerformanceUtils.GROUP_RENDERING, `FillExtrusion.draw(depth-prepass)`, "FillExtrusion", perfStartTime);
         return;
@@ -106,7 +106,7 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
         }
         const depthMode = shadowRenderer.getShadowPassDepthMode();
 
-        drawExtrusionTiles(painter, source, layer, coords, depthMode, StencilMode.disabled, ColorMode.disabled, conflateLayer);
+        drawExtrusionTiles(painter, source, layer, coords, depthMode, StencilMode.disabled, ColorMode.disabled, conflateLayer, false);
     } else if (painter.renderPass === 'translucent') {
 
         const noPattern = !layer.paint.get('fill-extrusion-pattern').constantOr(1);
@@ -118,7 +118,7 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
 
             // Fully opaque, unpatterned extrusions write depth and color in a single pass.
             if (opacity === 1 && noPattern) {
-                drawExtrusionTiles(painter, source, layer, coords, depthMode, StencilMode.disabled, ColorMode.unblended, conflateLayer);
+                drawExtrusionTiles(painter, source, layer, coords, depthMode, StencilMode.disabled, ColorMode.unblended, conflateLayer, false);
             } else {
                 // Draw transparent buildings in two passes so that only the closest surface is drawn.
                 // First draw all the extrusions into only the depth buffer. No colors are drawn. A
@@ -127,7 +127,8 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
                     drawExtrusionTiles(painter, source, layer, coords, depthMode,
                         StencilMode.disabled,
                         ColorMode.disabled,
-                        conflateLayer);
+                        conflateLayer,
+                        true);
                 }
 
                 // Then draw all the extrusions a second type, only coloring fragments if they have the
@@ -137,7 +138,8 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
                 drawExtrusionTiles(painter, source, layer, coords, depthMode,
                     painter.stencilModeFor3DGroup(painter.currentLayer),
                     painter.colorModeForRenderPass(),
-                    conflateLayer);
+                    conflateLayer,
+                    false);
 
                 painter.resetStencilClippingMasks();
             }
@@ -317,7 +319,12 @@ function draw(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLa
     PerformanceUtils.measureWithDetails(PerformanceUtils.GROUP_RENDERING, `FillExtrusion.draw(${painter.renderPass})`, "FillExtrusion", perfStartTime);
 }
 
-function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLayer, coords: Array<OverscaledTileID>, depthMode: DepthMode, stencilMode: StencilMode, colorMode: ColorMode, replacementActive: boolean) {
+// depthOnly selects the depth prepass program for unpatterned extrusions: the color pass vertex
+// shader with a fragment shader that keeps only the color pass discards (no shadow sampling,
+// lighting or fog). Both programs get the same defines and uniform values, so they write
+// identical depth and drop identical fragments. The caller still passes the matching disabled
+// color mode.
+function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillExtrusionStyleLayer, coords: Array<OverscaledTileID>, depthMode: DepthMode, stencilMode: StencilMode, colorMode: ColorMode, replacementActive: boolean, depthOnly: boolean) {
     layer.resetLayerRenderingStats(painter);
     const context = painter.context;
     const gl = context.gl;
@@ -395,7 +402,7 @@ function drawExtrusionTiles(painter: Painter, source: SourceCache, layer: FillEx
         singleCascadeDefines = baseDefines.concat(['SHADOWS_SINGLE_CASCADE']);
     }
 
-    const programName = drawDepth ? 'fillExtrusionDepth' : (image ? 'fillExtrusionPattern' : 'fillExtrusion');
+    const programName = drawDepth ? 'fillExtrusionDepth' : image ? 'fillExtrusionPattern' : depthOnly ? 'fillExtrusionDepthPrepass' : 'fillExtrusion';
     const stats = layer.getLayerRenderingStats();
     const shouldUseVerticalGradient = layer.paint.get('fill-extrusion-vertical-gradient');
     for (const coord of coords) {

@@ -9,6 +9,8 @@ export const programUniforms = {
     building: buildingUniforms,
     buildingBloom: buildingBloomUniforms,
     buildingDepth: buildingDepthUniforms,
+    // Same uniform values as the color pass; those its fragment shader leaves out are compiled out at link time.
+    buildingDepthPrepass: buildingUniforms,
     elevatedStructuresDepth: elevatedStructuresDepthUniforms,
     elevatedStructures: elevatedStructuresUniforms,
     elevatedStructuresDepthReconstruct: elevatedStructuresDepthReconstructUniforms,

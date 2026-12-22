@@ -6,6 +6,8 @@ import {fillExtrusionGroundEffectUniforms} from '../draw_ground_effect';
 export const programUniforms = {
     model: modelUniforms,
     modelDepth: modelDepthUniforms,
+    // Same uniform values as the color pass; those its fragment shader leaves out are compiled out at link time.
+    modelDepthPrepass: modelUniforms,
     groundShadow: groundShadowUniforms,
     fillExtrusionDepth: fillExtrusionDepthUniforms,
     fillExtrusionGroundEffect: fillExtrusionGroundEffectUniforms,

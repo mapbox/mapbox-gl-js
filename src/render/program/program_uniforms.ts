@@ -76,6 +76,8 @@ export type DynamicDefinesType =
 
 export const programUniforms = {
     fillExtrusion: fillExtrusionUniforms,
+    // Same uniform values as the color pass; those its fragment shader leaves out are compiled out at link time.
+    fillExtrusionDepthPrepass: fillExtrusionUniforms,
     fillExtrusionPattern: fillExtrusionPatternUniforms,
     fill: fillUniforms,
     fillPattern: fillPatternUniforms,
