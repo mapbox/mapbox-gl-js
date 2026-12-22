@@ -13,6 +13,8 @@
 - Bypass Chromium bug affecting PMTiles by disabling browser cache for PMTiles range requests.
 - Fix `map.updateImage` sometimes not showing the new image.
 
+## 3.35.6
+
 ## 3.38.0-rc.1
 
 ### Breaking changes ⚠️
