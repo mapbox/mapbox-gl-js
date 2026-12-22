@@ -703,7 +703,7 @@ class HandlerManager {
 
     _fireEvent(type: keyof MapEvents, event?: InputEvent) {
         const eventData = (event ? {originalEvent: event} : {});
-        this._map.fire(new Event(type, eventData as MapEvents[keyof MapEvents]));
+        this._map.fire(new Event(type, eventData));
     }
 
     _requestFrame(): number {

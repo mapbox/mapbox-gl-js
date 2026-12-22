@@ -72,10 +72,10 @@ describe('CustomLayerInterface renderParameters', () => {
         expect(tr.projection.name).toBe('mercator');
 
         const composed = mat4.multiply([], Array.from(input.projectionMatrix), Array.from(input.viewMatrix));
-        expect(firstMatrixMismatch(composed, tr.projMatrix as unknown as number[])).toBeNull();
+        expect(firstMatrixMismatch(composed, tr.projMatrix)).toBeNull();
 
         // Guards against exposing the combined projMatrix as projectionMatrix.
-        expect(firstMatrixMismatch(input.projectionMatrix, tr.projMatrix as unknown as number[])).not.toBeNull();
+        expect(firstMatrixMismatch(input.projectionMatrix, tr.projMatrix)).not.toBeNull();
 
         map.remove();
     });
@@ -100,7 +100,7 @@ describe('CustomLayerInterface renderParameters', () => {
         expect(Array.from(input.projectionMatrix)).toEqual(Array.from(tr.getCameraToClipMatrix()));
 
         const composed = mat4.multiply([], Array.from(input.projectionMatrix), Array.from(input.viewMatrix));
-        expect(firstMatrixMismatch(composed, tr.projMatrix as unknown as number[], 1e-9, 1e-9)).toBeNull();
+        expect(firstMatrixMismatch(composed, tr.projMatrix, 1e-9, 1e-9)).toBeNull();
 
         map.remove();
     });
