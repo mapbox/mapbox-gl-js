@@ -3,11 +3,11 @@ import {RGBAImage} from '../util/image';
 import {register} from '../util/web_worker_transfer';
 import {warnOnce} from '../util/util';
 import potpack from 'potpack';
-import {ImageId} from '../style-spec/expression/types/image_id';
 import {ImageVariant} from '../style-spec/expression/types/image_variant';
 import {AtlasContentDescriptor, type ImageVersionsMap} from './atlas_content_descriptor';
 import Texture from './texture';
 
+import type {ImageId, StringifiedImageId} from '../style-spec/expression/types/image_id';
 import type {StyleImage, StyleImageMap} from '../style/style_image';
 import type ImageManager from './image_manager';
 import type {SpritePosition} from '../util/image';
@@ -32,9 +32,41 @@ type ImagePositionScale = {
     y: number;
 };
 
+function copyPattern(src: RGBAImage, dst: RGBAImage, binX: number, binY: number, padding: number, lut: LUT | null) {
+    const x = binX + padding,
+        y = binY + padding,
+        w = src.width,
+        h = src.height;
+
+    assert(padding > 1);
+    const wrapWidth = padding - 1;
+
+    RGBAImage.copy(src, dst, {x: 0, y: 0}, {x, y}, src, lut);
+    // Add wrapped padding on each side of the image.
+    // Leave one pixel transparent to avoid bleeding to neighbouring images
+    RGBAImage.copy(src, dst, {x: 0, y: h - wrapWidth}, {x, y: y - wrapWidth}, {width: w, height: wrapWidth}, lut); // T
+    RGBAImage.copy(src, dst, {x: 0, y: 0}, {x, y: y + h}, {width: w, height: wrapWidth}, lut); // B
+    RGBAImage.copy(src, dst, {x: w - wrapWidth, y: 0}, {x: x - wrapWidth, y}, {width: wrapWidth, height: h}, lut); // L
+    RGBAImage.copy(src, dst, {x: 0,     y: 0}, {x: x + w, y}, {width: wrapWidth, height: h}, lut); // R
+    // Fill corners
+    RGBAImage.copy(src, dst, {x: w - wrapWidth, y: h - wrapWidth}, {x: x - wrapWidth, y: y - wrapWidth}, {width: wrapWidth, height: wrapWidth}, lut); // TL
+    RGBAImage.copy(src, dst, {x: 0, y: h - wrapWidth}, {x: x + w, y: y - wrapWidth}, {width: wrapWidth, height: wrapWidth}, lut); // TR
+    RGBAImage.copy(src, dst, {x: 0, y: 0}, {x: x + w, y: y + h}, {width: wrapWidth, height: wrapWidth}, lut); // BR
+    RGBAImage.copy(src, dst, {x: w - wrapWidth, y: 0}, {x: x - wrapWidth, y: y + h}, {width: wrapWidth, height: wrapWidth}, lut); // BL
+}
+
+function isOutdated(position: ImagePosition, image: StyleImage | null | undefined): image is StyleImage & {data: RGBAImage} {
+    if (!image || position.version === image.version || !image.data) return false;
+
+    const [left, top] = position.tl;
+    const [right, bottom] = position.br;
+    return image.data.width === right - left && image.data.height === bottom - top;
+}
+
 export type ImagePositionMap = Map<StringifiedImageVariant, ImagePosition>;
 
 export class ImagePosition implements SpritePosition {
+    imageId: StringifiedImageId;
     paddedRect: Rect;
     pixelRatio: number;
     version: number;
@@ -61,7 +93,8 @@ export class ImagePosition implements SpritePosition {
         }
     }
 
-    constructor(paddedRect: Rect, image: StyleImage, padding: number, imageVariant?: ImageVariant) {
+    constructor(paddedRect: Rect, image: StyleImage, padding: number, imageId: StringifiedImageId, imageVariant?: ImageVariant) {
+        this.imageId = imageId;
         this.paddedRect = paddedRect;
         const {
             pixelRatio,
@@ -118,10 +151,9 @@ function getImageBin(image: StyleImage, padding: number, scale: [number, number]
     };
 }
 
-export function getImagePosition(id: StringifiedImageVariant, src: StyleImage, padding: number) {
-    const imageVariant = ImageVariant.parse(id)!;
+export function getImagePosition(id: StringifiedImageVariant, src: StyleImage, padding: number, imageVariant = ImageVariant.parse(id)!) {
     const bin = getImageBin(src, padding, [imageVariant.sx, imageVariant.sy]);
-    return {bin, imagePosition: new ImagePosition(bin, src, padding, imageVariant), imageVariant};
+    return {bin, imagePosition: new ImagePosition(bin, src, padding, imageVariant.id.toString(), imageVariant), imageVariant};
 }
 
 /**
@@ -190,26 +222,27 @@ export default class ImageAtlas {
     haveRenderCallbacks: ImageId[];
     lut: LUT | null;
     requiresMipMaps: boolean;
-    contentDescriptor: AtlasContentDescriptor | null | undefined;
+    contentDescriptor: AtlasContentDescriptor;
+    lastProcessedRasterImageVersion: number;
 
-    constructor(icons: StyleImageMap<StringifiedImageVariant>, patterns: StyleImageMap<StringifiedImageVariant>, lut: LUT | null, imageVersions?: ImageVersionsMap, scope: string = '', mapAlignedIcons: boolean = false) {
+    static prepare(icons: StyleImageMap<StringifiedImageVariant>, patterns: StyleImageMap<StringifiedImageVariant>, lut: LUT | null, imageVersions: ImageVersionsMap, scope: string = '', mapAlignedIcons: boolean = false) {
+        const variantCache = new Map<StringifiedImageVariant, ImageVariant>();
+        const sortedIcons = sortImagesMap(icons, variantCache);
+        const sortedPatterns = sortImagesMap(patterns, variantCache);
+        const descriptor = new AtlasContentDescriptor(sortedIcons, sortedPatterns, imageVersions, lut, scope, variantCache, mapAlignedIcons);
+        return {sortedIcons, sortedPatterns, lut, variantCache, descriptor};
+    }
+
+    constructor({sortedIcons, sortedPatterns, lut, variantCache, descriptor}: ReturnType<typeof ImageAtlas.prepare>) {
         const iconPositions: ImagePositionMap = new Map();
         const patternPositions: ImagePositionMap = new Map();
         this.haveRenderCallbacks = [];
+        this.lastProcessedRasterImageVersion = -1;
 
         const bins: Array<Rect> = [];
 
-        const enableAtlasCaching = imageVersions !== undefined;
-
-        // Cache parsed variants to avoid re-parsing in AtlasContentDescriptor
-        // sortImagesMap will populate this cache while sorting
-        const variantCache = enableAtlasCaching ? new Map<StringifiedImageVariant, ImageVariant>() : undefined;
-
-        const sortedIcons = enableAtlasCaching ? sortImagesMap(icons, variantCache) : icons;
-        const sortedPatterns = enableAtlasCaching ? sortImagesMap(patterns, variantCache) : patterns;
-
-        this.addImages(sortedIcons, iconPositions, ICON_PADDING, bins);
-        this.addImages(sortedPatterns, patternPositions, PATTERN_PADDING, bins);
+        this.addImages(sortedIcons, iconPositions, ICON_PADDING, bins, variantCache);
+        this.addImages(sortedPatterns, patternPositions, PATTERN_PADDING, bins, variantCache);
 
         const {w, h} = potpack(bins);
         const image = new RGBAImage({width: w || 1, height: h || 1});
@@ -226,44 +259,20 @@ export default class ImageAtlas {
         for (const [id, src] of sortedPatterns.entries()) {
             const patternPosition = patternPositions.get(id)!;
             const bin = patternPosition.paddedRect;
-            let padding = patternPosition.padding;
-            const x = bin.x + padding,
-                y = bin.y + padding,
-                w = src.data!.width,
-                h = src.data!.height;
-
-            assert(padding > 1);
-            padding = padding > 1 ? padding - 1 : padding;
-
-            RGBAImage.copy(src.data!, image, {x: 0, y: 0}, {x, y}, src.data!, lut);
-            // Add wrapped padding on each side of the image.
-            // Leave one pixel transparent to avoid bleeding to neighbouring images
-            RGBAImage.copy(src.data!, image, {x: 0, y: h - padding}, {x, y: y - padding}, {width: w, height: padding}, lut); // T
-            RGBAImage.copy(src.data!, image, {x: 0, y: 0}, {x, y: y + h}, {width: w, height: padding}, lut); // B
-            RGBAImage.copy(src.data!, image, {x: w - padding, y: 0}, {x: x - padding, y}, {width: padding, height: h}, lut); // L
-            RGBAImage.copy(src.data!, image, {x: 0,     y: 0}, {x: x + w, y}, {width: padding, height: h}, lut); // R
-            // Fill corners
-            RGBAImage.copy(src.data!, image, {x: w - padding, y: h - padding}, {x: x - padding, y: y - padding}, {width: padding, height: padding}, lut); // TL
-            RGBAImage.copy(src.data!, image, {x: 0, y: h - padding}, {x: x + w, y: y - padding}, {width: padding, height: padding}, lut); // TR
-            RGBAImage.copy(src.data!, image, {x: 0, y: 0}, {x: x + w, y: y + h}, {width: padding, height: padding}, lut); // BL
-            RGBAImage.copy(src.data!, image, {x: w - padding, y: 0}, {x: x - padding, y: y + h}, {width: padding, height: padding}, lut); // BR
+            copyPattern(src.data!, image, bin.x, bin.y, patternPosition.padding, lut);
         }
 
         this.lut = lut;
         this.image = image;
         this.iconPositions = iconPositions;
         this.patternPositions = patternPositions;
-        this.requiresMipMaps = patternPositions.size > 0 || (mapAlignedIcons && iconPositions.size > 0);
-
-        // Create content descriptor if atlas caching is enabled
-        if (enableAtlasCaching) {
-            this.contentDescriptor = new AtlasContentDescriptor(sortedIcons, sortedPatterns, imageVersions, lut, scope, variantCache, mapAlignedIcons);
-        }
+        this.requiresMipMaps = descriptor.requiresMipMaps;
+        this.contentDescriptor = descriptor;
     }
 
-    addImages(images: StyleImageMap<StringifiedImageVariant>, positions: ImagePositionMap, padding: number, bins: Array<Rect>) {
+    addImages(images: StyleImageMap<StringifiedImageVariant>, positions: ImagePositionMap, padding: number, bins: Array<Rect>, variantCache: Map<StringifiedImageVariant, ImageVariant>) {
         for (const [id, src] of images.entries()) {
-            const {bin, imagePosition, imageVariant} = getImagePosition(id, src, padding);
+            const {bin, imagePosition, imageVariant} = getImagePosition(id, src, padding, variantCache.get(id));
             positions.set(id, imagePosition);
             bins.push(bin);
 
@@ -277,46 +286,45 @@ export default class ImageAtlas {
         this.haveRenderCallbacks = this.haveRenderCallbacks.filter(id => imageManager.hasImage(id, scope));
         imageManager.dispatchRenderCallbacks(this.haveRenderCallbacks, scope);
 
-        let patched = false;
-        for (const imageId of imageManager.getUpdatedImages(scope)) {
-            for (const id of this.iconPositions.keys()) {
-                const imageVariant = ImageVariant.parse(id);
-                if (ImageId.isEqual(imageVariant!.id, imageId)) {
-                    const image = imageManager.getImage(imageId, scope);
-                    // We don't use the LUT here because it's applied on the GPU
-                    patched = this.patchUpdatedImage(this.iconPositions.get(id), image, texture, null) || patched;
-                }
-            }
+        const latestRasterImageVersion = imageManager.currentRasterImageVersion.get(scope)!;
+        if (this.lastProcessedRasterImageVersion === latestRasterImageVersion) return;
+        this.lastProcessedRasterImageVersion = latestRasterImageVersion;
 
-            for (const id of this.patternPositions.keys()) {
-                const imageVariant = ImageVariant.parse(id);
-                if (ImageId.isEqual(imageVariant!.id, imageId)) {
-                    const image = imageManager.getImage(imageId, scope);
-                    patched = this.patchUpdatedImage(this.patternPositions.get(id), image, texture, lut || this.lut) || patched;
-                }
-            }
+        const images = imageManager.images.get(scope)!;
+        let patched = false;
+        for (const position of this.iconPositions.values()) {
+            const image = images.get(position.imageId);
+            if (!isOutdated(position, image)) continue;
+            position.version = image.version!;
+            this.patchUpdatedIcon(position, image.data, texture);
+            patched = true;
+        }
+        for (const position of this.patternPositions.values()) {
+            const image = images.get(position.imageId);
+            if (!isOutdated(position, image)) continue;
+            position.version = image.version!;
+            this.patchUpdatedPattern(position, image.data, texture, lut || this.lut);
+            patched = true;
         }
 
         if (patched && texture.useMipmap) texture.generateMipmap();
     }
 
-    patchUpdatedImage(position: ImagePosition | null | undefined, image: StyleImage | null | undefined, texture: Texture, lut: LUT | null = null): boolean {
-        if (!position || !image) return false;
-
-        if (position.version === image.version) return false;
-
-        position.version = image.version!;
-        const [x, y] = position.tl;
-        const overrideRGBWithWhite = position.sdf;
-        if (this.lut || overrideRGBWithWhite) {
-            const size = {width: image.data!.width, height: image.data!.height};
-            const imageToUpload = new RGBAImage(size);
-            RGBAImage.copy(image.data!, imageToUpload, {x: 0, y: 0}, {x: 0, y: 0}, size, lut, overrideRGBWithWhite);
-            texture.update(imageToUpload, {position: {x, y}, recreateWhenResize: false, generateMipmap: false});
-        } else {
-            texture.update(image.data!, {position: {x, y}, recreateWhenResize: false, generateMipmap: false});
+    patchUpdatedIcon(position: ImagePosition, data: RGBAImage, texture: Texture) {
+        let imageToUpload = data;
+        if (position.sdf) {
+            imageToUpload = new RGBAImage({width: data.width, height: data.height});
+            RGBAImage.copy(data, imageToUpload, {x: 0, y: 0}, {x: 0, y: 0}, data, null, true);
         }
-        return true;
+        const [x, y] = position.tl;
+        texture.update(imageToUpload, {position: {x, y}, recreateWhenResize: false, generateMipmap: false});
+    }
+
+    patchUpdatedPattern(position: ImagePosition, data: RGBAImage, texture: Texture, lut: LUT | null) {
+        const {x, y, w, h} = position.paddedRect;
+        const imageToUpload = new RGBAImage({width: w, height: h});
+        copyPattern(data, imageToUpload, 0, 0, position.padding, lut);
+        texture.update(imageToUpload, {position: {x, y}, recreateWhenResize: false, generateMipmap: false});
     }
 
 }
@@ -381,7 +389,7 @@ export class ImageAtlasCache {
     private evictTexture(atlas: ImageAtlas) {
         const texture = this.textures.get(atlas);
         if (texture) {
-            if (this.isAtlasCached(atlas)) this.cache.delete(atlas.contentDescriptor!.hash);
+            if (this.isAtlasCached(atlas)) this.cache.delete(atlas.contentDescriptor.hash);
             const memory = this.calculateTextureMemory(atlas, texture.size!);
             texture.destroy();
             this.textures.delete(atlas);
@@ -430,8 +438,7 @@ export class ImageAtlasCache {
         const cachedRef = this.cache.get(hash);
         if (cachedRef) {
             const cachedAtlas = cachedRef.deref();
-            if (cachedAtlas && cachedAtlas.contentDescriptor &&
-                this.isMipmapCompatible(descriptor, cachedAtlas.contentDescriptor)) {
+            if (cachedAtlas && this.isMipmapCompatible(descriptor, cachedAtlas.contentDescriptor)) {
                 return cachedAtlas;
             }
         }
@@ -439,7 +446,7 @@ export class ImageAtlasCache {
         // Check for subset match
         for (const [, ref] of this.cache.entries()) {
             const cachedAtlas = ref.deref();
-            if (cachedAtlas && cachedAtlas.contentDescriptor) {
+            if (cachedAtlas) {
                 const isSubset = descriptor.subsetOf(cachedAtlas.contentDescriptor);
                 const isMipCompatible = this.isMipmapCompatible(descriptor, cachedAtlas.contentDescriptor);
                 if (isSubset && isMipCompatible) {
@@ -500,7 +507,6 @@ export class ImageAtlasCache {
 
     private isAtlasCached(atlas: ImageAtlas): boolean {
         // O(1) lookup using hash instead of O(N) scan
-        if (!atlas.contentDescriptor) return false;
         const ref = this.cache.get(atlas.contentDescriptor.hash);
         if (!ref) return false;
         const cachedAtlas = ref.deref();
@@ -530,11 +536,6 @@ export class ImageAtlasCache {
             return null;
         }
 
-        if (!atlas.contentDescriptor) {
-            // No content descriptor means this atlas can't be cached
-            return atlas;
-        }
-
         const descriptor = atlas.contentDescriptor;
         const hash = descriptor.hash;
 
@@ -542,8 +543,7 @@ export class ImageAtlasCache {
         const cachedRef = this.cache.get(hash);
         if (cachedRef) {
             const cachedAtlas = cachedRef.deref();
-            if (cachedAtlas && cachedAtlas.contentDescriptor &&
-                this.isMipmapCompatible(descriptor, cachedAtlas.contentDescriptor)) {
+            if (cachedAtlas && this.isMipmapCompatible(descriptor, cachedAtlas.contentDescriptor)) {
                 return cachedAtlas;
             }
         }
@@ -594,7 +594,7 @@ export class ImageAtlasCache {
     removeScope(scope: string) {
         for (const [hash, ref] of this.cache) {
             const atlas = ref.deref();
-            if (!atlas || atlas.contentDescriptor!.scope === scope) this.cache.delete(hash);
+            if (!atlas || atlas.contentDescriptor.scope === scope) this.cache.delete(hash);
         }
         this.clearExpiredTextures();
     }

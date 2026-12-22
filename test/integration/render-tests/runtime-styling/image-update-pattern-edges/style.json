@@ -1,0 +1,25 @@
+{
+  "description": "The map shows no edges of the old pattern when updateImage replaces a fill pattern with a different color",
+  "version": 8,
+  "zoom": 1.5,
+  "metadata": {
+    "test": {
+      "width": 64,
+      "height": 64,
+      "tickets": ["https://mapbox.atlassian.net/browse/MAPSNAT-4576"],
+      "skip-test": [
+        {"platform-tag-contains": "native", "reason": "bug: updateImage leaves pixels from the old fill pattern along the edges - MAPSNAT-4576"}
+      ],
+      "operations": [
+        ["addImage", "pattern", "./image/solid-8x8.png"],
+        ["addLayer", {"id": "fill", "type": "fill", "source": "geometry", "paint": {"fill-antialias": false, "fill-pattern": "pattern"}}],
+        ["wait"],
+        ["updateImage", "pattern", "./image/solid-blue-8x8.png"]
+      ]
+    }
+  },
+  "sources": {
+    "geometry": {"type": "geojson", "data": {"type": "Polygon", "coordinates": [[[-60, -60], [-60, 60], [60, 60], [60, -60], [-60, -60]]]}}
+  },
+  "layers": []
+}

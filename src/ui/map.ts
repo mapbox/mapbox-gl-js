@@ -2861,6 +2861,7 @@ export class Map extends Camera {
         }
 
         this.style!.updateImage(imageId, existingImage, performSymbolLayout);
+        this.triggerRepaint();
     }
 
     /**

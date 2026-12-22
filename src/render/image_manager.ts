@@ -70,7 +70,7 @@ class ImageManager extends Evented {
     requestors: ImageRequestor[];
 
     images: Map<string, Map<StringifiedImageId, StyleImage>>;
-    updatedImages: Map<string, Set<ImageId>>;
+    currentRasterImageVersion: Map<string, number>;
     callbackDispatchedThisFrame: Map<string, Set<StringifiedImageId>>;
     imageVersions: Map<string, Map<StringifiedImageId, number>>;
 
@@ -87,7 +87,7 @@ class ImageManager extends Evented {
         super();
         this.imageProviders = new Map();
         this.images = new Map();
-        this.updatedImages = new Map();
+        this.currentRasterImageVersion = new Map();
         this.callbackDispatchedThisFrame = new Map();
         this.imageVersions = new Map();
         this.loaded = new Map();
@@ -108,7 +108,7 @@ class ImageManager extends Evented {
         this.loaded.set(scope, false);
         this.imageProviders.set(scope, new Map());
         this.images.set(scope, new Map());
-        this.updatedImages.set(scope, new Set());
+        this.currentRasterImageVersion.set(scope, 0);
         this.callbackDispatchedThisFrame.set(scope, new Set());
         this.imageVersions.set(scope, new Map());
         this.patterns.set(scope, new Map());
@@ -119,7 +119,7 @@ class ImageManager extends Evented {
         this.loaded.delete(scope);
         this.imageProviders.delete(scope);
         this.images.delete(scope);
-        this.updatedImages.delete(scope);
+        this.currentRasterImageVersion.delete(scope);
         this.callbackDispatchedThisFrame.delete(scope);
         this.imageVersions.delete(scope);
         this.patterns.delete(scope);
@@ -193,9 +193,7 @@ class ImageManager extends Evented {
         assert(!this.images.get(scope)!.has(id.toString()), `Image "${id.toString()}" already exists in scope "${scope}"`);
         if (this._validate(id, image)) {
             this.images.get(scope)!.set(id.toString(), image);
-            const versions = this.imageVersions.get(scope)!;
-            const currentVersion = versions.get(id.toString()) || 0;
-            versions.set(id.toString(), currentVersion + 1);
+            this.incrementImageMetadataVersion(id, scope);
         }
     }
 
@@ -246,21 +244,21 @@ class ImageManager extends Evented {
         return true;
     }
 
-    updateImage(id: ImageId, scope: string, image: StyleImage) {
+    private incrementImageMetadataVersion(id: ImageId, scope: string) {
+        const versions = this.imageVersions.get(scope)!;
+        const key = id.toString();
+        versions.set(key, (versions.get(key) || 0) + 1);
+    }
+
+    updateImage(id: ImageId, scope: string, image: StyleImage, metadataChanged = false) {
         const oldImage = this.images.get(scope)!.get(id.toString());
         assert(oldImage, `Image "${id.toString()}" does not exist in scope "${scope}"`);
         assert(oldImage.data!.width === image.data!.width && oldImage.data!.height === image.data!.height, `Image "${id.toString()}" dimensions mismatch`);
         image.version = oldImage.version! + 1;
+        this.currentRasterImageVersion.set(scope, this.currentRasterImageVersion.get(scope)! + 1);
         this.images.get(scope)!.set(id.toString(), image);
-        this.updatedImages.get(scope)!.add(id);
-        const versions = this.imageVersions.get(scope)!;
-        const currentVersion = versions.get(id.toString()) || 0;
-        versions.set(id.toString(), currentVersion + 1);
+        if (metadataChanged) this.incrementImageMetadataVersion(id, scope);
         this.removeFromImageRasterizerCache(id, scope);
-    }
-
-    clearUpdatedImages(scope: string) {
-        this.updatedImages.get(scope)!.clear();
     }
 
     removeFromImageRasterizerCache(id: ImageId, scope: string) {
@@ -275,12 +273,7 @@ class ImageManager extends Evented {
         assert(images.has(id.toString()), `Image "${id.toString()}" does not exist in scope "${scope}"`);
         const image = images.get(id.toString())!;
         images.delete(id.toString());
-        // Increment version on removal
-        // This ensures that if the same image ID is added again, it gets a new version
-        // and won't incorrectly reuse cached atlases from the old image
-        const versions = this.imageVersions.get(scope)!;
-        const currentVersion = versions.get(id.toString()) || 0;
-        versions.set(id.toString(), currentVersion + 1);
+        this.incrementImageMetadataVersion(id, scope);
         this.patterns.get(scope)!.delete(id.toString());
         this.removeFromImageRasterizerCache(id, scope);
         if (image.userImage && image.userImage.onRemove) {
@@ -376,10 +369,6 @@ class ImageManager extends Evented {
         return rasterizedImages;
     }
 
-    getUpdatedImages(scope: string): Set<ImageId> {
-        return this.updatedImages.get(scope) || new Set();
-    }
-
     _notify(ids: ImageId[], scope: string, callback: Callback<{images: StyleImageMap<StringifiedImageId>; versions: Map<string, number>}>) {
         const imagesInScope = this.images.get(scope)!;
         const images: StyleImageMap<StringifiedImageId> = new Map();
@@ -406,6 +395,7 @@ class ImageManager extends Evented {
             const styleImage = {
                 data: image.usvg ? null : image.data!.clone(),
                 pixelRatio: image.pixelRatio,
+                version: image.version,
                 sdf: image.sdf,
                 usvg: image.usvg,
                 stretchX: image.stretchX,
@@ -500,7 +490,7 @@ class ImageManager extends Evented {
         const w = image.data!.width + PATTERN_PADDING * 2;
         const h = image.data!.height + PATTERN_PADDING * 2;
         const bin = {w, h, x: 0, y: 0};
-        const position = new ImagePosition(bin, image, PATTERN_PADDING);
+        const position = new ImagePosition(bin, image, PATTERN_PADDING, id.toString());
         this.patterns.get(scope)!.set(id.toString(), {bin, position});
     }
 

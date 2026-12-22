@@ -2236,8 +2236,6 @@ class Style extends Evented<MapEvents> {
             this._markersNeedUpdate = false;
         }
 
-        this.imageManager.clearUpdatedImages(this.scope);
-
         if (changed) {
             this.fire(new Event('data', {dataType: 'style'}));
         }
@@ -2407,7 +2405,7 @@ class Style extends Evented<MapEvents> {
     }
 
     updateImage(id: ImageId, image: StyleImage, performSymbolLayout = false) {
-        this.imageManager.updateImage(id, this.scope, image);
+        this.imageManager.updateImage(id, this.scope, image, performSymbolLayout);
         if (performSymbolLayout) {
             this._changes.updateImage(id, this.scope);
             this._updateWorkerImages();
@@ -5356,7 +5354,7 @@ class Style extends Evented<MapEvents> {
         // Check if we have a cached atlas matching this descriptor
         const cachedAtlas = this.imageManager.imageAtlasCache.findCachedAtlas(params.descriptor);
 
-        if (cachedAtlas && cachedAtlas.contentDescriptor) {
+        if (cachedAtlas) {
             return {
                 iconPositions: cachedAtlas.iconPositions,
                 patternPositions: cachedAtlas.patternPositions,

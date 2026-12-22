@@ -489,6 +489,15 @@ describe('Map', () => {
         expect(map.hasImage('image')).toBeFalsy();
     });
 
+    test('#updateImage repaints an idle map', async () => {
+        const map = createMap();
+        map.addImage('image', new ImageData(1, 1));
+        await waitFor(map, 'idle');
+
+        map.updateImage('image', new ImageData(new Uint8ClampedArray([0, 0, 255, 255]), 1, 1));
+        await waitFor(map, 'render');
+    });
+
     test('#updateImage doesn\'t throw after map is removed', () => {
         const map = createMap();
         map.remove();

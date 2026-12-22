@@ -27,10 +27,10 @@ describe('shaping', () => {
     }
 
     const images = new Map([
-        [ResolvedImage.build('square').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 16, h: 16}, {pixelRatio: 1, version: 1}, ICON_PADDING)],
-        [ResolvedImage.build('tall').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 16, h: 32}, {pixelRatio: 1, version: 1}, ICON_PADDING)],
-        [ResolvedImage.build('wide').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 32, h: 16}, {pixelRatio: 1, version: 1}, ICON_PADDING)],
-        [ResolvedImage.build('sdf').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 32, h: 16}, {pixelRatio: 1, version: 1, sdf: true}, ICON_PADDING)],
+        [ResolvedImage.build('square').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 16, h: 16}, {pixelRatio: 1, version: 1}, ICON_PADDING, 'square')],
+        [ResolvedImage.build('tall').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 16, h: 32}, {pixelRatio: 1, version: 1}, ICON_PADDING, 'tall')],
+        [ResolvedImage.build('wide').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 32, h: 16}, {pixelRatio: 1, version: 1}, ICON_PADDING, 'wide')],
+        [ResolvedImage.build('sdf').getPrimary().toString(), new ImagePosition({x: 0, y: 0, w: 32, h: 16}, {pixelRatio: 1, version: 1, sdf: true}, ICON_PADDING, 'sdf')],
     ]);
 
     const sectionForImage = (name) => {
@@ -187,8 +187,9 @@ describe('shaping', () => {
 });
 
 describe('shapeIcon', () => {
-    const imagePosition = new ImagePosition({x: 0, y: 0, w: 22, h: 22}, {pixelRatio: 1, version: 1}, ICON_PADDING);
+    const imagePosition = new ImagePosition({x: 0, y: 0, w: 22, h: 22}, {pixelRatio: 1, version: 1}, ICON_PADDING, 'image');
     const imagePrimary = Object.freeze({
+        imageId: 'image',
         content: undefined,
         stretchX: undefined,
         stretchY: undefined,

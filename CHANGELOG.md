@@ -10,6 +10,7 @@
 - Reduce symbol and line vertex shader compile time by reading paint properties from a single buffer.
 - Fix queryRasterArrayValue call failure before ESM chunk is loaded.
 - Bypass Chromium bug affecting PMTiles by disabling browser cache for PMTiles range requests.
+- Fix `map.updateImage` sometimes not showing the new image.
 
 ## 3.38.0-rc.1
 

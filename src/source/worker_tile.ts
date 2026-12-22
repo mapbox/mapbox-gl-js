@@ -10,8 +10,7 @@ import FillExtrusionBucket from '../data/bucket/fill_extrusion_bucket';
 import {warnOnce, mapObject} from '../util/util';
 import assert from '../style-spec/util/assert';
 import LineAtlas from '../render/line_atlas';
-import ImageAtlas, {ImageAtlasReference, getImagePosition, ICON_PADDING, sortImagesMap} from '../render/image_atlas';
-import {AtlasContentDescriptor} from '../render/atlas_content_descriptor';
+import ImageAtlas, {ImageAtlasReference, getImagePosition, ICON_PADDING} from '../render/image_atlas';
 import GlyphAtlas from '../render/glyph_atlas';
 import EvaluationParameters from '../style/evaluation_parameters';
 import {OverscaledTileID} from './tile_id';
@@ -50,7 +49,7 @@ import type {StyleGlyphs} from '../style/style_glyph';
 import type {ImagePositionMap} from '../render/image_atlas';
 import type {ImageRasterizationTasks} from '../render/image_manager';
 import type {StringifiedImageId} from '../style-spec/expression/types/image_id';
-import type {ImageVariant, StringifiedImageVariant} from '../style-spec/expression/types/image_variant';
+import type {StringifiedImageVariant} from '../style-spec/expression/types/image_variant';
 import type {StyleModelMap} from '../style/style_mode';
 import type {IndoorTileOptions} from '../style/indoor_data';
 
@@ -560,7 +559,7 @@ class WorkerTile {
                 }
             };
 
-            const postRasterizationLayout = (symbolLayoutData: Record<string, SymbolBucketData>, glyphAtlas: GlyphAtlas, m: PerformanceMark, imageVersions?: Map<string, number>) => {
+            const postRasterizationLayout = (symbolLayoutData: Record<string, SymbolBucketData>, glyphAtlas: GlyphAtlas, m: PerformanceMark, imageVersions: Map<string, number>) => {
 
                 // Check if we have any images - if not, skip atlas caching to avoid extra round-trips
                 const hasImages = iconMap.size > 0 || patternMap.size > 0;
@@ -629,19 +628,13 @@ class WorkerTile {
 
                 // If we have images, do atlas caching
                 if (hasImages) {
-                    // Phase 1: Create descriptor and check cache on main thread BEFORE creating atlas
-                    // This ensures subsequent tiles can reuse the cached atlas from the first tile
-                    // Cache parsed variants to avoid re-parsing in AtlasContentDescriptor
-                    const variantCache = new Map<StringifiedImageVariant, ImageVariant>();
-                    const sortedIcons = sortImagesMap(iconMap, variantCache);
-                    const sortedPatterns = sortImagesMap(patternMap, variantCache);
                     const mapAlignedIcons = Object.keys(symbolLayoutData).some((key) => {
                         const layer = (buckets[key] as SymbolBucket).layers[0]!;
                         return layer.layout.get('icon-pitch-alignment') === 'map' && symbolLayoutData[key]!.featureData.some((data) => !!data.iconPrimary);
                     });
-                    const descriptor = new AtlasContentDescriptor(sortedIcons, sortedPatterns, imageVersions!, this.lut, this.scope, variantCache, mapAlignedIcons);
+                    const prepared = ImageAtlas.prepare(iconMap, patternMap, this.lut, imageVersions, this.scope, mapAlignedIcons);
 
-                    actor.send('checkAtlasCache', {descriptor, scope: this.scope})
+                    actor.send('checkAtlasCache', {descriptor: prepared.descriptor, scope: this.scope})
                         .then((cachedPositions) => {
                             let imageAtlasForTransfer: ImageAtlas | ImageAtlasReference;
                             let positions: {iconPositions: ImagePositionMap; patternPositions: ImagePositionMap};
@@ -650,7 +643,7 @@ class WorkerTile {
                                 imageAtlasForTransfer = new ImageAtlasReference(cachedPositions.sourceHash);
                                 positions = cachedPositions;
                             } else {
-                                const imageAtlas = new ImageAtlas(iconMap, patternMap, this.lut, imageVersions, this.scope, mapAlignedIcons);
+                                const imageAtlas = new ImageAtlas(prepared);
                                 imageAtlasForTransfer = imageAtlas;
                                 positions = imageAtlas;
                             }
@@ -659,7 +652,7 @@ class WorkerTile {
                         })
                         .catch((err: Error) => {
                             if (err.name !== 'AbortError') warnOnce(`[Worker] Error checking atlas cache: ${err.message}`);
-                            const imageAtlas = new ImageAtlas(iconMap, patternMap, this.lut, imageVersions, this.scope, mapAlignedIcons);
+                            const imageAtlas = new ImageAtlas(prepared);
                             completeBucketProcessing(imageAtlas, imageAtlas);
                         });
                 } else {

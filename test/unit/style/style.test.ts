@@ -3007,10 +3007,14 @@ test('Style#updateImage', async () => {
     vi.spyOn(style, 'fire');
     vi.spyOn(style.dispatcher, 'broadcast');
 
+    const versions = style.imageManager.imageVersions.get(style.scope);
+    const version = versions.get(imageId.toString());
+
     // Basic update does not trigger update in Workers
     style.updateImage(imageId, {width: 1, height: 1, data: new Uint8Array(4)});
 
     expect(style._changes.isDirty()).toEqual(false);
+    expect(versions.get(imageId.toString())).toBe(version);
     expect(style.dispatcher.broadcast).toHaveBeenCalledTimes(0);
     expect(style.fire).toHaveBeenCalledTimes(0);
 
@@ -3018,6 +3022,7 @@ test('Style#updateImage', async () => {
     style.updateImage(imageId, {width: 1, height: 1, data: new Uint8Array(4)}, true);
 
     expect(style._changes.isDirty()).toEqual(true);
+    expect(versions.get(imageId.toString())).not.toBe(version);
     expect(style.dispatcher.broadcast).toHaveBeenCalledTimes(1);
     expect(style.dispatcher.broadcast).toHaveBeenLastCalledWith(
         'setImages',
@@ -3092,15 +3097,15 @@ test('Style#checkAtlasCache does not leak atlas content across style scopes', as
     const privateVersions = privateStyle.imageManager.imageVersions.get('private');
     const publicVersions = publicStyle.imageManager.imageVersions.get('public');
 
-    const privateDescriptor = new AtlasContentDescriptor(privateIcons, noPatterns, privateVersions, null, 'private');
+    const prepared = ImageAtlas.prepare(privateIcons, noPatterns, null, privateVersions, 'private');
     const publicDescriptor = new AtlasContentDescriptor(publicIcons, noPatterns, publicVersions, null, 'public');
 
     // The descriptor hash includes the scope, so the two unrelated per-scope
     // images no longer collide despite having identical id/version/scale.
-    expect(privateDescriptor.hash).not.toEqual(publicDescriptor.hash);
+    expect(prepared.descriptor.hash).not.toEqual(publicDescriptor.hash);
 
     // Simulate the private scope's tile being processed first, caching its atlas.
-    const privateAtlas = new ImageAtlas(privateIcons, noPatterns, null, privateVersions, 'private');
+    const privateAtlas = new ImageAtlas(prepared);
     privateStyle.imageManager.imageAtlasCache.getOrCache(privateAtlas);
 
     const result = await publicStyle.checkAtlasCache(undefined, {descriptor: publicDescriptor, scope: 'public'});

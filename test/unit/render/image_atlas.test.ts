@@ -11,6 +11,10 @@ import {ImageId} from '../../../src/style-spec/expression/types/image_id';
 import type {StyleImage, StyleImageMap} from '../../../src/style/style_image';
 import type {StringifiedImageVariant} from '../../../src/style-spec/expression/types/image_variant';
 
+function createAtlas(...args: Parameters<typeof ImageAtlas.prepare>) {
+    return new ImageAtlas(ImageAtlas.prepare(...args));
+}
+
 // Helper to create a stringified image variant ID
 function createImageVariantId(id: string, sx = 1, sy = 1): StringifiedImageVariant {
     return new ImageVariant(id, {sx, sy}).toString();
@@ -274,7 +278,7 @@ describe('ImageAtlasCache', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon', 1]]);
-        const atlas = new ImageAtlas(icons, patterns, null, versions);
+        const atlas = createAtlas(icons, patterns, null, versions);
 
         // Cache the atlas
         cache.getOrCache(atlas);
@@ -294,7 +298,7 @@ describe('ImageAtlasCache', () => {
         ]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon1', 1], ['icon2', 1]]);
-        const atlas = new ImageAtlas(icons, patterns, null, versions);
+        const atlas = createAtlas(icons, patterns, null, versions);
 
         // Cache the atlas
         cache.getOrCache(atlas);
@@ -319,7 +323,7 @@ describe('ImageAtlasCache', () => {
         const versions: Map<string, number> = new Map([['icon1', 1], ['icon2', 1]]);
 
         // Cache an atlas belonging to the "private" scope containing icon1 and icon2.
-        const privateAtlas = new ImageAtlas(icons, patterns, null, versions, 'private');
+        const privateAtlas = createAtlas(icons, patterns, null, versions, 'private');
         cache.getOrCache(privateAtlas);
 
         // A "public" scope tile requests only icon1, with the same id/version/scale.
@@ -337,8 +341,8 @@ describe('ImageAtlasCache', () => {
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon', 1]]);
 
-        const atlas1 = new ImageAtlas(icons, patterns, null, versions);
-        const atlas2 = new ImageAtlas(icons, patterns, null, versions);
+        const atlas1 = createAtlas(icons, patterns, null, versions);
+        const atlas2 = createAtlas(icons, patterns, null, versions);
 
         const cached1 = cache.getOrCache(atlas1);
         const cached2 = cache.getOrCache(atlas2);
@@ -351,7 +355,7 @@ describe('ImageAtlasCache', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon', 1]]);
-        const atlas = new ImageAtlas(icons, patterns, null, versions);
+        const atlas = createAtlas(icons, patterns, null, versions);
 
         // Cache the atlas
         cache.getOrCache(atlas);
@@ -375,7 +379,7 @@ describe('ImageAtlasCache', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('pattern'), createMockImage('pattern')]]); // Has patterns = has mipmaps
         const versions: Map<string, number> = new Map([['icon', 1], ['pattern', 1]]);
-        const atlas = new ImageAtlas(icons, patterns, null, versions);
+        const atlas = createAtlas(icons, patterns, null, versions);
 
         cache.getOrCache(atlas);
 
@@ -390,7 +394,7 @@ describe('ImageAtlasCache', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon', 1]]);
-        const atlas = new ImageAtlas(icons, patterns, null, versions); // No patterns = no mipmaps
+        const atlas = createAtlas(icons, patterns, null, versions);
 
         cache.getOrCache(atlas);
 
@@ -406,9 +410,9 @@ describe('ImageAtlasCache', () => {
     test('an atlas with mipmaps does not displace one without mipmaps for the same images', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const versions: Map<string, number> = new Map([['icon', 1]]);
-        const atlas = cache.getOrCache(new ImageAtlas(icons, new Map(), null, versions));
+        const atlas = cache.getOrCache(createAtlas(icons, new Map(), null, versions));
         const texture = cache.getTextureForAtlas(atlas, context, context.gl.RGBA8);
-        const mipmappedAtlas = cache.getOrCache(new ImageAtlas(icons, new Map(), null, versions, '', true));
+        const mipmappedAtlas = cache.getOrCache(createAtlas(icons, new Map(), null, versions, '', true));
         cache.getTextureForAtlas(mipmappedAtlas, context, context.gl.RGBA8);
 
         cache.removeScope('other');
@@ -424,7 +428,7 @@ describe('ImageAtlasCache', () => {
             imageManager.addImage(ImageId.from(id), '', createMockImage(id));
             icons.set(createImageVariantId(id), createMockImage(id));
         }
-        const atlas = new ImageAtlas(icons, new Map(), null, new Map([['a', 1], ['b', 1]]), '', true);
+        const atlas = createAtlas(icons, new Map(), null, new Map([['a', 1], ['b', 1]]), '', true);
         const texture = cache.getTextureForAtlas(cache.getOrCache(atlas), context, context.gl.RGBA8);
         for (const id of ['a', 'b']) imageManager.updateImage(ImageId.from(id), '', createMockImage(id));
         const generateMipmap = vi.spyOn(context.gl, 'generateMipmap');
@@ -438,7 +442,7 @@ describe('ImageAtlasCache', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon', 1]]);
-        const atlas = new ImageAtlas(icons, patterns, null, versions);
+        const atlas = createAtlas(icons, patterns, null, versions);
 
         const texture = cache.getTextureForAtlas(atlas, context, context.gl.RGBA8);
 
@@ -450,7 +454,7 @@ describe('ImageAtlasCache', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon', 1]]);
-        const atlas = new ImageAtlas(icons, patterns, null, versions);
+        const atlas = createAtlas(icons, patterns, null, versions);
 
         const texture1 = cache.getTextureForAtlas(atlas, context, context.gl.RGBA8);
         const texture2 = cache.getTextureForAtlas(atlas, context, context.gl.RGBA8);
@@ -462,7 +466,7 @@ describe('ImageAtlasCache', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon', 1]]);
-        const atlas = new ImageAtlas(icons, patterns, null, versions);
+        const atlas = createAtlas(icons, patterns, null, versions);
 
         const texture = cache.getTextureForAtlas(atlas, context, context.gl.RGBA8);
 
@@ -482,8 +486,8 @@ describe('ImageAtlasCache', () => {
         const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon')]]);
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon', 1]]);
-        const rootAtlas = cache.getOrCache(new ImageAtlas(icons, patterns, null, versions, ''));
-        const importAtlas = cache.getOrCache(new ImageAtlas(icons, patterns, null, versions, 'basemap'));
+        const rootAtlas = cache.getOrCache(createAtlas(icons, patterns, null, versions, ''));
+        const importAtlas = cache.getOrCache(createAtlas(icons, patterns, null, versions, 'basemap'));
         const rootTexture = cache.getTextureForAtlas(rootAtlas, context, context.gl.RGBA8);
         cache.getTextureForAtlas(importAtlas, context, context.gl.RGBA8);
 
@@ -510,7 +514,7 @@ describe('ImageAtlasCache', () => {
         const versions: Map<string, number> = new Map([['attraction', 1]]);
 
         // Cache atlas built with old (pink) params
-        const oldAtlas = new ImageAtlas(oldIcons, patterns, null, versions);
+        const oldAtlas = createAtlas(oldIcons, patterns, null, versions);
         cache.getOrCache(oldAtlas);
 
         // New tile requests the same image name but with new (grey) params
@@ -530,8 +534,8 @@ describe('ImageAtlasCache - LRU eviction', () => {
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon1', 1], ['icon2', 1]]);
 
-        const atlas1 = new ImageAtlas(icons1, patterns, null, versions);
-        const atlas2 = new ImageAtlas(icons2, patterns, null, versions);
+        const atlas1 = createAtlas(icons1, patterns, null, versions);
+        const atlas2 = createAtlas(icons2, patterns, null, versions);
         cache.getOrCache(atlas1);
 
         cache.beginFrame();
@@ -554,8 +558,8 @@ describe('ImageAtlasCache - LRU eviction', () => {
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon1', 1], ['icon2', 1]]);
 
-        const atlas1 = new ImageAtlas(icons1, patterns, null, versions);
-        const atlas2 = new ImageAtlas(icons2, patterns, null, versions);
+        const atlas1 = createAtlas(icons1, patterns, null, versions);
+        const atlas2 = createAtlas(icons2, patterns, null, versions);
 
         // Create first texture
         cache.beginFrame();
@@ -587,8 +591,8 @@ describe('ImageAtlasCache - LRU eviction', () => {
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon1', 1], ['icon2', 1]]);
 
-        const atlas1 = new ImageAtlas(icons1, patterns, null, versions);
-        const atlas2 = new ImageAtlas(icons2, patterns, null, versions);
+        const atlas1 = createAtlas(icons1, patterns, null, versions);
+        const atlas2 = createAtlas(icons2, patterns, null, versions);
 
         cache.beginFrame();
         const texture1 = cache.getTextureForAtlas(atlas1, context, context.gl.RGBA8);
@@ -603,7 +607,7 @@ describe('ImageAtlasCache - LRU eviction', () => {
         cache.beginFrame();
         cache.beginFrame();
         const icons3: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon3'), createMockImage('icon3', 100, 100)]]);
-        const atlas3 = new ImageAtlas(icons3, patterns, null, new Map([['icon3', 1]]));
+        const atlas3 = createAtlas(icons3, patterns, null, new Map([['icon3', 1]]));
         cache.getTextureForAtlas(atlas3, context, context.gl.RGBA8);
         // At least one of the unpinned atlases got evicted now that the budget is exceeded
         // and nothing is held for the current frame yet besides atlas3.
@@ -620,8 +624,8 @@ describe('ImageAtlasCache - LRU eviction', () => {
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon1', 1], ['icon2', 1]]);
 
-        const atlas1 = new ImageAtlas(icons1, patterns, null, versions);
-        const atlas2 = new ImageAtlas(icons2, patterns, null, versions);
+        const atlas1 = createAtlas(icons1, patterns, null, versions);
+        const atlas2 = createAtlas(icons2, patterns, null, versions);
 
         cache.beginFrame();
         const texture1 = cache.getTextureForAtlas(atlas1, context, context.gl.RGBA8);
@@ -642,9 +646,9 @@ describe('ImageAtlasCache - LRU eviction', () => {
         const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
         const versions: Map<string, number> = new Map([['icon1', 1], ['icon2', 1], ['icon3', 1]]);
 
-        const atlas1 = new ImageAtlas(icons1, patterns, null, versions);
-        const atlas2 = new ImageAtlas(icons2, patterns, null, versions);
-        const atlas3 = new ImageAtlas(icons3, patterns, null, versions);
+        const atlas1 = createAtlas(icons1, patterns, null, versions);
+        const atlas2 = createAtlas(icons2, patterns, null, versions);
+        const atlas3 = createAtlas(icons3, patterns, null, versions);
 
         cache.beginFrame();
         const texture1 = cache.getTextureForAtlas(atlas1, context, context.gl.RGBA8);
@@ -681,7 +685,7 @@ describe('ImageAtlasCache - version invalidation', () => {
         const versions1: Map<string, number> = new Map([['icon', 1]]);
         const versions2: Map<string, number> = new Map([['icon', 2]]);
 
-        const atlas1 = new ImageAtlas(icons, patterns, null, versions1);
+        const atlas1 = createAtlas(icons, patterns, null, versions1);
         cache.getOrCache(atlas1);
 
         // Try to find with different version
@@ -691,20 +695,23 @@ describe('ImageAtlasCache - version invalidation', () => {
         expect(result).toBeUndefined();
     });
 
-    test('same version after image update allows cache hit', () => {
-        const cache = new ImageAtlasCache();
+    test('reuse the atlas after a pixel update but not after replacing the image', () => {
+        const manager = new ImageManager('raster');
+        manager.addScope('');
+        const id = ImageId.from('icon');
+        manager.addImage(id, '', createMockImage('icon'));
+        const prepare = () => ImageAtlas.prepare(
+            new Map([[createImageVariantId('icon'), manager.getImage(id, '')]]),
+            new Map(), null, manager.imageVersions.get('')
+        );
+        const atlas = new ImageAtlas(prepare());
+        manager.imageAtlasCache.getOrCache(atlas);
 
-        const icons: StyleImageMap<StringifiedImageVariant> = new Map([[createImageVariantId('icon'), createMockImage('icon', 16, 16, 1)]]);
-        const patterns: StyleImageMap<StringifiedImageVariant> = new Map();
-        const versions: Map<string, number> = new Map([['icon', 1]]);
+        manager.updateImage(id, '', createMockImage('icon'));
+        expect(manager.imageAtlasCache.findCachedAtlas(prepare().descriptor)).toBe(atlas);
 
-        const atlas = new ImageAtlas(icons, patterns, null, versions);
-        cache.getOrCache(atlas);
-
-        // Create new atlas with same version (shouldn't happen in practice, but tests cache behavior)
-        const descriptor = new AtlasContentDescriptor(icons, patterns, versions, null, '');
-        const result = cache.findCachedAtlas(descriptor);
-
-        expect(result).toBe(atlas);
+        manager.removeImage(id, '');
+        manager.addImage(id, '', createMockImage('icon'));
+        expect(manager.imageAtlasCache.findCachedAtlas(prepare().descriptor)).toBeUndefined();
     });
 });

@@ -1,0 +1,26 @@
+{
+  "description": "The map shows the new icon when updateImage changes it while its tile sits in the tile cache",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 32,
+      "height": 32,
+      "operations": [
+        ["addImage", "marker", "./image/marker_18x18.png"],
+        ["addImage", "other", "./image/solid-8x8.png"],
+        ["addLayer", {"id": "geometry", "type": "symbol", "source": "geometry", "layout": {"icon-image": ["step", ["zoom"], "marker", 2, "other"]}}],
+        ["wait"],
+        ["setZoom", 4],
+        ["wait"],
+        ["updateImage", "marker", "./image/marker2_18x18.png"],
+        ["wait"],
+        ["setZoom", 0],
+        ["wait"]
+      ]
+    }
+  },
+  "sources": {
+    "geometry": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}
+  },
+  "layers": []
+}

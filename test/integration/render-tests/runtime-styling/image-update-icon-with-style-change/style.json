@@ -1,0 +1,21 @@
+{
+  "description": "The map shows the new raster icon when a style change runs after updateImage and before the next frame",
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 32,
+      "height": 32,
+      "operations": [
+        ["addImage", "marker", "./image/marker_18x18.png"],
+        ["addLayer", {"id": "geometry", "type": "symbol", "source": "geometry", "layout": {"icon-image": "marker"}}],
+        ["wait"],
+        ["updateImage", "marker", "./image/marker2_18x18.png"],
+        ["setPaintProperty", "geometry", "icon-opacity", 1]
+      ]
+    }
+  },
+  "sources": {
+    "geometry": {"type": "geojson", "data": {"type": "Point", "coordinates": [0, 0]}}
+  },
+  "layers": []
+}
