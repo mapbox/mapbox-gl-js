@@ -1,7 +1,7 @@
 {
   "name": "mapbox-gl",
   "description": "A WebGL interactive maps library",
-  "version": "3.39.0-SNAPSHOT-12-21--01-26.git-2cebeac",
+  "version": "3.39.0-SNAPSHOT-12-22--01-24.git-6adc2f1",
   "main": "dist/mapbox-gl.js",
   "style": "dist/mapbox-gl.css",
   "types": "dist/mapbox-gl.d.ts",
