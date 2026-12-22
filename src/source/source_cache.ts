@@ -1303,6 +1303,7 @@ class SourceCache extends Evented {
             const tile = new Tile(tileID, this._source.tileSize * tileID.overscaleFactor(), this.transform.tileZoom, this.map.painter, this._isRaster, this._source.worldview);
             this._loadTile(tile, (err) => {
                 if (this._source.type === 'raster-dem' && tile.dem) this._backfillDEM(tile);
+                if (this._source.type === 'vector') this._source.unloadTile?.(tile);
                 done(err, tile);
             });
         }, callback);
