@@ -256,6 +256,11 @@ class VectorTileWorkerSource extends Evented implements WorkerSource {
                 };
 
                 if (workerTile.status === 'parsing') {
+                    const staleReload = workerTile.reloadCallback;
+                    if (staleReload) {
+                        delete workerTile.reloadCallback;
+                        staleReload(new DOMException('Canceling stale tile reload.', 'AbortError'));
+                    }
                     workerTile.reloadCallback = done;
                 } else if (workerTile.status === 'done') {
                     // if there was no vector tile data on the initial load, don't try and re-parse tile

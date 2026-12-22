@@ -129,8 +129,9 @@ test('VectorTileWorkerSource#reloadTile handles multiple pending reloads', async
     expect(parse).toHaveBeenCalledTimes(1);
 
     source.loaded[0].status = 'parsing';
-    // Second reload: queues via reloadCallback
+    const staleReload = source.reloadTile({uid: 0, tileID: {canonical: {x: 0, y: 0, z: 0}}, projection: {name: 'mercator'}});
     const promise2 = source.reloadTile({uid: 0, tileID: {canonical: {x: 0, y: 0, z: 0}}, projection: {name: 'mercator'}});
+    await expect(staleReload).rejects.toMatchObject({name: 'AbortError'});
     expect(parse).toHaveBeenCalledTimes(1);
 
     // eslint-disable-next-line @typescript-eslint/no-unsafe-call
@@ -138,7 +139,6 @@ test('VectorTileWorkerSource#reloadTile handles multiple pending reloads', async
     expect(parse).toHaveBeenCalledTimes(2);
     await promise1;
 
-    // Third reload overwrites reloadCallback while 2nd parse is in progress
     source.reloadTile({uid: 0, tileID: {canonical: {x: 0, y: 0, z: 0}}, projection: {name: 'mercator'}});
     expect(parse).toHaveBeenCalledTimes(2);
 
