@@ -308,17 +308,11 @@ export class FillHDExtension {
 
         if (noClippingGroup.length === polygons.length) return polygons;
 
-        const clipPoly = [
-            new Point(minX, minY),
-            new Point(maxX, minY),
-            new Point(maxX, maxY),
-            new Point(minX, maxY),
-            new Point(minX, minY)
-        ];
-
+        const min = new Point(minX, minY);
+        const max = new Point(maxX, maxY);
         const clippedPolygons = noClippingGroup;
         for (const poly of clippingGroup) {
-            clippedPolygons.push(...clip(poly, clipPoly));
+            clippedPolygons.push(...clip(poly, min, max));
         }
 
         return clippedPolygons;

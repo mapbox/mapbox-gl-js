@@ -2,7 +2,7 @@
 // @ts-nocheck
 import {describe, test, expect} from '../../util/vitest';
 import {gridSubdivision} from '../../../src/util/polygon_clipping';
-import {polygonSubdivision, clip, roundWithBoundaryTolerance, VertexCanonicalizer} from '../../../3d-style/util/polygon_clipping_hd';
+import * as clippingHD from '../../../3d-style/util/polygon_clipping_hd';
 import Point from '@mapbox/point-geometry';
 import {EdgeIterator} from '../../../3d-style/elevation/elevation_feature';
 
@@ -10,6 +10,27 @@ function convertToCollection(polygon) {
     const collection: Array<any> = [];
     collection.push(polygon);
     return collection;
+}
+
+// Make the output independent of the order of polygons and where their rings start
+function normalize(polygons: Point[][][]) {
+    const compare = (a: Point, b: Point) => a.x - b.x || a.y - b.y;
+    const normalizeRing = (ring: Point[]) => {
+        const points = ring.slice(0, -1);
+        const start = points.indexOf(points.toSorted(compare)[0]);
+        return [...points.slice(start), ...points.slice(0, start), points[start]];
+    };
+    const compareRings = (a: Point[], b: Point[]) => compare(a[0], b[0]);
+    return polygons.map(([outer, ...holes]) => [normalizeRing(outer), ...holes.map(normalizeRing).sort(compareRings)])
+        .sort((a, b) => compareRings(a[0], b[0]));
+}
+
+function clip(polygon: Point[][], min: Point, max: Point) {
+    return normalize(clippingHD.clip(polygon, min, max));
+}
+
+function polygonSubdivision(polygon: Point[][], edges: EdgeIterator, edgeExtension?: number) {
+    return normalize(clippingHD.polygonSubdivision(polygon, edges, edgeExtension));
 }
 
 class MockEdgeIterator extends EdgeIterator {
@@ -235,9 +256,9 @@ describe('polygon clipping, simple polygon clipping', () => {
     const subject = [[new Point(2, 2), new Point(6, 2), new Point(6, 6), new Point(2, 6), new Point(2, 2)]];
 
     test('cut small section', () => {
-        const clipPoly = [new Point(3, 1), new Point(5, 1), new Point(5, 3), new Point(3, 3), new Point(3, 1)];
+        const [min, max] = [new Point(3, 1), new Point(5, 3)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(1);
@@ -247,21 +268,21 @@ describe('polygon clipping, simple polygon clipping', () => {
     });
 
     test('clip polygon fully inside the subject polygon', () => {
-        const clipPoly = [new Point(3, 3), new Point(5, 3), new Point(5, 5), new Point(3, 5), new Point(3, 3)];
+        const [min, max] = [new Point(3, 3), new Point(5, 5)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(1);
 
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        expect(result[0][0]).toEqualRing(clipPoly);
+        expect(result[0][0]).toEqualRing([min, new Point(max.x, min.y), max, new Point(min.x, max.y), min]);
     });
 
     test('subject polygon fully inside the clip polygon', () => {
-        const clipPoly = [new Point(0, 0), new Point(7, 0), new Point(7, 7), new Point(0, 7), new Point(0, 0)];
+        const [min, max] = [new Point(0, 0), new Point(7, 7)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(1);
@@ -271,17 +292,17 @@ describe('polygon clipping, simple polygon clipping', () => {
     });
 
     test('no intersections', () => {
-        const clipPoly = [new Point(7, 0), new Point(8, 0), new Point(8, 8), new Point(7, 8), new Point(7, 0)];
+        const [min, max] = [new Point(7, 0), new Point(8, 8)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(0);
     });
 
     test('clip polygon intersecting single edge of the subject multiple times', () => {
-        const clipPoly = [new Point(3, 5), new Point(5, 5), new Point(5, 7), new Point(3, 7), new Point(3, 5)];
+        const [min, max] = [new Point(3, 5), new Point(5, 7)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(1);
@@ -300,9 +321,9 @@ describe('polygon clipping, complex polygon clipping', () => {
     const subject = [exteriorRing, topHole, bottomHole];
 
     test('subject polygon fully inside the clip polygon', () => {
-        const clipPoly = [new Point(10, 10), new Point(70, 10), new Point(150, 110), new Point(-50, 250), new Point(10, 10)];
+        const [min, max] = [new Point(-50, 10), new Point(150, 250)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(3);
@@ -316,9 +337,9 @@ describe('polygon clipping, complex polygon clipping', () => {
     });
 
     test('cut bottom hole', () => {
-        const clipPoly = [new Point(10, 60), new Point(70, 60), new Point(70, 110), new Point(10, 110), new Point(10, 60)];
+        const [min, max] = [new Point(10, 60), new Point(70, 110)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(2);
@@ -330,9 +351,9 @@ describe('polygon clipping, complex polygon clipping', () => {
     });
 
     test('cut top hole and half of the bottom', () => {
-        const clipPoly = [new Point(0, 0), new Point(80, 0), new Point(80, 80), new Point(0, 80), new Point(0, 0)];
+        const [min, max] = [new Point(0, 0), new Point(80, 80)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(2);
@@ -344,31 +365,31 @@ describe('polygon clipping, complex polygon clipping', () => {
     });
 
     test('clip polygon inside exterior of the subject polygon, top hole fully inside the clip polygon', () => {
-        const clipPoly = [new Point(25, 25), new Point(55, 25), new Point(55, 55), new Point(25, 55), new Point(25, 25)];
+        const [min, max] = [new Point(25, 25), new Point(55, 55)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(2);
 
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        expect(result[0][0]).toEqualRing(clipPoly);
+        expect(result[0][0]).toEqualRing([min, new Point(max.x, min.y), max, new Point(min.x, max.y), min]);
         // eslint-disable-next-line @typescript-eslint/no-unsafe-call
         expect(result[0][1]).toEqualRing(topHole);
     });
 
     test('clip polygon fully inside one of the holes', () => {
-        const clipPoly = [new Point(35, 75), new Point(45, 75), new Point(45, 85), new Point(35, 85), new Point(35, 75)];
+        const [min, max] = [new Point(35, 75), new Point(45, 85)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(0);
     });
 
     test('clip polygon inside exterior of the subject polygon, intersecting with bottom hole', () => {
-        const clipPoly = [new Point(25, 60), new Point(55, 60), new Point(55, 80), new Point(25, 80), new Point(25, 60)];
+        const [min, max] = [new Point(25, 60), new Point(55, 80)];
 
-        const result = clip(subject, clipPoly);
+        const result = clip(subject, min, max);
 
         expect(result.length).toBe(1);
         expect(result[0].length).toBe(1);
@@ -379,45 +400,15 @@ describe('polygon clipping, complex polygon clipping', () => {
 });
 
 describe('polygon clipping, multiple output', () => {
-    test('concave clip polygon splits subject polygon into two parts', () => {
-        const subject = [new Point(-20, 10), new Point(20, 10), new Point(20, 30), new Point(-20, 30), new Point(-20, 10)];
-        const clipPoly = [new Point(-40, -10), new Point(40, -10), new Point(40, 40), new Point(0, 0), new Point(-40, 40), new Point(-40, -10)];
+    test('clip box splits a concave polygon into two parts', () => {
+        const subject = [new Point(0, 0), new Point(30, 0), new Point(30, 30), new Point(20, 30), new Point(20, 10), new Point(10, 10), new Point(10, 30), new Point(0, 30), new Point(0, 0)];
 
-        const result = clip([subject], clipPoly);
+        const result = clip([subject], new Point(-10, 20), new Point(40, 40));
 
-        expect(result.length).toBe(2);
-        expect(result[0].length).toBe(1);
-        expect(result[1].length).toBe(1);
-
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        expect(result[0][0]).toEqualRing([new Point(-20, 10), new Point(-10, 10), new Point(-20, 20), new Point(-20, 10)]);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        expect(result[1][0]).toEqualRing([new Point(10, 10), new Point(20, 10), new Point(20, 20), new Point(10, 10)]);
-    });
-
-    test('concave clip polygon, complex subject polygon', () => {
-        const exteriorRing = [new Point(20, 20), new Point(60, 20), new Point(60, 100), new Point(20, 100), new Point(20, 20)];
-        const topHole = [new Point(30, 30), new Point(30, 50), new Point(50, 50), new Point(50, 30), new Point(30, 30)];
-        const bottomHole = [new Point(30, 70), new Point(30, 90), new Point(50, 90), new Point(50, 70), new Point(30, 70)];
-
-        const subject = [exteriorRing, topHole, bottomHole];
-        const clipPoly = [new Point(15, 35), new Point(80, 35), new Point(80, 95), new Point(10, 95), new Point(10, 60), new Point(70, 60), new Point(70, 45), new Point(15, 45), new Point(15, 35)];
-
-        const result = clip(subject, clipPoly);
-
-        expect(result.length).toBe(3);
-        expect(result[0].length).toBe(1);
-        expect(result[1].length).toBe(2);
-        expect(result[2].length).toBe(1);
-
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        expect(result[0][0]).toEqualRing([new Point(20, 35), new Point(30, 35), new Point(30, 45), new Point(20, 45), new Point(20, 35)]);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        expect(result[1][0]).toEqualRing([new Point(20, 60), new Point(60, 60), new Point(60, 95), new Point(20, 95), new Point(20, 60)]);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        expect(result[1][1]).toEqualRing(bottomHole);
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-        expect(result[2][0]).toEqualRing([new Point(50, 35), new Point(60, 35), new Point(60, 45), new Point(50, 45), new Point(50, 35)]);
+        expect(result).toEqual([
+            [[new Point(0, 20), new Point(10, 20), new Point(10, 30), new Point(0, 30), new Point(0, 20)]],
+            [[new Point(20, 20), new Point(30, 20), new Point(30, 30), new Point(20, 30), new Point(20, 20)]]
+        ]);
     });
 });
 
@@ -568,8 +559,7 @@ describe('polygon subdivision', () => {
 
     test('short subdivision edge extended to cross polygon', () => {
         // Regression test: edge endpoints are inside the polygon boundary.
-        // Without edge extension, the strip would not fully cross the polygon,
-        // causing martinez.diff() to produce invalid output.
+        // Without edge extension, the cut would not fully cross the polygon.
         const subject = [new Point(0, 0), new Point(100, 0), new Point(100, 40), new Point(0, 40), new Point(0, 0)];
 
         const edges = new MockEdgeIterator([
@@ -584,10 +574,8 @@ describe('polygon subdivision', () => {
         expect(result[1].length).toBe(1);
     });
 
-    test('canonical rounding fixes precision issues', () => {
-        // Real-world polygon that caused precision issues without canonical rounding.
-        // The martinez library can produce nearly-coincident vertices that should be
-        // identical, causing rendering artifacts.
+    test('pieces share rounded points along cuts', () => {
+        // Real-world polygon where rounding each piece separately caused rendering artifacts.
         const subject = [
             new Point(1569, 3677), new Point(1737, 3023), new Point(1825, 2634),
             new Point(1952, 1864), new Point(2077, 728), new Point(2111, -1),
@@ -643,72 +631,22 @@ describe('polygon subdivision', () => {
         ]);
     });
 
-    test('roundWithBoundaryTolerance keeps near-half values consistent', () => {
-        // Captured from a HD-road bridge guard rail bug: martinez emitted two
-        // post-scale floats for the same logical cut endpoint. The old 128-grid
-        // snap moved them to opposite sides of the integer rounding boundary,
-        // so the two adjacent sub-polygons no longer shared the cut edge — and
-        // their unpaired cut walls rendered as a phantom guard rail crossing
-        // the road.
-        const oldSnapRound = (value: number) => Math.round(Math.round(value * 65536 / 128) * 128 / 65536);
-        expect(oldSnapRound(4861.499005)).toBe(4861);
-        expect(oldSnapRound(4861.499027)).toBe(4862);
-        expect(roundWithBoundaryTolerance(4861.499005, 1e-3)).toBe(4862);
-        expect(roundWithBoundaryTolerance(4861.499027, 1e-3)).toBe(4862);
+    test('edges extended past the Int16 range still cut straight', () => {
+        const subject = [new Point(0, 0), new Point(100, 0), new Point(100, 100), new Point(0, 100), new Point(0, 0)];
+        const edges = new MockEdgeIterator([[new Point(-40000, -40000), new Point(40000, 40000)]]);
 
-        // The MAPS3D-2108 shape: values straddling n + 0.5 also collapse to the
-        // same integer.
-        expect(roundWithBoundaryTolerance(3538.4998, 1e-3)).toBe(3539);
-        expect(roundWithBoundaryTolerance(3538.5002, 1e-3)).toBe(3539);
+        const result = polygonSubdivision([subject], edges, 0.1);
 
-        // Outside the tolerance window the function matches Math.round.
-        expect(roundWithBoundaryTolerance(4861.4, 1e-3)).toBe(4861);
-        expect(roundWithBoundaryTolerance(4861.6, 1e-3)).toBe(4862);
-        expect(roundWithBoundaryTolerance(4861.498, 1e-3)).toBe(4861);
-        expect(roundWithBoundaryTolerance(4861.502, 1e-3)).toBe(4862);
-
-        // Negative values are handled symmetrically.
-        expect(roundWithBoundaryTolerance(-4861.4995, 1e-3)).toBe(-4861);
-        expect(roundWithBoundaryTolerance(-4861.5005, 1e-3)).toBe(-4861);
+        expect(result).toEqual([
+            [[new Point(0, 0), new Point(100, 0), new Point(100, 100), new Point(0, 0)]],
+            [[new Point(0, 0), new Point(100, 100), new Point(0, 100), new Point(0, 0)]]
+        ]);
     });
 
-    test('VertexCanonicalizer collapses arbitrarily close pairs to one integer', () => {
-        // Two floats representing the same logical martinez vertex can land on
-        // opposite sides of any per-vertex rounding-rule discontinuity. Cross-
-        // vertex canonicalization makes them adopt a single integer regardless
-        // of the rounding rule.
-        const cases: Array<[[number, number], [number, number]]> = [
-            // Drift 1e-4 across the boundary at n + 0.5.
-            [[1234.499, 0], [1234.4989, 0]],
-            // Drift 1e-3 straddling the n + 0.5 boundary.
-            [[1234.4995, 0], [1234.4985, 0]],
-            // Tiny drift just below n + 0.5.
-            [[1234.4984, 0], [1234.4985, 0]],
-            // Mirror case for negative coords (JS Math.round breaks ties toward
-            // +inf, so the conflict edge is on the more-negative side).
-            [[-1234.5015, 0], [-1234.5016, 0]],
-            // Drift equal to the tolerance, straddling n + 0.5.
-            [[1234.498, 0], [1234.499, 0]],
-        ];
+    test('edges entirely out of the Int16 range are ignored', () => {
+        const subject = [new Point(0, 0), new Point(100, 0), new Point(100, 100), new Point(0, 100), new Point(0, 0)];
+        const edges = new MockEdgeIterator([[new Point(65586, -10), new Point(65586, 110)]]);
 
-        for (const [first, second] of cases) {
-            const c = new VertexCanonicalizer(1e-3);
-            const a = c.canonicalize(first[0], first[1]);
-            const b = c.canonicalize(second[0], second[1]);
-            expect(b).toEqual(a);
-        }
-    });
-
-    test('VertexCanonicalizer chains aliases so close pairs survive intermediate hops', () => {
-        // The third vertex is within tolerance of the second but outside
-        // tolerance of the first. It must adopt the cluster's integer pair
-        // anyway — which requires the second vertex's pre-round position to
-        // have been stored as an alias when it adopted the cluster.
-        const c = new VertexCanonicalizer(1e-3);
-        const a = c.canonicalize(1234.4976, 0);
-        const b = c.canonicalize(1234.4985, 0);
-        const third = c.canonicalize(1234.4995, 0);
-        expect(b).toEqual(a);
-        expect(third).toEqual(a);
+        expect(polygonSubdivision([subject], edges)).toEqual([[subject]]);
     });
 });

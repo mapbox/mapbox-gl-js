@@ -1,5 +1,5 @@
-import earcut from 'earcut';
 import classifyRings from '../../util/classify_rings';
+import {triangulate} from '../../util/triangulate';
 import assert from '../../style-spec/util/assert';
 import {register} from '../../util/web_worker_transfer';
 import {loadRenderGeometry} from '../load_geometry';
@@ -173,9 +173,11 @@ class ClipBucket implements Bucket {
 
     addFeature(feature: BucketFeature, geometry: Array<Array<Point>>, index: number, canonical: CanonicalTileID, imagePositions: SpritePositions, _availableImages: ImageId[] = [], _brightness?: number | null) {
         for (const polygon of classifyRings(geometry, EARCUT_MAX_RINGS)) {
+            const indices = new Uint32Array(triangulate(polygon));
+            assert(indices.length % 3 === 0);
+
             const points: Array<Point> = [];
             const flattened = [];
-            const holeIndices = [];
 
             const min = new Point(Infinity, Infinity);
             const max = new Point(-Infinity, -Infinity);
@@ -183,10 +185,6 @@ class ClipBucket implements Bucket {
             for (const ring of polygon) {
                 if (ring.length === 0) {
                     continue;
-                }
-
-                if (ring !== polygon[0]) {
-                    holeIndices.push(flattened.length / 2);
                 }
 
                 for (let i = 0; i < ring.length; i++) {
@@ -200,9 +198,6 @@ class ClipBucket implements Bucket {
                     max.y = Math.max(max.y, ring[i]!.y);
                 }
             }
-
-            const indices = new Uint32Array(earcut(flattened, holeIndices));
-            assert(indices.length % 3 === 0);
 
             const grid = new TriangleGridIndex(points, indices, 8, 256);
             this.footprints.push({

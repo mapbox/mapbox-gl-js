@@ -519,7 +519,7 @@ export class ElevatedStructures {
     private isTerminalVertex(vertexIdx: number, connectivity: Map<number, VertexConnection>): boolean {
         const posHash = ElevatedStructures.computePosHash(this.unevalVertices[vertexIdx]!);
         const conn = connectivity.get(posHash);
-        return !conn || !conn.from || !conn.to;
+        return !conn || conn.from === undefined || conn.to === undefined;
     }
 
     private constructBridgeStructures(builder: MeshBuilder, vertices: Point[], heights: number[], edges: Edge[], edgeRange: Range, tileToMeters: number) {
@@ -547,7 +547,7 @@ export class ElevatedStructures {
             const from = connectivity.from;
             const to = connectivity.to;
 
-            if (!from || !to) return undefined;
+            if (from === undefined || to === undefined) return undefined;
 
             toTileVec(fromVec, from);
             toTileVec(midVec, vIdx);

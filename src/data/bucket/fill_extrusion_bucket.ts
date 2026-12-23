@@ -13,10 +13,10 @@ import {ProgramConfigurationSet} from '../program_configuration';
 import {TriangleIndexArray} from '../index_array_type';
 import EXTENT from '../../style-spec/data/extent';
 import {lerp} from '../../style-spec/util/lerp';
-import earcut from 'earcut';
 import {VectorTileFeature} from '@mapbox/vector-tile';
 const vectorTileFeatureTypes = VectorTileFeature.types;
 import classifyRings from '../../util/classify_rings';
+import {triangulate} from '../../util/triangulate';
 import assert from '../../style-spec/util/assert';
 const EARCUT_MAX_RINGS = 500;
 import {register} from '../../util/web_worker_transfer';
@@ -1205,11 +1205,20 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
         for (const {polygon, bounds} of clippedPolygons) {
             // Only triangulate and draw the area of the feature if it is a polygon
             // Other feature types (e.g. LineString) do not have area, so triangulation is pointless / undefined
+            let indices!: number[];
+            if (isPolygon) {
+                for (const ring of polygon) {
+                    // make sure the ring closes
+                    if (!ring[0]!.equals(ring.at(-1)!)) ring.push(ring[0]!);
+                }
+                // The closing points are skipped because they don't get vertices of their own.
+                indices = this.wallMode ? wallGeometry.indices : triangulate(polygon, 1);
+                assert(indices.length % 3 === 0);
+            }
+
             let topIndex = 0;
             let numVertices = 0;
             for (const ring of polygon) {
-                // make sure the ring closes
-                if (isPolygon && !ring[0]!.equals(ring.at(-1)!)) ring.push(ring[0]!);
                 numVertices += (isPolygon ? (ring.length - 1) : ring.length);
             }
 
@@ -1233,16 +1242,11 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
             fpSegment.ringIndices = [];
 
             if (isPolygon) {
-                const flattened = [];
-                const holeIndices = [];
                 topIndex = segment.vertexLength;
 
                 // First we offset (inset) the top vertices (i.e the vertices that make up the roof).
                 for (let r = 0; r < polygon.length; r++) {
                     const ring = polygon[r]!;
-                    if (ring.length && r !== 0) {
-                        holeIndices.push(flattened.length / 2);
-                    }
 
                     // Geometry used by ground flood light and AO.
                     const groundPolyline: Array<Point> = [];
@@ -1293,9 +1297,6 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
 
                         this.footprintVertices.emplaceBack(p1.x, p1.y);
 
-                        // triangulate as if vertices were not offset to ensure correct triangulation
-                        flattened.push(p1.x, p1.y);
-
                         if (isGlobe) {
                             const array = this.layoutVertexExtArray;
                             const projectedP = projection.projectTilePoint(q.x, q.y, canonical);
@@ -1311,9 +1312,6 @@ class FillExtrusionBucket implements BucketWithGroundEffect {
                         this.groundEffect.addData(groundPolyline, bounds, maxRadius);
                     }
                 }
-
-                const indices = this.wallMode ? wallGeometry.indices : earcut(flattened, holeIndices);
-                assert(indices.length % 3 === 0);
 
                 for (let j = 0; j < indices.length; j += 3) {
                     this.footprintIndices.emplaceBack(

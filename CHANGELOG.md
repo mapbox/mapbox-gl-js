@@ -12,6 +12,8 @@
 - Fix queryRasterArrayValue call failure before ESM chunk is loaded.
 - Bypass Chromium bug affecting PMTiles by disabling browser cache for PMTiles range requests.
 - Fix `map.updateImage` sometimes not showing the new image.
+- Fix rendering of self-intersecting and overlapping polygons, which could have missing or misplaced triangles.
+- Fix missing land on Albers and Lambert maps centered on a pole.
 - Improve initial load performance for maps importing Mapbox Standard, streets-v12, streets-v11, light-v11 or dark-v11 style by precompiling the shaders.
 
 ## 3.35.6

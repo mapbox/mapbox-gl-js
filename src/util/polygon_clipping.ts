@@ -8,7 +8,7 @@ export type ClippedPolygon = {
 
 type PolygonArray = Array<Array<Array<Point>>>;
 
-function clipPolygon(polygons: PolygonArray, clipAxis1: number, clipAxis2: number, axis: number): PolygonArray {
+export function clipPolygon(polygons: PolygonArray, clipAxis1: number, clipAxis2: number, axis: number): PolygonArray {
     const intersectX = (ring: Array<Point>, ax: number, ay: number, bx: number, by: number, x: number) => {
         ring.push(new Point(x, ay + (by - ay) * ((x - ax) / (bx - ax))));
     };

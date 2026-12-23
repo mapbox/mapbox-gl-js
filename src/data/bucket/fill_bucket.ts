@@ -1,5 +1,5 @@
-import earcut from 'earcut';
 import classifyRings from '../../util/classify_rings';
+import {triangulate} from '../../util/triangulate';
 import assert from '../../style-spec/util/assert';
 const EARCUT_MAX_RINGS = 500;
 import {register} from '../../util/web_worker_transfer';
@@ -282,6 +282,9 @@ class FillBucket implements Bucket {
         };
 
         for (const polygon of polygons) {
+            const indices = triangulate(polygon);
+            assert(indices.length % 3 === 0);
+
             let numVertices = 0;
             for (const ring of polygon) {
                 numVertices += ring.length;
@@ -289,9 +292,6 @@ class FillBucket implements Bucket {
 
             const triangleSegment = bufferData.triangleSegments.prepareSegment(numVertices, bufferData.layoutVertexArray, bufferData.indexArray);
             const triangleIndex = triangleSegment.vertexLength;
-
-            const flattened = [];
-            const holeIndices = [];
 
             const points: Point[] = [];
             const heights: number[] = [];
@@ -304,10 +304,6 @@ class FillBucket implements Bucket {
                     continue;
                 }
 
-                if (ring !== polygon[0]) {
-                    holeIndices.push(flattened.length / 2);
-                }
-
                 const lineSegment = bufferData.lineSegments.prepareSegment(ring.length, bufferData.layoutVertexArray, bufferData.lineIndexArray);
                 const lineIndex = lineSegment.vertexLength;
 
@@ -318,23 +314,16 @@ class FillBucket implements Bucket {
                 addElevatedVertex(ring[0]!, points, heights);
                 bufferData.layoutVertexArray.emplaceBack(ring[0]!.x, ring[0]!.y);
                 bufferData.lineIndexArray.emplaceBack(lineIndex + ring.length - 1, lineIndex);
-                flattened.push(ring[0]!.x);
-                flattened.push(ring[0]!.y);
 
                 for (let i = 1; i < ring.length; i++) {
                     addElevatedVertex(ring[i]!, points, heights);
                     bufferData.layoutVertexArray.emplaceBack(ring[i]!.x, ring[i]!.y);
                     bufferData.lineIndexArray.emplaceBack(lineIndex + i - 1, lineIndex + i);
-                    flattened.push(ring[i]!.x);
-                    flattened.push(ring[i]!.y);
                 }
 
                 lineSegment.vertexLength += ring.length;
                 lineSegment.primitiveLength += ring.length;
             }
-
-            const indices = earcut(flattened, holeIndices);
-            assert(indices.length % 3 === 0);
 
             for (let i = 0; i < indices.length; i += 3) {
                 bufferData.indexArray.emplaceBack(
