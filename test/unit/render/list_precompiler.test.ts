@@ -61,6 +61,11 @@ describe('precompileListFor', () => {
             .toEqual({noCamera: high, zoom0: low});
     });
 
+    test('picks the list at a given initial zoom for a map that sets no camera', () => {
+        const {lists, low} = recorded();
+        expect(precompileListFor(lists, 'mapbox://styles/test/style', transformAt(null), 3)).toBe(low);
+    });
+
     test('gives nothing past the pitch where fog starts', () => {
         const {lists, high} = recorded();
         const url = 'mapbox://styles/test/style';

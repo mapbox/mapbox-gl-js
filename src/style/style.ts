@@ -969,6 +969,16 @@ class Style extends Evented<MapEvents> {
             this._loadIconset(json.sprite);
         }
 
+        // A style that imports Standard will need the Standard chunk: start loading it before the style is parsed.
+        // An import that comes with its data may have no URL.
+        if (json.imports && json.imports.some(({url}) => url?.startsWith('mapbox://styles/mapbox/standard'))) {
+            // eslint-disable-next-line @typescript-eslint/no-floating-promises
+            prepareStandardMain();
+        }
+
+        // Imports are only known from the style JSON: pass it on before it's parsed, to precompile from their lists.
+        if (this.map._precompilePrograms && this.isRootStyle()) this.map.painter.maybePrepareListPrecompiler(json);
+
         this._loaded = true;
 
         // Errors fired before the style is marked loaded are treated as load failures by the parent style.

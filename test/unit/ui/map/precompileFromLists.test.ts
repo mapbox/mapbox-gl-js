@@ -133,3 +133,63 @@ describe('Map precompiling the programs of its style\'s list', () => {
         expect({before, after: painter._listPrecompiler}).toEqual({before: true, after: null});
     });
 });
+
+const IMPORTING_STYLE = 'mapbox://styles/test/importing';
+
+// A style that imports `url` with its data inlined, as Studio styles import Standard.
+function importing(url: string, zoom?: number): StyleSpecification {
+    return {version: 8, ...(zoom === undefined ? {} : {zoom}), imports: [{id: 'basemap', url, data: STYLE}], sources: {}, layers: []};
+}
+
+// A map of IMPORTING_STYLE, whose style request gets `style`. It repaints all the time: going idle would stop the
+// precompile before the test looks.
+function createImportingMap(style: StyleSpecification, options = {}) {
+    mockFetch({[IMPORTING_STYLE.replace('mapbox://styles/', '/styles/v1/')]: () => Promise.resolve(new Response(JSON.stringify(style)))});
+    return createMap({precompilePrograms: true, accessToken: 'access-token', style: IMPORTING_STYLE, repaint: true, ...options});
+}
+
+describe('Map precompiling the programs of an imported style\'s list', () => {
+    test('starts once the style JSON is there', async () => {
+        const map = createImportingMap(importing(LISTED_STYLE), {center: [0, 0], zoom: 12});
+        await waitFor(map, 'load');
+        expect(running(map)).toBe(true);
+        map.remove();
+    });
+
+    test('starts for a style object', async () => {
+        const map = createMap({precompilePrograms: true, style: importing(LISTED_STYLE), center: [0, 0], zoom: 12, repaint: true});
+        await waitFor(map, 'load');
+        expect(running(map)).toBe(true);
+        map.remove();
+    });
+
+    test('doesn\'t start with precompilePrograms off', async () => {
+        const map = createImportingMap(importing(LISTED_STYLE), {center: [0, 0], zoom: 12, precompilePrograms: false});
+        await waitFor(map, 'load');
+        expect(running(map)).toBe(false);
+        map.remove();
+    });
+
+    test('doesn\'t start when no import has lists', async () => {
+        const map = createImportingMap(importing('mapbox://styles/test/unlisted'), {center: [0, 0], zoom: 12});
+        await waitFor(map, 'load');
+        expect(running(map)).toBe(false);
+        map.remove();
+    });
+
+    test('picks the list at the style\'s zoom for a map that sets no camera', async () => {
+        PRECOMPILE_LISTS[LISTED_STYLE].zoomGroups = [{name: 'all', min: 6, max: 100}];
+        const map = createImportingMap(importing(LISTED_STYLE, 12));
+        await waitFor(map, 'load');
+        expect(running(map)).toBe(true);
+        map.remove();
+    });
+
+    test('picks the list at the map\'s zoom for a style without one', async () => {
+        PRECOMPILE_LISTS[LISTED_STYLE].zoomGroups = [{name: 'all', min: 6, max: 100}];
+        const map = createImportingMap(importing(LISTED_STYLE));
+        await waitFor(map, 'load');
+        expect(running(map)).toBe(false);
+        map.remove();
+    });
+});

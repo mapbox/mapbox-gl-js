@@ -10,18 +10,30 @@ import type {LinkedProgram} from './program';
 import type {PrecompileList, PrecompileListEntry, PrecompileStyleLists} from './precompile_lists';
 import type {ProgramToPrecompile} from './precompile_programs';
 import type {ProgramSteps} from './precompile_step_costs';
+import type {StyleSpecification} from '../style-spec/types';
 
-// The recorded list for a style and camera, or null when none fits.
-// A map that sets no camera stays at zoom 0 until style.load, then opens at the style's own zoom.
-export function precompileListFor(lists: Record<string, PrecompileStyleLists>, styleId: string | null, transform: Transform): PrecompileList | null {
+// The recorded list for a style and camera, or null when none fits. A map that sets no camera moves once its style
+// loads, to `initialZoom`, by default the recorded style's zoom.
+export function precompileListFor(lists: Record<string, PrecompileStyleLists>, styleId: string | null, transform: Transform, initialZoom?: number): PrecompileList | null {
     const style = styleId ? lists[styleUrl(styleId)] : undefined;
     if (!style) return null;
     // Lists are recorded at pitch 0 (without fog), where most of the programs differ from that with fog.
     if (transform.pitch > FOG_PITCH_START) return null;
 
-    const zoom = transform.unmodified ? style.defaultZoom : transform.zoom;
+    const zoom = transform.unmodified ? (initialZoom ?? style.defaultZoom) : transform.zoom;
     const group = zoomGroup(style.zoomGroups, zoom);
     return (group && style.lists[group]) || null;
+}
+
+// The recorded list for a style's imports: that of the first one with a list. A map that sets no camera opens at the
+// style's zoom, if the style has one.
+export function precompileListForImports(lists: Record<string, PrecompileStyleLists>, json: StyleSpecification, transform: Transform): PrecompileList | null {
+    const initialZoom = json.zoom ?? transform.zoom;
+    for (const {url} of json.imports || []) {
+        const list = precompileListFor(lists, url, transform, initialZoom);
+        if (list) return list;
+    }
+    return null;
 }
 
 // The entries of the first batch, from each entry's cost or null when it can't be built yet: in list order, until one
@@ -49,6 +61,7 @@ type Job = {
 /**
  * Compiles the programs of a style's recorded list during a cold load, before drawing needs them.
  * The first batch goes right after the first frame: the GPU is idle until the next frame, while the style loads.
+ * For a style that imports one with lists, it also waits for the style JSON: only then is that import known.
  * Then the rest is fed step by step between frames, each submission after the GPU is done with the previous one.
  * Drawing then takes over a linked program with the same key and GLSL.
  * @private
@@ -88,7 +101,7 @@ export class ListPrecompiler {
     // How long to wait for shader sources that come with a lazy module (ms).
     static readonly SOURCE_WAIT_LIMIT = 20000;
 
-    // Right after the first frame: the GPU has nothing to do until the next frame.
+    // Right after the first frame, or later between frames: the GPU has nothing to do until the next frame.
     constructor(painter: Painter, list: PrecompileList, framePending: () => boolean) {
         this._painter = painter;
         this._entries = list.entries;
@@ -140,10 +153,6 @@ export class ListPrecompiler {
 
     // Submit the first batch of programs given the idle window.
     _submitFirstBatch(idleWindow: number) {
-        // Style load checks once whether the browser adds noise to pixels read from a canvas; the check waits for the
-        // GPU process. Done now, while that process is idle, it's quick and its result is cached, so style load doesn't
-        // wait for the first batch to finish.
-        browser.hasCanvasFingerprintNoise();
         const sum = (steps: ProgramSteps) => steps[0] + steps[1] + steps[2];
         const costs = this._entries.map((entry, i) => {
             const programs = this._toBuild(i);

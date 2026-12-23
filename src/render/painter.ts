@@ -59,7 +59,7 @@ import {FOG_OPACITY_THRESHOLD} from '../style/fog_helpers';
 import Framebuffer from '../gl/framebuffer';
 import {OcclusionParams} from './occlusion_params';
 import {PerformanceUtils} from '../util/performance';
-import {ListPrecompiler, precompileListFor} from './list_precompiler';
+import {ListPrecompiler, precompileListFor, precompileListForImports} from './list_precompiler';
 import {PRECOMPILE_LISTS} from './precompile_lists';
 
 import type {TextureFormat} from './texture';
@@ -96,6 +96,8 @@ import type {TypedStyleLayer, CoreStyleLayer, HDStyleLayer, StandardStyleLayer} 
 import type {IDevTools} from '../ui/control/devtools';
 import type {ShadowCullCache} from './draw_fill_extrusion';
 import type {ActiveClip, ClipDescription, ClipIndex} from '../../3d-style/source/clip_index';
+import type {StyleSpecification} from '../style-spec/types';
+import type {PrecompileList} from './precompile_lists';
 
 export type RenderPass = 'offscreen' | 'translucent' | 'sky' | 'shadow' | 'light-beam';
 export type DepthPrePass = 'initialize' | 'reset' | 'geometry';
@@ -383,9 +385,10 @@ class Painter {
     _forceFullRgbaEmissive: boolean = false;
     _programRecordingDuringLoad: ProgramRecordingDuringLoad | null = null;
 
-    // The list precompiler to create at the end of the first frame.
-    _listPrecompilerToCreate: {framePending: () => boolean} | null = null;
-    // Set at the end of the first frame when the style has a recorded list; cleared when the map is first idle, the
+    // The list precompiler to create after the first frame. For a style that imports one with lists, it also waits for
+    // the style JSON, which can come before or after that frame.
+    _listPrecompilerToCreate: {framePending: () => boolean; firstFrameEnded: boolean; importedList: PrecompileList | null} | null = null;
+    // Set when the style or one it imports has a recorded list; cleared when the map is first idle, the
     // style or projection changes, the context is lost or the map is removed. Drawing takes over the programs it linked.
     _listPrecompiler: ListPrecompiler | null = null;
 
@@ -1941,18 +1944,41 @@ class Painter {
     }
 
     initListPrecompiler(framePending: () => boolean) {
-        this._listPrecompilerToCreate = {framePending};
+        this._listPrecompilerToCreate = {framePending, firstFrameEnded: false, importedList: null};
     }
 
-    // After each frame: the first one creates the list precompiler, the later ones feed it.
+    // After each frame: the first one creates the list precompiler if the style's lists are known, later ones feed it.
     _updateListPrecompiler(styleId: string | null) {
-        if (this._listPrecompilerToCreate) {
-            const {framePending} = this._listPrecompilerToCreate;
-            this._listPrecompilerToCreate = null;
-            const list = precompileListFor(PRECOMPILE_LISTS, styleId, this.transform);
-            if (list) this._listPrecompiler = new ListPrecompiler(this, list, framePending);
+        const toCreate = this._listPrecompilerToCreate;
+        if (toCreate && !toCreate.firstFrameEnded) {
+            toCreate.firstFrameEnded = true;
+
+            // Style load runs a canvas check once, which waits for the GPU process: run it now, while that process is
+            // idle, not after precompiling or page drawing has made it busy.
+            browser.hasCanvasFingerprintNoise();
+
+            const list = precompileListFor(PRECOMPILE_LISTS, styleId, this.transform) || toCreate.importedList;
+            if (list) {
+                this._listPrecompilerToCreate = null;
+                this._listPrecompiler = new ListPrecompiler(this, list, toCreate.framePending);
+            }
         } else if (this._listPrecompiler) {
             this._listPrecompiler.afterFrame();
+        }
+    }
+
+    // When the style JSON arrives: a style that imports one with lists precompiles from that import's lists, once the
+    // first frame has ended.
+    maybePrepareListPrecompiler(json: StyleSpecification) {
+        const toCreate = this._listPrecompilerToCreate;
+        if (!toCreate) return;
+        const list = precompileListForImports(PRECOMPILE_LISTS, json, this.transform);
+        if (toCreate.firstFrameEnded) {
+            this._listPrecompilerToCreate = null;
+            if (list) this._listPrecompiler = new ListPrecompiler(this, list, toCreate.framePending);
+        } else {
+            // Until the first frame has ended, the style's own list may still apply: keep this one for then.
+            toCreate.importedList = list;
         }
     }
 
