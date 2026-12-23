@@ -84,7 +84,7 @@
     "postcss-cli": "^12.0.0",
     "postcss-inline-svg": "^6.0.0",
     "potpack": "^2.1.0",
-    "rollup": "^4.60.4",
+    "rollup": "5.0.3",
     "rollup-plugin-dts": "^6.4.1",
     "rollup-plugin-esbuild": "^6.2.1",
     "rollup-plugin-visualizer": "^7.0.1",
@@ -101,6 +101,17 @@
     "vite-plugin-arraybuffer": "^0.1.4",
     "vitest": "^5.0.0",
     "yeahjs": "^0.4.1"
+  },
+  "overrides": {
+    "rollup-plugin-dts": {
+      "rollup": "$rollup"
+    },
+    "rollup-plugin-esbuild": {
+      "rollup": "$rollup"
+    },
+    "rollup-plugin-visualizer": {
+      "rollup": "$rollup"
+    }
   },
   "scripts": {
     "build-dev": "rollup -c --environment BUILD:dev",
