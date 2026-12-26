@@ -1547,6 +1547,7 @@ class Style extends Evented<MapEvents> {
     setCamera(camera: CameraSpecification): Style {
         this.stylesheet.camera = {...this.stylesheet.camera, ...camera};
         this.camera = this.stylesheet.camera;
+        this.map._triggerCameraUpdate(this.camera);
         return this;
     }
 
