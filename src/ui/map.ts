@@ -4138,7 +4138,7 @@ export class Map extends Camera {
      */
     setCamera(camera: CameraSpecification): this {
         this.style!.setCamera(camera);
-        return this._triggerCameraUpdate(camera);
+        return this;
     }
 
     /**

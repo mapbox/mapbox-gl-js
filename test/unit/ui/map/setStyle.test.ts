@@ -512,6 +512,36 @@ describe('Map#setStyle', () => {
         expect(styleWithWinkelTripel.projection.name).toEqual('winkelTripel');
     });
 
+    test('should apply camera projection changes when toggling setStyle', async () => {
+        const styleWithOrthographicCamera = {
+            'version': 8,
+            'sources': {},
+            'camera': {'camera-projection': 'orthographic'},
+            'layers': []
+        };
+
+        const styleWithPerspectiveCamera = {
+            'version': 8,
+            'sources': {},
+            'camera': {'camera-projection': 'perspective'},
+            'layers': []
+        };
+
+        const map = createMap({style: styleWithOrthographicCamera});
+
+        await waitFor(map, "style.load");
+        expect(map.getCamera()).toEqual({'camera-projection': 'orthographic'});
+        expect(map.transform._orthographicProjectionAtLowPitch).toBe(true);
+
+        map.setStyle(styleWithPerspectiveCamera);
+        expect(map.getCamera()).toEqual({'camera-projection': 'perspective'});
+        expect(map.transform._orthographicProjectionAtLowPitch).toBe(false);
+
+        map.setStyle(styleWithOrthographicCamera);
+        expect(map.getCamera()).toEqual({'camera-projection': 'orthographic'});
+        expect(map.transform._orthographicProjectionAtLowPitch).toBe(true);
+    });
+
     test('should apply fog default values when toggling different fog styles with setStyle', async () => {
         const styleA = {
             'version': 8,
