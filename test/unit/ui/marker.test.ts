@@ -1771,3 +1771,149 @@ describe('Snap To Pixel', () => {
         map.remove();
     });
 });
+
+describe('Marker DOM events', () => {
+    test('fires mouse events with target and originalEvent', () => {
+        const map = createMap();
+        const marker = new Marker()
+            .setLngLat([0, 0])
+            .addTo(map);
+        const el = marker.getElement();
+
+        const mouseEvents = [
+            'click',
+            'dblclick',
+            'mousedown',
+            'mouseup',
+            'mousemove',
+            'mouseenter',
+            'mouseleave',
+            'mouseover',
+            'mouseout',
+            'contextmenu',
+        ] as const;
+
+        for (const eventType of mouseEvents) {
+            const spy = vi.fn();
+            marker.on(eventType, spy);
+            const domEvent = new MouseEvent(eventType, {
+                bubbles: eventType !== 'mouseenter' && eventType !== 'mouseleave',
+                cancelable: true,
+            });
+            el.dispatchEvent(domEvent);
+            expect(spy).toHaveBeenCalledTimes(1);
+            const eventArg = spy.mock.calls[0][0] as {type: string; target: Marker; originalEvent: MouseEvent};
+            expect(eventArg.type).toBe(eventType);
+            expect(eventArg.target).toBe(marker);
+            expect(eventArg.originalEvent).toBe(domEvent);
+        }
+
+        map.remove();
+    });
+
+    test('fires touch events with target and originalEvent', () => {
+        const map = createMap();
+        const marker = new Marker()
+            .setLngLat([0, 0])
+            .addTo(map);
+        const el = marker.getElement();
+
+        const touchEvents = [
+            'touchstart',
+            'touchmove',
+            'touchend',
+            'touchcancel',
+        ] as const;
+
+        for (const eventType of touchEvents) {
+            const spy = vi.fn();
+            marker.on(eventType, spy);
+            const domEvent = new TouchEvent(eventType, {
+                bubbles: true,
+                cancelable: eventType !== 'touchstart' && eventType !== 'touchmove',
+                touches: [constructTouch(el, {clientX: 0, clientY: 0}) as Touch],
+            });
+            el.dispatchEvent(domEvent);
+            expect(spy).toHaveBeenCalledTimes(1);
+            const eventArg = spy.mock.calls[0][0] as {type: string; target: Marker; originalEvent: TouchEvent};
+            expect(eventArg.type).toBe(eventType);
+            expect(eventArg.target).toBe(marker);
+            expect(eventArg.originalEvent).toBe(domEvent);
+        }
+
+        map.remove();
+    });
+
+    test('stopPropagation on marker click prevents map click event', () => {
+        const map = createMap();
+        const marker = new Marker()
+            .setLngLat([0, 0])
+            .addTo(map);
+        const el = marker.getElement();
+
+        const mapClick = vi.fn();
+        const markerClick = vi.fn((e: {originalEvent: MouseEvent}) => {
+            e.originalEvent.stopPropagation();
+        });
+
+        map.on('click', mapClick);
+        marker.on('click', markerClick);
+
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+        simulate.click(el);
+
+        expect(markerClick).toHaveBeenCalledTimes(1);
+        expect(mapClick).not.toHaveBeenCalled();
+
+        map.remove();
+    });
+
+    test('opening a popup inside marker click listener keeps the popup open', () => {
+        const map = createMap();
+        const marker = new Marker()
+            .setLngLat([0, 0])
+            .addTo(map);
+
+        const popup = new Popup().setText('Hello');
+        marker.on('click', () => {
+            popup.setLngLat(marker.getLngLat()).addTo(map);
+        });
+
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+        simulate.click(marker.getElement());
+        expect(popup.isOpen()).toBeTruthy();
+
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+        simulate.click(map.getCanvas());
+        expect(popup.isOpen()).toBeFalsy();
+
+        map.remove();
+    });
+
+    test('dragging a draggable marker suppresses marker click event', () => {
+        const map = createMap();
+        const marker = new Marker({draggable: true})
+            .setLngLat([0, 0])
+            .addTo(map);
+        const el = marker.getElement();
+
+        const markerClick = vi.fn();
+        marker.on('click', markerClick);
+
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+        simulate.mousedown(el, {clientX: 0, clientY: 0});
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+        simulate.mousemove(el, {clientX: 10, clientY: 0});
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+        simulate.mouseup(el, {clientX: 10, clientY: 0});
+        el.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+
+        expect(markerClick).not.toHaveBeenCalled();
+
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-call
+        simulate.click(el);
+        expect(markerClick).toHaveBeenCalledTimes(1);
+
+        map.remove();
+    });
+});

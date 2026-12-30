@@ -18,6 +18,48 @@ import type {PointLike} from '../types/point-like';
 
 const WHITESPACE_RE = /\s+/;
 
+type MarkerMouseEventType =
+    | 'click'
+    | 'dblclick'
+    | 'mousedown'
+    | 'mouseup'
+    | 'mousemove'
+    | 'mouseenter'
+    | 'mouseleave'
+    | 'mouseover'
+    | 'mouseout'
+    | 'contextmenu';
+
+type MarkerTouchEventType =
+    | 'touchstart'
+    | 'touchmove'
+    | 'touchend'
+    | 'touchcancel';
+
+const MARKER_MOUSE_EVENTS: ReadonlyArray<MarkerMouseEventType> = [
+    'click',
+    'dblclick',
+    'mousedown',
+    'mouseup',
+    'mousemove',
+    'mouseenter',
+    'mouseleave',
+    'mouseover',
+    'mouseout',
+    'contextmenu',
+];
+
+const MARKER_TOUCH_EVENTS: ReadonlyArray<MarkerTouchEventType> = [
+    'touchstart',
+    'touchmove',
+    'touchend',
+    'touchcancel',
+];
+
+export type MarkerEvent = {
+    originalEvent: MouseEvent | TouchEvent;
+};
+
 export type MarkerOptions = {
     element?: HTMLElement;
     offset?: PointLike;
@@ -46,6 +88,146 @@ type MarkerEvents = {
     'dragstart': void;
     'drag': void;
     'dragend': void;
+    /**
+     * Fired when a pointing device is clicked on the marker.
+     *
+     * @event click
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'click': {originalEvent: MouseEvent};
+    /**
+     * Fired when a pointing device is double-clicked on the marker.
+     *
+     * @event dblclick
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'dblclick': {originalEvent: MouseEvent};
+    /**
+     * Fired when a pointing device button is pressed down on the marker.
+     *
+     * @event mousedown
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'mousedown': {originalEvent: MouseEvent};
+    /**
+     * Fired when a pointing device button is released on the marker.
+     *
+     * @event mouseup
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'mouseup': {originalEvent: MouseEvent};
+    /**
+     * Fired when a pointing device is moved while the cursor is inside the marker.
+     *
+     * @event mousemove
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'mousemove': {originalEvent: MouseEvent};
+    /**
+     * Fired when a pointing device is moved onto the marker.
+     *
+     * @event mouseenter
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'mouseenter': {originalEvent: MouseEvent};
+    /**
+     * Fired when a pointing device is moved off the marker.
+     *
+     * @event mouseleave
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'mouseleave': {originalEvent: MouseEvent};
+    /**
+     * Fired when a pointing device is moved onto the marker or one of its child elements.
+     *
+     * @event mouseover
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'mouseover': {originalEvent: MouseEvent};
+    /**
+     * Fired when a pointing device is moved off the marker or one of its child elements.
+     *
+     * @event mouseout
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'mouseout': {originalEvent: MouseEvent};
+    /**
+     * Fired when the right button of the mouse is clicked on the marker.
+     *
+     * @event contextmenu
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {MouseEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'contextmenu': {originalEvent: MouseEvent};
+    /**
+     * Fired when a touch point is placed on the marker.
+     *
+     * @event touchstart
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {TouchEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'touchstart': {originalEvent: TouchEvent};
+    /**
+     * Fired when a touch point is moved along the marker.
+     *
+     * @event touchmove
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {TouchEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'touchmove': {originalEvent: TouchEvent};
+    /**
+     * Fired when a touch point is removed from the marker.
+     *
+     * @event touchend
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {TouchEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'touchend': {originalEvent: TouchEvent};
+    /**
+     * Fired when a touch point has been disrupted on the marker.
+     *
+     * @event touchcancel
+     * @memberof Marker
+     * @instance
+     * @type {Object}
+     * @property {TouchEvent} originalEvent The DOM event which caused the marker event.
+     */
+    'touchcancel': {originalEvent: TouchEvent};
 };
 
 /**
@@ -95,6 +277,7 @@ export default class Marker extends Evented<MarkerEvents> {
     _draggable: boolean;
     _clickTolerance: number;
     _isDragging: boolean;
+    _wasDragged: boolean;
     _state: 'inactive' | 'pending' | 'active'; // used for handling drag events
     _positionDelta: Point | null | undefined;
     _pointerdownPos: Point | null | undefined;
@@ -126,6 +309,7 @@ export default class Marker extends Evented<MarkerEvents> {
             '_addDragHandler',
             '_onMapClick',
             '_onKeyPress',
+            '_onDOMEvent',
             '_clearFadeTimer'
         ], this);
 
@@ -155,6 +339,7 @@ export default class Marker extends Evented<MarkerEvents> {
 
         this._state = 'inactive';
         this._isDragging = false;
+        this._wasDragged = false;
         this._pointerEvents = null;
         this._updateMoving = () => this._update(true);
 
@@ -185,10 +370,13 @@ export default class Marker extends Evented<MarkerEvents> {
         this._element.addEventListener('dragstart', (e: DragEvent) => {
             e.preventDefault();
         });
-        this._element.addEventListener('mousedown', (e: MouseEvent) => {
-            // prevent focusing on click
-            e.preventDefault();
-        });
+        for (const eventType of MARKER_MOUSE_EVENTS) {
+            this._element.addEventListener(eventType, this._onDOMEvent);
+        }
+        for (const eventType of MARKER_TOUCH_EVENTS) {
+            const options = eventType === 'touchstart' || eventType === 'touchmove' ? {passive: true} : undefined;
+            this._element.addEventListener(eventType, this._onDOMEvent, options);
+        }
         const classList = this._element.classList;
         for (const key in anchorTranslate) {
             classList.remove(`mapboxgl-marker-anchor-${key}`);
@@ -302,6 +490,7 @@ export default class Marker extends Evented<MarkerEvents> {
             this._map = undefined;
         }
         this._clearFadeTimer();
+        this._wasDragged = false;
         this._element.remove();
         if (this._popup) this._popup.remove();
         return this;
@@ -466,6 +655,57 @@ export default class Marker extends Evented<MarkerEvents> {
             (legacyCode === 32) || (legacyCode === 13) // space or enter
         ) {
             this.togglePopup();
+        }
+    }
+
+    _onDOMEvent(e: MouseEvent | TouchEvent) {
+        if (e.type === 'mousedown') {
+            // prevent focusing on click
+            e.preventDefault();
+            this._wasDragged = false;
+        } else if (e.type === 'touchstart') {
+            this._wasDragged = false;
+        } else if (e.type === 'click') {
+            if (this._wasDragged) {
+                this._wasDragged = false;
+                return;
+            }
+            if (this.listens('click')) {
+                const map = this._map;
+                const existingPopups = map ? new Set(map._popups) : null;
+                this.fire(new Event('click', {originalEvent: e as MouseEvent}));
+
+                if (e.cancelBubble) {
+                    if (this._popup) {
+                        this.togglePopup();
+                    }
+                } else if (map && existingPopups) {
+                    // Prevent popups opened in the marker click listener from being
+                    // closed immediately when the click propagates to map's preclick.
+                    for (const popup of map._popups) {
+                        if (!existingPopups.has(popup) && popup.options.closeOnClick) {
+                            map.off('preclick', popup._onClose);
+                            map.once('preclick', () => {
+                                if (popup.isOpen() && popup.options.closeOnClick) {
+                                    map.on('preclick', popup._onClose);
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        if (!this.listens(e.type)) {
+            return;
+        }
+
+        const eventType = e.type as MarkerMouseEventType | MarkerTouchEventType;
+        if (eventType === 'touchstart' || eventType === 'touchmove' || eventType === 'touchend' || eventType === 'touchcancel') {
+            this.fire(new Event(eventType, {originalEvent: e as TouchEvent}));
+        } else {
+            this.fire(new Event(eventType, {originalEvent: e as MouseEvent}));
         }
     }
 
@@ -776,6 +1016,7 @@ export default class Marker extends Evented<MarkerEvents> {
             const clickTolerance = this._clickTolerance || map._clickTolerance;
             if (e.point.dist(startPos) < clickTolerance) return;
             this._isDragging = true;
+            this._wasDragged = true;
         }
 
         this._pos = e.point.sub(posDelta);
